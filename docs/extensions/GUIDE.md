@@ -187,7 +187,7 @@ navigate('/app/select-project', {
 
 The list shows `message`, and the project that is picked or created opens and runs the command (registered with `api.commands.add`, `hidden: true` if it should not be in the palette).
 
-**A tab in a connection screen.** The SQL Editor and Notebooks screens (`STUDIO_WORKSPACES.sql`, `STUDIO_WORKSPACES.notebooks`) take tabs from other extensions (Analytics adds one to each): an entry in the screen's side panel tabs, what the side panel shows, and what the main area shows while the tab is selected.
+**A tab in a connection screen.** The SQL Editor and Notebooks screens (`STUDIO_WORKSPACES.sql`, `STUDIO_WORKSPACES.notebooks`) take tabs from other extensions: an entry in the screen's side panel tabs, what the side panel shows, and what the main area shows while the tab is selected.
 
 ```js
 api.workspaceTabs.add(STUDIO_WORKSPACES.sql, {
@@ -565,7 +565,7 @@ If an internal extension needs something from Studio, it is exported through `sr
 
 The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a screen with the assistant button, a Home card, and in its main half the saved queries and the AI agent of the SQL Editor screen.
 
-**Analytics** (`src/extensions/analytics/`) is the third: a tab in the SQL Editor and Notebooks screens, a Home card with `onSelect`, and in its main half the Analytics page channels, the static site export (which uses `api.windows.getMainWindow()` to report progress), and the AI agent of the Analytics tab.
+**Analytics** (`src/extensions/analytics/`) is the third: a sidebar entry under Notebooks, a screen with the assistant button and its own connection picker, a Home card with `onSelect`, and in its main half the Analytics page channels, the static site export (which uses `api.windows.getMainWindow()` to report progress), and the AI agent of the Analytics screen.
 
 **Notebooks** (`src/extensions/notebooks/`) is the fourth: a sidebar entry, a screen that itself takes tabs from other extensions (`STUDIO_WORKSPACES.notebooks`), a Home card, and a main half with the notebook stores, environments and kernels, the AI agent of the Notebooks screen, and a `deactivate()` that stops every running kernel when Studio quits or the extension is switched off.
 
@@ -577,7 +577,7 @@ Where to look for a real example of each injection point:
 |---|---|
 | Sidebar item, screen, Home card | `src/extensions/sql/renderer/index.ts`, `contributions.tsx` |
 | Screen with the assistant button | `src/extensions/notebooks/renderer/index.ts` (`assistant: true`) |
-| A tab in a connection screen | `src/extensions/analytics/renderer/workspaceTab.tsx` |
+| A tab in a connection screen | none built in yet; the hosting side is `src/extensions/sql/renderer/SqlScreen.tsx` |
 | A screen that takes tabs from others | `src/extensions/sql/renderer/SqlScreen.tsx` (`useWorkspaceTabs`) |
 | Slots, file tree buttons, project menu entries | `src/extensions/pipeline/renderer/index.ts` |
 | File handler | `src/extensions/pipeline/renderer/PipelineFileView.tsx` |

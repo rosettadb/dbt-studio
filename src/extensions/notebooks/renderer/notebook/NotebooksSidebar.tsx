@@ -101,8 +101,8 @@ interface NotebooksSidebarProps {
 
   connectionId: string;
 
-  // Tabs other tools contributed (for example Analytics); they follow the
-  // Notebooks and Data tabs.
+  // Tabs other extensions contributed; they follow the Notebooks and Data
+  // tabs.
   workspaceTabs: ReadonlyArray<WorkspaceTab>;
   /** What a contributed tab's side panel gets from the screen. */
   getWorkspaceTabProps: (tab: WorkspaceTab) => WorkspaceTabProps;
@@ -518,7 +518,7 @@ export const NotebooksSidebar: React.FC<NotebooksSidebarProps> = ({
           </Box>
         </TabPanel>
 
-        {/* Contributed tabs (Analytics) */}
+        {/* Tabs other extensions contributed */}
         {workspaceTabs.map((tab, index) => (
           <TabPanel key={tab.id} value={activeTab} index={OWN_TABS + index}>
             <Box sx={{ height: '100%', overflow: 'hidden' }}>

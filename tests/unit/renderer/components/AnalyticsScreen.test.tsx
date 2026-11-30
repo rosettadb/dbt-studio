@@ -1,0 +1,218 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import AnalyticsScreen from '../../../../src/extensions/analytics/renderer/AnalyticsScreen';
+
+const STORAGE_KEY = 'dbt-studio:analytics-connection';
+
+// The frame: the panel header, the side panel and the main area, in order.
+jest.mock('../../../../src/extensionApi/studio/layout', () => ({
+  AppLayout: ({ panelHeaderLeft, sidebarContent, children }: any) => (
+    <div>
+      <div data-testid="panel-header">{panelHeaderLeft}</div>
+      <div data-testid="side-panel">{sidebarContent}</div>
+      <div data-testid="main">{children}</div>
+    </div>
+  ),
+}));
+jest.mock('split-pane-react', () => ({
+  __esModule: true,
+  default: ({ children }: any) => <div>{children}</div>,
+  Pane: ({ children }: any) => <div>{children}</div>,
+}));
+// The connection picker: one button per connection.
+jest.mock('../../../../src/extensionApi/studio/components', () => ({
+  buildConnectionDropdownItems: (connections: any[], lakes: any[]) => [
+    ...connections.map((c) => ({ value: c.id, label: c.connection.name })),
+    ...lakes.map((i) => ({ value: `ducklake-${i.id}`, label: i.name })),
+  ],
+  PanelHeaderDropdown: ({ items, value, placeholder, onSelect }: any) => (
+    <div>
+      <span>picked: {value ?? placeholder}</span>
+      {items.map((item: any) => (
+        <button
+          key={item.value}
+          type="button"
+          onClick={() => onSelect(item.value)}
+        >
+          pick {item.label}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+jest.mock('../../../../src/extensionApi/studio/controllers', () => ({
+  useGetConnections: () => ({
+    data: [
+      { id: 'c1', connection: { name: 'Warehouse' } },
+      { id: 'c2', connection: { name: 'Shop' } },
+    ],
+    isSuccess: true,
+  }),
+  useDuckLakeInstances: () => ({
+    data: [{ id: 'lake', name: 'Lake' }],
+    isSuccess: true,
+  }),
+}));
+jest.mock('../../../../src/extensionApi/studio/hooks', () => ({
+  useLocalStorage: jest.requireActual(
+    '../../../../src/renderer/hooks/useLocalStorage',
+  ).default,
+}));
+jest.mock('../../../../src/extensionApi/studio/context', () => ({
+  AppContext: jest.requireActual('react').createContext({
+    selectedProject: { id: '7' },
+    projects: [],
+    isChatOpen: true,
+    setIsChatOpen: () => undefined,
+  }),
+}));
+jest.mock('../../../../src/extensionApi/studio/chat', () => ({
+  ChatWindow: ({ screenKey, connectionId, pageId, projectId }: any) => (
+    <span>
+      assistant {screenKey} {String(connectionId)} {String(pageId)}{' '}
+      {String(projectId)}
+    </span>
+  ),
+}));
+// The Analytics components have their own tests; here only what the screen
+// passes to them matters.
+jest.mock(
+  '../../../../src/extensions/analytics/renderer/AnalyticsPagesTreeView',
+  () => ({
+    AnalyticsPagesTreeView: ({
+      connectionId,
+      connectionName,
+      activePageId,
+      onOpenPage,
+      onDeletePage,
+    }: any) => (
+      <div>
+        <span>
+          tree {connectionId} {connectionName} active:{String(activePageId)}
+        </span>
+        <button type="button" onClick={() => onOpenPage('p2')}>
+          open p2
+        </button>
+        <button type="button" onClick={() => onDeletePage('p2')}>
+          delete p2
+        </button>
+        <button type="button" onClick={() => onDeletePage('other')}>
+          delete other
+        </button>
+      </div>
+    ),
+  }),
+);
+jest.mock(
+  '../../../../src/extensions/analytics/renderer/AnalyticsEditor',
+  () => ({
+    AnalyticsEditor: ({ connectionId, pageId }: any) => (
+      <span>
+        editor {connectionId} {pageId}
+      </span>
+    ),
+  }),
+);
+jest.mock(
+  '../../../../src/extensions/analytics/renderer/bi/gallery/AnalyticsPagesGallery',
+  () => ({
+    AnalyticsPagesGallery: ({ connectionId, onOpenPage }: any) => (
+      <button type="button" onClick={() => onOpenPage('p3')}>
+        gallery [{connectionId}]
+      </button>
+    ),
+  }),
+);
+
+const renderScreen = () =>
+  render(
+    <MemoryRouter
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      <AnalyticsScreen />
+    </MemoryRouter>,
+  );
+
+describe('The Analytics screen', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('asks for a connection first, and still shows the gallery of examples', () => {
+    renderScreen();
+
+    expect(screen.getByText('picked: Select Connection')).toBeTruthy();
+    expect(
+      screen.getByText('Select a connection to view its Analytics pages'),
+    ).toBeTruthy();
+    expect(screen.getByText('gallery []')).toBeTruthy();
+    expect(screen.queryByText(/^tree/)).toBeNull();
+  });
+
+  it('lists the pages of the picked connection and remembers it', () => {
+    const first = renderScreen();
+    fireEvent.click(screen.getByText('pick Warehouse'));
+
+    expect(screen.getByText(/tree c1 Warehouse active:null/)).toBeTruthy();
+    expect(screen.getByText('gallery [c1]')).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toBe('c1');
+    first.unmount();
+
+    // Opened again, the screen is back on the same connection
+    renderScreen();
+    expect(screen.getByText('picked: c1')).toBeTruthy();
+  });
+
+  it('names a DuckLake instance by its instance name', () => {
+    renderScreen();
+    fireEvent.click(screen.getByText('pick Lake'));
+
+    expect(screen.getByText(/tree ducklake-lake Lake/)).toBeTruthy();
+  });
+
+  it('opens a page from the side panel or the gallery, with the assistant on it', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen();
+    expect(screen.getByText('assistant analytics c1 undefined 7')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('gallery [c1]'));
+    expect(screen.getByText('editor c1 p3')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('open p2'));
+    expect(screen.getByText('editor c1 p2')).toBeTruthy();
+    expect(screen.getByText(/tree c1 Warehouse active:p2/)).toBeTruthy();
+    expect(screen.getByText('assistant analytics c1 p2 7')).toBeTruthy();
+  });
+
+  it('goes back to the gallery when the open page is deleted, and only then', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen();
+    fireEvent.click(screen.getByText('open p2'));
+
+    fireEvent.click(screen.getByText('delete other'));
+    expect(screen.getByText('editor c1 p2')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('delete p2'));
+    expect(screen.getByText('gallery [c1]')).toBeTruthy();
+  });
+
+  it('closes the open page when the connection changes', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen();
+    fireEvent.click(screen.getByText('open p2'));
+
+    fireEvent.click(screen.getByText('pick Shop'));
+
+    expect(screen.getByText(/tree c2 Shop active:null/)).toBeTruthy();
+    expect(screen.getByText('gallery [c2]')).toBeTruthy();
+  });
+
+  it('forgets a remembered connection that no longer exists', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('deleted'));
+    renderScreen();
+
+    expect(screen.getByText('picked: Select Connection')).toBeTruthy();
+    expect(
+      screen.getByText('Select a connection to view its Analytics pages'),
+    ).toBeTruthy();
+  });
+});
