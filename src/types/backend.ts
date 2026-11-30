@@ -497,7 +497,7 @@ export type Table = {
 export type QueryResponseType = {
   success: boolean;
   data?: QueryResult[];
-  fields?: { name: string; type: number }[];
+  fields?: { name: string; type: number | string }[];
   rowCount?: number; // Add rowCount for affected rows in INSERT/UPDATE/DELETE operations
   error?: string;
   duration?: number;

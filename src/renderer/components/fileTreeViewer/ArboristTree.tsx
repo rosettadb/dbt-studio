@@ -19,7 +19,7 @@ import { path as nodePath } from '../../lib/path';
 
 const TreeContainer = styled('div')({
   width: '100%',
-  height: 'calc(100% - 60px)',
+  height: '100%',
   overflow: 'hidden',
   paddingLeft: 4,
 });
