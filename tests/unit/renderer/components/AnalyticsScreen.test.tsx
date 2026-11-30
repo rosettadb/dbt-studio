@@ -44,8 +44,8 @@ jest.mock('../../../../src/extensionApi/studio/components', () => ({
 jest.mock('../../../../src/extensionApi/studio/controllers', () => ({
   useGetConnections: () => ({
     data: [
-      { id: 'c1', connection: { name: 'Warehouse' } },
-      { id: 'c2', connection: { name: 'Shop' } },
+      { id: 'c1', connection: { name: 'Warehouse', type: 'postgres' } },
+      { id: 'c2', connection: { name: 'Shop', type: 'duckdb' } },
     ],
     isSuccess: true,
   }),
@@ -78,18 +78,20 @@ jest.mock('../../../../src/extensionApi/studio/chat', () => ({
 // The Analytics components have their own tests; here only what the screen
 // passes to them matters.
 jest.mock(
-  '../../../../src/extensions/analytics/renderer/AnalyticsPagesTreeView',
+  '../../../../src/extensions/analytics/renderer/AnalyticsSidebar',
   () => ({
-    AnalyticsPagesTreeView: ({
+    AnalyticsSidebar: ({
       connectionId,
       connectionName,
+      connectionType,
       activePageId,
       onOpenPage,
       onDeletePage,
     }: any) => (
       <div>
         <span>
-          tree {connectionId} {connectionName} active:{String(activePageId)}
+          tree {connectionId} {connectionName} {connectionType} active:
+          {String(activePageId)}
         </span>
         <button type="button" onClick={() => onOpenPage('p2')}>
           open p2
@@ -152,7 +154,9 @@ describe('The Analytics screen', () => {
     const first = renderScreen();
     fireEvent.click(screen.getByText('pick Warehouse'));
 
-    expect(screen.getByText(/tree c1 Warehouse active:null/)).toBeTruthy();
+    expect(
+      screen.getByText(/tree c1 Warehouse postgres active:null/),
+    ).toBeTruthy();
     expect(screen.getByText('gallery [c1]')).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toBe('c1');
     first.unmount();
@@ -162,11 +166,11 @@ describe('The Analytics screen', () => {
     expect(screen.getByText('picked: c1')).toBeTruthy();
   });
 
-  it('names a DuckLake instance by its instance name', () => {
+  it('names a DuckLake instance by its instance name, with the ducklake type', () => {
     renderScreen();
     fireEvent.click(screen.getByText('pick Lake'));
 
-    expect(screen.getByText(/tree ducklake-lake Lake/)).toBeTruthy();
+    expect(screen.getByText(/tree ducklake-lake Lake ducklake/)).toBeTruthy();
   });
 
   it('opens a page from the side panel or the gallery, with the assistant on it', () => {
@@ -179,7 +183,9 @@ describe('The Analytics screen', () => {
 
     fireEvent.click(screen.getByText('open p2'));
     expect(screen.getByText('editor c1 p2')).toBeTruthy();
-    expect(screen.getByText(/tree c1 Warehouse active:p2/)).toBeTruthy();
+    expect(
+      screen.getByText(/tree c1 Warehouse postgres active:p2/),
+    ).toBeTruthy();
     expect(screen.getByText('assistant analytics c1 p2 7')).toBeTruthy();
   });
 
@@ -202,7 +208,7 @@ describe('The Analytics screen', () => {
 
     fireEvent.click(screen.getByText('pick Shop'));
 
-    expect(screen.getByText(/tree c2 Shop active:null/)).toBeTruthy();
+    expect(screen.getByText(/tree c2 Shop duckdb active:null/)).toBeTruthy();
     expect(screen.getByText('gallery [c2]')).toBeTruthy();
   });
 

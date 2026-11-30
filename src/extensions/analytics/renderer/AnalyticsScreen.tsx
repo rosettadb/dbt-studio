@@ -21,7 +21,8 @@ import {
   useDuckLakeInstances,
   useGetConnections,
 } from '../../../extensionApi/studio/controllers';
-import { AnalyticsPagesTreeView } from './AnalyticsPagesTreeView';
+import type { SupportedConnectionTypes } from '../../../extensionApi/studio/types';
+import { AnalyticsSidebar } from './AnalyticsSidebar';
 import { AnalyticsEditor } from './AnalyticsEditor';
 import { AnalyticsPagesGallery } from './bi/gallery/AnalyticsPagesGallery';
 
@@ -84,16 +85,18 @@ const AnalyticsScreen: React.FC = () => {
 
   // The picked connection: a database connection or a DuckLake instance
   // (`ducklake-<id>`).
-  const connection = useMemo(() => {
+  const connection = useMemo(():
+    | { name: string; type: SupportedConnectionTypes }
+    | undefined => {
     if (!connectionId) return undefined;
     if (connectionId.startsWith('ducklake-')) {
       const instance = duckLakeInstances.find(
         (item) => `ducklake-${item.id}` === connectionId,
       );
-      return instance && { name: instance.name };
+      return instance && { name: instance.name, type: 'ducklake' };
     }
     const conn = connections.find((item) => item.id === connectionId);
-    return conn && { name: conn.connection.name };
+    return conn && { name: conn.connection.name, type: conn.connection.type };
   }, [connectionId, connections, duckLakeInstances]);
 
   // A remembered connection that was deleted since is forgotten, once both
@@ -168,9 +171,10 @@ const AnalyticsScreen: React.FC = () => {
         >
           {connectionId ? (
             <Box sx={{ flex: 1, overflow: 'hidden' }}>
-              <AnalyticsPagesTreeView
+              <AnalyticsSidebar
                 connectionId={connectionId}
                 connectionName={connection?.name}
+                connectionType={connection?.type}
                 activePageId={activePageId}
                 onOpenPage={setActivePageId}
                 onDeletePage={(id) => {

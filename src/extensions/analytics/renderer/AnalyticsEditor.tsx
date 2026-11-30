@@ -47,6 +47,7 @@ import {
   useSchemaForConnection,
   useMonacoAutocomplete,
 } from '../../../extensionApi/studio/hooks';
+import { useSchemaObjectDrop } from '../../../extensionApi/studio/schemaObjectDrop';
 import { executeAnalyticsQuery } from './utils/analyticsQueryEngine';
 import { AnalyticsPreview } from './AnalyticsPreview';
 import {
@@ -226,6 +227,15 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   const hoverProviderRef = useRef<monaco.IDisposable | null>(null);
   const markdownContentRef = useRef('');
   const runAllQueriesRef = useRef<() => Promise<void>>(async () => undefined);
+
+  // Tables and columns dragged from the Data tab drop in as their names, or
+  // with Shift as a SELECT (see useSchemaObjectDrop). Monaco's own drop would
+  // insert the dragged text as is. Example pages are read-only.
+  const editorBoxRef = useRef<HTMLDivElement>(null);
+  const getEditor = useCallback(() => editorRef.current, []);
+  useSchemaObjectDrop(editorBoxRef, getEditor, {
+    enabled: !editorCollapsed && !example,
+  });
 
   // ── Schema for SQL autocomplete ───────────────────────────────────────
   const { data: schemaData } = useSchemaForConnection(connectionId);
@@ -754,7 +764,10 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           >
             {/* Left / Top — Monaco Markdown Editor */}
             <Pane minSize={150}>
-              <Box sx={{ height: '100%', overflow: 'hidden' }}>
+              <Box
+                ref={editorBoxRef}
+                sx={{ height: '100%', overflow: 'hidden' }}
+              >
                 <MonacoEditor
                   height="100%"
                   width="100%"

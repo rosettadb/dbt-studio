@@ -1,18 +1,40 @@
-import React, { useState } from 'react';
-import { Box, Typography, IconButton } from '@mui/material';
-import {
-  Web,
-  Edit,
-  Delete,
-  ChevronRight,
-  ExpandMore,
-} from '@mui/icons-material';
+import React from 'react';
+import { Box, IconButton } from '@mui/material';
+import { TreeItem } from '@mui/x-tree-view';
+import { Web, Folder, Edit, Delete } from '@mui/icons-material';
 import type { AnalyticsTreeNode } from '../../../extensionApi/studio/analyticsPagesTypes';
+import { TreeRow, treeIconSx } from './AnalyticsTree';
+
+/** The tree item id of a page. */
+export const pageItemId = (pageId: string) => `page:${pageId}`;
+
+const nodePath = (node: AnalyticsTreeNode, parentPath: string) =>
+  `${parentPath}/${node.label}`;
+
+/** A page's id, or for a folder that is not a page, its path. */
+const nodeItemId = (node: AnalyticsTreeNode, parentPath: string) =>
+  node.pageId !== null
+    ? pageItemId(node.pageId)
+    : `folder:${nodePath(node, parentPath)}`;
+
+/** The ids of every row that has rows under it, to keep them open. */
+export const expandableItemIds = (
+  nodes: AnalyticsTreeNode[],
+  parentPath = '',
+): string[] =>
+  nodes.flatMap((node) =>
+    node.children.length > 0
+      ? [
+          nodeItemId(node, parentPath),
+          ...expandableItemIds(node.children, nodePath(node, parentPath)),
+        ]
+      : [],
+  );
 
 interface AnalyticsPageItemProps {
   node: AnalyticsTreeNode;
-  depth: number;
-  activePageId: string | null;
+  /** Path of the folders above this row. */
+  parentPath?: string;
   onOpenPage: (pageId: string) => void;
   onRenamePage: (pageId: string, currentTitle: string) => void;
   onDeletePage: (pageId: string, title: string) => void;
@@ -23,158 +45,102 @@ interface AnalyticsPageItemProps {
   ) => void;
 }
 
+/**
+ * One item of the Pages tree: a page, or a folder of pages. Clicking a page
+ * opens it; clicking a folder opens or closes it.
+ */
 export const AnalyticsPageItem: React.FC<AnalyticsPageItemProps> = ({
   node,
-  depth,
-  activePageId,
+  parentPath = '',
   onOpenPage,
   onRenamePage,
   onDeletePage,
   onContextMenu,
 }) => {
-  const [expanded, setExpanded] = useState(true);
+  const { pageId } = node;
+  const path = nodePath(node, parentPath);
 
-  const hasChildren = node.children.length > 0;
-  const isPage = node.pageId !== null;
-  const isActive = isPage && node.pageId === activePageId;
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isPage) {
-      onOpenPage(node.pageId!);
-    } else if (hasChildren) {
-      setExpanded(!expanded);
-    }
-  };
-
-  const handleToggleExpand = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setExpanded(!expanded);
-  };
-
-  const handleContextMenu = (e: React.MouseEvent) => {
-    if (isPage) {
-      onContextMenu(e, node.pageId!, node.label);
-    }
-  };
+  const actionSx = { width: 20, height: 20, p: 0 };
+  const pageActions = pageId !== null && (
+    <Box
+      className="hover-actions"
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 0.5,
+        ml: 1,
+        opacity: 0,
+        transition: 'opacity 0.1s',
+      }}
+    >
+      <IconButton
+        size="small"
+        aria-label="Rename page"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRenamePage(pageId, node.label);
+        }}
+        sx={actionSx}
+      >
+        <Edit sx={{ fontSize: 14 }} />
+      </IconButton>
+      <IconButton
+        size="small"
+        aria-label="Delete page"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDeletePage(pageId, node.label);
+        }}
+        sx={actionSx}
+      >
+        <Delete sx={{ fontSize: 14 }} />
+      </IconButton>
+    </Box>
+  );
 
   return (
-    <Box>
-      <Box
-        onClick={handleClick}
-        onContextMenu={handleContextMenu}
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          py: 0.5,
-          pr: 1,
-          pl: depth * 1.5 + 1,
-          cursor: 'pointer',
-          minHeight: '28px',
-          borderLeft: isActive ? '2px solid' : '2px solid transparent',
-          borderColor: isActive ? 'primary.main' : 'transparent',
-          bgcolor: isActive ? 'action.selected' : 'transparent',
-          '&:hover': {
-            bgcolor: isActive ? 'action.selected' : 'action.hover',
-            '& .hover-actions': {
-              opacity: 1,
-            },
-          },
-        }}
-      >
-        <Box
-          sx={{ display: 'flex', alignItems: 'center', width: '16px', mr: 0.5 }}
-        >
-          {hasChildren && expanded && (
-            <ExpandMore
-              sx={{
-                fontSize: 16,
-                color: 'text.secondary',
-                cursor: 'pointer',
-              }}
-              onClick={handleToggleExpand}
-            />
-          )}
-          {hasChildren && !expanded && (
-            <ChevronRight
-              sx={{
-                fontSize: 16,
-                color: 'text.secondary',
-                cursor: 'pointer',
-              }}
-              onClick={handleToggleExpand}
-            />
-          )}
-          {!hasChildren && isPage && (
-            <Web sx={{ fontSize: 14, color: 'text.secondary', ml: '2px' }} />
-          )}
-        </Box>
-
-        <Typography
-          variant="body2"
-          sx={{
-            flex: 1,
-            fontWeight: hasChildren && !isPage ? 600 : 400,
-            fontSize: '0.85rem',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            color: 'text.primary',
-          }}
-        >
-          {node.label}
-        </Typography>
-
-        {isPage && (
-          <Box
-            className="hover-actions"
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              opacity: 0,
-              transition: 'opacity 0.1s',
-            }}
-          >
-            <IconButton
-              size="small"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRenamePage(node.pageId!, node.label);
-              }}
-              sx={{ width: 20, height: 20, p: 0, mr: 0.5 }}
-            >
-              <Edit sx={{ fontSize: 14 }} />
-            </IconButton>
-            <IconButton
-              size="small"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeletePage(node.pageId!, node.label);
-              }}
-              sx={{ width: 20, height: 20, p: 0 }}
-            >
-              <Delete sx={{ fontSize: 14 }} />
-            </IconButton>
-          </Box>
-        )}
-      </Box>
-
-      {hasChildren && expanded && (
-        <Box>
-          {node.children.map((childNode, index) => (
-            <AnalyticsPageItem
-              key={`${childNode.routePath}-${index}`}
-              node={childNode}
-              depth={depth + 1}
-              activePageId={activePageId}
-              onOpenPage={onOpenPage}
-              onRenamePage={onRenamePage}
-              onDeletePage={onDeletePage}
-              onContextMenu={onContextMenu}
-            />
-          ))}
-        </Box>
-      )}
-    </Box>
+    <TreeItem
+      itemId={nodeItemId(node, parentPath)}
+      label={
+        <TreeRow
+          icon={
+            pageId !== null ? (
+              <Web sx={treeIconSx} />
+            ) : (
+              <Folder sx={treeIconSx} />
+            )
+          }
+          label={node.label}
+          trailing={pageActions}
+          onClick={
+            pageId !== null
+              ? (e) => {
+                  // A page that also holds pages opens rather than folds;
+                  // its chevron folds it.
+                  e.stopPropagation();
+                  onOpenPage(pageId);
+                }
+              : undefined
+          }
+          onContextMenu={
+            pageId !== null
+              ? (e) => onContextMenu(e, pageId, node.label)
+              : undefined
+          }
+        />
+      }
+    >
+      {node.children.map((child, index) => (
+        <AnalyticsPageItem
+          key={`${child.routePath}-${index}`}
+          node={child}
+          parentPath={path}
+          onOpenPage={onOpenPage}
+          onRenamePage={onRenamePage}
+          onDeletePage={onDeletePage}
+          onContextMenu={onContextMenu}
+        />
+      ))}
+    </TreeItem>
   );
 };

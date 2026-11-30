@@ -565,7 +565,7 @@ If an internal extension needs something from Studio, it is exported through `sr
 
 The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a screen with the assistant button, a Home card, and in its main half the saved queries and the AI agent of the SQL Editor screen.
 
-**Analytics** (`src/extensions/analytics/`) is the third: a sidebar entry under Notebooks, a screen with the assistant button and its own connection picker, a Home card with `onSelect`, and in its main half the Analytics page channels, the static site export (which uses `api.windows.getMainWindow()` to report progress), and the AI agent of the Analytics screen.
+**Analytics** (`src/extensions/analytics/`) is the third: a sidebar entry under Notebooks, a screen with the assistant button, its own connection picker and a side panel with Analytics and Data tabs, a Home card with `onSelect`, and in its main half the Analytics page channels, the static site export (which uses `api.windows.getMainWindow()` to report progress), and the AI agent of the Analytics screen.
 
 **Notebooks** (`src/extensions/notebooks/`) is the fourth: a sidebar entry, a screen that itself takes tabs from other extensions (`STUDIO_WORKSPACES.notebooks`), a Home card, and a main half with the notebook stores, environments and kernels, the AI agent of the Notebooks screen, and a `deactivate()` that stops every running kernel when Studio quits or the extension is switched off.
 
