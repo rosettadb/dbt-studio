@@ -157,6 +157,7 @@ const ErDiagramCanvas: React.FC<Props> = ({ graph, focusTableId }) => {
         minZoom={0.05}
         fitView
         fitViewOptions={FIT_VIEW_OPTIONS}
+        proOptions={{ hideAttribution: true }}
       >
         <Controls showInteractive={false} fitViewOptions={FIT_VIEW_OPTIONS} />
         <Background color={theme.palette.text.disabled} gap={16} />
