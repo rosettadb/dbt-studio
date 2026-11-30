@@ -161,7 +161,7 @@ const MediaFileView: React.FC<FileViewProps> = ({ tab, project }) => {
    * Falls back to 1 when no layout dimensions are known yet.
    */
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
-  const fitScale = React.useMemo(() => {
+  const getFitScale = React.useCallback((): number => {
     if (!dimensions || !viewportRef.current) return 1;
     const { clientWidth, clientHeight } = viewportRef.current;
     const padding = 48; // 3 × 8 px MUI spacing on each side
@@ -172,17 +172,17 @@ const MediaFileView: React.FC<FileViewProps> = ({ tab, project }) => {
 
   const handleZoomIn = React.useCallback(() => {
     setZoomMode((prev) => {
-      const current = prev === 'fit' ? fitScale : prev;
+      const current = prev === 'fit' ? getFitScale() : prev;
       return clampZoom(current * ZOOM_STEP);
     });
-  }, [fitScale]);
+  }, [getFitScale]);
 
   const handleZoomOut = React.useCallback(() => {
     setZoomMode((prev) => {
-      const current = prev === 'fit' ? fitScale : prev;
+      const current = prev === 'fit' ? getFitScale() : prev;
       return clampZoom(current / ZOOM_STEP);
     });
-  }, [fitScale]);
+  }, [getFitScale]);
 
   const handleWheelZoom = React.useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -214,6 +214,7 @@ const MediaFileView: React.FC<FileViewProps> = ({ tab, project }) => {
   return (
     <Box
       sx={{
+        position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
@@ -353,6 +354,28 @@ const MediaFileView: React.FC<FileViewProps> = ({ tab, project }) => {
       </Box>
 
       {/* Main Content */}
+      {openExternalError && (
+        <Box
+          sx={{
+            position: 'absolute',
+            bottom: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 10,
+            px: 2,
+            py: 1,
+            borderRadius: 1,
+            bgcolor: 'error.main',
+            color: 'error.contrastText',
+            fontSize: 13,
+            maxWidth: 420,
+            textAlign: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          {openExternalError}
+        </Box>
+      )}
       {isSvg && svgCodeMode ? (
         <Box sx={{ flex: 1, minHeight: 0 }}>
           <Editor
@@ -386,28 +409,6 @@ const MediaFileView: React.FC<FileViewProps> = ({ tab, project }) => {
             p: 3,
           }}
         >
-          {openExternalError && (
-            <Box
-              sx={{
-                position: 'absolute',
-                bottom: 16,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 10,
-                px: 2,
-                py: 1,
-                borderRadius: 1,
-                bgcolor: 'error.main',
-                color: 'error.contrastText',
-                fontSize: 13,
-                maxWidth: 420,
-                textAlign: 'center',
-                pointerEvents: 'none',
-              }}
-            >
-              {openExternalError}
-            </Box>
-          )}
           {loading && (
             <Box
               sx={{
