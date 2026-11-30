@@ -17,6 +17,20 @@ const PROJECT = 'test_project';
 // in the SQL editor first.
 const TABLE = 'e2e_analytics_orders';
 
+// runQuery() only clicks Run, so wait for the result before the schema is
+// read; otherwise the Data tab can cache a table list without the table.
+const createTable = async (window: Page, sql: string): Promise<void> => {
+  const sqlEditor = new SqlEditorPage(window);
+  await sqlEditor.selectConnection('test_db');
+  await expect(sqlEditor.monacoEditor).toBeVisible({ timeout: 10000 });
+  await sqlEditor.setQuery(sql);
+  await sqlEditor.runQuery();
+  await expect(sqlEditor.resultsPane).toContainText(
+    'Command executed successfully',
+    { timeout: 30000 },
+  );
+};
+
 const pickAnalyticsConnection = async (window: Page): Promise<void> => {
   await window.locator('[data-testid="analytics-connection-select"]').click();
   await window
@@ -68,13 +82,10 @@ test.describe('Analytics', () => {
     const nav = new NavigationSidebarComponent(window);
 
     await nav.goToSqlEditor();
-    const sqlEditor = new SqlEditorPage(window);
-    await sqlEditor.selectConnection('test_db');
-    await expect(sqlEditor.monacoEditor).toBeVisible({ timeout: 10000 });
-    await sqlEditor.setQuery(
+    await createTable(
+      window,
       `CREATE TABLE ${TABLE} AS SELECT 1 AS id, 10 AS total`,
     );
-    await sqlEditor.runQuery();
 
     await nav.goToAnalytics();
     await pickAnalyticsConnection(window);
@@ -102,11 +113,7 @@ test.describe('Analytics', () => {
     const nav = new NavigationSidebarComponent(window);
 
     await nav.goToSqlEditor();
-    const sqlEditor = new SqlEditorPage(window);
-    await sqlEditor.selectConnection('test_db');
-    await expect(sqlEditor.monacoEditor).toBeVisible({ timeout: 10000 });
-    await sqlEditor.setQuery(`CREATE TABLE ${TABLE} AS SELECT 1 AS id`);
-    await sqlEditor.runQuery();
+    await createTable(window, `CREATE TABLE ${TABLE} AS SELECT 1 AS id`);
 
     await nav.goToAnalytics();
     await pickAnalyticsConnection(window);

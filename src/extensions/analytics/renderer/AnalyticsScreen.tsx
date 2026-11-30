@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import SplitPane, { Pane } from 'split-pane-react';
 import 'split-pane-react/esm/themes/default.css';
 import {
@@ -31,6 +31,8 @@ const CONNECTION_STORAGE_KEY = 'dbt-studio:analytics-connection';
 const CHAT_WIDTH_KEY = 'analytics-chat-width';
 const CHAT_MIN_WIDTH = 280;
 const CHAT_DEFAULT_WIDTH = 360;
+/** The page or gallery beside the assistant never gets narrower than this. */
+const MAIN_MIN_WIDTH = 200;
 
 const VerticalSash = (_: number, active: boolean) => (
   <div
@@ -134,6 +136,29 @@ const AnalyticsScreen: React.FC = () => {
     }
   }, [verticalSizes]);
 
+  // The width the page and the assistant share. A saved assistant width wider
+  // than that would leave the page no room at all: split-pane-react gives the
+  // page 0px rather than honour its minSize.
+  const splitBoxRef = useRef<HTMLDivElement>(null);
+  const [splitWidth, setSplitWidth] = useState(0);
+  useEffect(() => {
+    const element = splitBoxRef.current;
+    if (!element) return undefined;
+    const update = () => setSplitWidth(element.clientWidth);
+    update();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const chatSizes = useMemo(() => {
+    const chatWidth = verticalSizes[1];
+    // 0 until measured
+    if (!splitWidth || typeof chatWidth !== 'number') return verticalSizes;
+    const available = Math.max(0, splitWidth - MAIN_MIN_WIDTH);
+    return ['auto', Math.min(chatWidth, available)];
+  }, [verticalSizes, splitWidth]);
+
   const isNarrow = useMediaQuery('(max-width: 900px)');
 
   const projectId = selectedProject?.id ? Number(selectedProject.id) : null;
@@ -204,70 +229,75 @@ const AnalyticsScreen: React.FC = () => {
         </Box>
       }
     >
-      <SplitPane
-        split="vertical"
-        sizes={isChatOpen && !isNarrow ? verticalSizes : ['100%', 0]}
-        onChange={(newSizes) => {
-          if (isChatOpen && !isNarrow) {
-            const chatWidth = newSizes[1] as number;
-            if (chatWidth < CHAT_MIN_WIDTH) {
-              setVerticalSizes(['auto', CHAT_MIN_WIDTH]);
-            } else {
-              setVerticalSizes(newSizes);
-            }
-          }
-        }}
-        sashRender={VerticalSash}
+      <Box
+        ref={splitBoxRef}
+        sx={{ height: '100%', width: '100%', minWidth: 0 }}
       >
-        <Pane minSize={200}>
-          <Box
-            sx={{
-              height: '100%',
-              width: '100%',
-              minWidth: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-            }}
-          >
-            {activePageId ? (
-              <AnalyticsEditor
-                connectionId={connectionId ?? ''}
-                pageId={activePageId}
-              />
-            ) : (
-              <AnalyticsPagesGallery
-                connectionId={connectionId ?? ''}
-                onOpenPage={setActivePageId}
-              />
-            )}
-          </Box>
-        </Pane>
-        <Pane minSize={CHAT_MIN_WIDTH}>
-          <Box
-            id="analytics-ai-chat-panel"
-            sx={{
-              height: '100%',
-              borderLeft: '1px solid',
-              borderColor: 'divider',
-              overflow: 'hidden',
-              display: 'flex',
-              flexDirection: 'column',
-            }}
-          >
-            {isChatOpen && !isNarrow && (
-              <ChatWindow
-                key={`analytics-${chatKey}`}
-                screenKey="analytics"
-                connectionId={connectionId ?? undefined}
-                pageId={activePageId ?? undefined}
-                projectId={projectId}
-                onClose={() => setIsChatOpen?.(false)}
-              />
-            )}
-          </Box>
-        </Pane>
-      </SplitPane>
+        <SplitPane
+          split="vertical"
+          sizes={isChatOpen && !isNarrow ? chatSizes : ['100%', 0]}
+          onChange={(newSizes) => {
+            if (isChatOpen && !isNarrow) {
+              const chatWidth = newSizes[1] as number;
+              if (chatWidth < CHAT_MIN_WIDTH) {
+                setVerticalSizes(['auto', CHAT_MIN_WIDTH]);
+              } else {
+                setVerticalSizes(newSizes);
+              }
+            }
+          }}
+          sashRender={VerticalSash}
+        >
+          <Pane minSize={MAIN_MIN_WIDTH}>
+            <Box
+              sx={{
+                height: '100%',
+                width: '100%',
+                minWidth: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              {activePageId ? (
+                <AnalyticsEditor
+                  connectionId={connectionId ?? ''}
+                  pageId={activePageId}
+                />
+              ) : (
+                <AnalyticsPagesGallery
+                  connectionId={connectionId ?? ''}
+                  onOpenPage={setActivePageId}
+                />
+              )}
+            </Box>
+          </Pane>
+          <Pane minSize={CHAT_MIN_WIDTH}>
+            <Box
+              id="analytics-ai-chat-panel"
+              sx={{
+                height: '100%',
+                borderLeft: '1px solid',
+                borderColor: 'divider',
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              {isChatOpen && !isNarrow && (
+                <ChatWindow
+                  key={`analytics-${chatKey}`}
+                  screenKey="analytics"
+                  connectionId={connectionId ?? undefined}
+                  pageId={activePageId ?? undefined}
+                  projectId={projectId}
+                  onClose={() => setIsChatOpen?.(false)}
+                />
+              )}
+            </Box>
+          </Pane>
+        </SplitPane>
+      </Box>
 
       {/* On narrow windows the assistant opens full screen */}
       {isNarrow && (

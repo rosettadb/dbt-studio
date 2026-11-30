@@ -22,6 +22,11 @@ type Props = {
   schemaNames?: string[];
   isLoading: boolean;
   filter?: string;
+  /**
+   * Let `filter` also match column names, keeping the tables that have a
+   * matching column. Defaults to false: tables and schemas only.
+   */
+  matchColumns?: boolean;
   hideSchemaLevel?: boolean;
   /**
    * Connection the schema belongs to. Written into drag payloads so drop
@@ -53,6 +58,7 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
     schemaNames,
     isLoading,
     filter = '',
+    matchColumns = false,
     hideSchemaLevel = false,
     connectionId,
     draggable = false,
@@ -70,9 +76,13 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
       return dedupedTables.filter(
         (table) =>
           table.name.toLowerCase().includes(lowerFilter) ||
-          schemaLabel(table.schema).toLowerCase().includes(lowerFilter),
+          schemaLabel(table.schema).toLowerCase().includes(lowerFilter) ||
+          (matchColumns &&
+            (table.columns ?? []).some((column) =>
+              column.name.toLowerCase().includes(lowerFilter),
+            )),
       );
-    }, [dedupedTables, filter]);
+    }, [dedupedTables, filter, matchColumns]);
 
     const schemaMap = React.useMemo(() => {
       const map = filteredTables.reduce<Record<string, Table[]>>(

@@ -86,6 +86,44 @@ describe('An Analytics page in the Pages tree', () => {
     expect(await screen.findByText('Q1 Report')).toBeTruthy();
   });
 
+  it('opens the page on Enter, and a page holding pages too', () => {
+    const nested: AnalyticsTreeNode = {
+      ...page('Overview', 'overview'),
+      children: [page('Q1 Report', 'q1')],
+    };
+    const handlers = renderItem(nested, null);
+
+    fireEvent.keyDown(screen.getByText('Q1 Report').closest('li')!, {
+      key: 'Enter',
+    });
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith('q1');
+    fireEvent.keyDown(screen.getByText('Overview').closest('li')!, {
+      key: 'Enter',
+    });
+    expect(handlers.onOpenPage).toHaveBeenLastCalledWith('overview');
+    // Still open: Enter did not fold it
+    expect(screen.getByText('Q1 Report')).toBeTruthy();
+  });
+
+  it('gives folders with the same label different ids', () => {
+    const reports = (route: string): AnalyticsTreeNode => ({
+      label: 'Reports',
+      pageId: null,
+      routePath: route,
+      children: [page('Q1', `${route}-q1`)],
+    });
+    const overview = (id: string, route: string): AnalyticsTreeNode => ({
+      ...page('Overview', id),
+      children: [reports(route)],
+    });
+    expect(
+      expandableItemIds([
+        overview('a', '/a/reports'),
+        overview('b', '/b/reports'),
+      ]),
+    ).toEqual(['page:a', 'folder:/a/reports', 'page:b', 'folder:/b/reports']);
+  });
+
   it('keeps open every row that has rows under it', () => {
     const nested: AnalyticsTreeNode = {
       ...page('Overview', 'overview'),

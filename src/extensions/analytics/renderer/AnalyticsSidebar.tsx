@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   IconButton,
@@ -21,6 +21,7 @@ import { SchemaTreeViewerWithSchema } from '../../../extensionApi/studio/schemaT
 import { useSchemaTreeContextMenu } from '../../../extensionApi/studio/schemaTreeContextMenu';
 import type { SupportedConnectionTypes } from '../../../extensionApi/studio/types';
 import { AnalyticsPagesTreeView } from './AnalyticsPagesTreeView';
+import { onOpenAnalyticsPageRequest } from './bi/examples';
 
 // Named after the screen, like the Notebooks tab of the Notebooks screen.
 const ANALYTICS_TAB = 0;
@@ -49,6 +50,10 @@ export const AnalyticsSidebar: React.FC<AnalyticsSidebarProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState(ANALYTICS_TAB);
   const [search, setSearch] = useState('');
+
+  // Opens the copy after "Duplicate to my pages" in the editor. Here rather
+  // than in the Analytics tab, so it also works while the Data tab is open.
+  useEffect(() => onOpenAnalyticsPageRequest(onOpenPage), [onOpenPage]);
 
   // The same query the Analytics editor uses for SQL autocomplete, so both
   // share one fetch.
@@ -228,6 +233,7 @@ export const AnalyticsSidebar: React.FC<AnalyticsSidebarProps> = ({
                   schema={tables}
                   isLoading={false}
                   filter={search}
+                  matchColumns
                   connectionId={connectionId}
                   draggable
                   onContextMenu={onContextMenu}

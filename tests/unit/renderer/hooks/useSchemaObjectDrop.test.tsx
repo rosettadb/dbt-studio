@@ -48,10 +48,15 @@ const createFakeEditor = (lineText = '') => {
 const Harness: React.FC<{
   editor: any;
   enabled?: boolean;
+  omitStatementTerminator?: boolean;
   onDropped?: (p: SchemaDragPayload, text: string) => void;
-}> = ({ editor, enabled, onDropped }) => {
+}> = ({ editor, enabled, omitStatementTerminator, onDropped }) => {
   const ref = useRef<HTMLDivElement>(null);
-  useSchemaObjectDrop(ref, () => editor, { enabled, onDropped });
+  useSchemaObjectDrop(ref, () => editor, {
+    enabled,
+    omitStatementTerminator,
+    onDropped,
+  });
   return (
     <div ref={ref} data-testid="container">
       <div data-testid="inner">editor</div>
@@ -125,6 +130,20 @@ describe('useSchemaObjectDrop', () => {
 
     expect(editor.edits[0].text).toBe(
       'SELECT\n  id,\n  total\nFROM sales.orders\nLIMIT 100;',
+    );
+  });
+
+  it('leaves the semicolon off the SELECT when asked', () => {
+    const editor = createFakeEditor();
+    const { getByTestId } = render(
+      <Harness editor={editor} omitStatementTerminator />,
+    );
+
+    const { event } = dragEvent('drop', { data: schemaData(), shiftKey: true });
+    getByTestId('inner').dispatchEvent(event);
+
+    expect(editor.edits[0].text).toBe(
+      'SELECT\n  id,\n  total\nFROM sales.orders\nLIMIT 100',
     );
   });
 

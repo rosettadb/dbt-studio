@@ -11,11 +11,19 @@ export const pageItemId = (pageId: string) => `page:${pageId}`;
 const nodePath = (node: AnalyticsTreeNode, parentPath: string) =>
   `${parentPath}/${node.label}`;
 
-/** A page's id, or for a folder that is not a page, its path. */
+/**
+ * A page's id, or for a folder that is not a page, its route. Two folders can
+ * share a label (`/a/reports` and `/b/reports` under pages both titled
+ * "Overview"), but not a route.
+ */
 const nodeItemId = (node: AnalyticsTreeNode, parentPath: string) =>
   node.pageId !== null
     ? pageItemId(node.pageId)
-    : `folder:${nodePath(node, parentPath)}`;
+    : `folder:${node.routePath ?? nodePath(node, parentPath)}`;
+
+/** Enter on a focused row; not on a row inside it, nor in a text field. */
+export const isEnterOnRow = (event: React.KeyboardEvent) =>
+  event.key === 'Enter' && event.target === event.currentTarget;
 
 /** The ids of every row that has rows under it, to keep them open. */
 export const expandableItemIds = (
@@ -101,6 +109,20 @@ export const AnalyticsPageItem: React.FC<AnalyticsPageItemProps> = ({
   return (
     <TreeItem
       itemId={nodeItemId(node, parentPath)}
+      // Enter opens a page, like a click; the tree would only select it, or
+      // fold it if it holds pages. The arrow keys still fold and move.
+      onKeyDown={
+        pageId !== null
+          ? (event: React.KeyboardEvent<HTMLLIElement>) => {
+              if (!isEnterOnRow(event)) return;
+              // eslint-disable-next-line no-param-reassign
+              (event as { defaultMuiPrevented?: boolean }).defaultMuiPrevented =
+                true;
+              event.preventDefault();
+              onOpenPage(pageId);
+            }
+          : undefined
+      }
       label={
         <TreeRow
           icon={

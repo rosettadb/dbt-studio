@@ -230,11 +230,13 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
 
   // Tables and columns dragged from the Data tab drop in as their names, or
   // with Shift as a SELECT (see useSchemaObjectDrop). Monaco's own drop would
-  // insert the dragged text as is. Example pages are read-only.
+  // insert the dragged text as is. Example pages are read-only. The SELECT has
+  // no `;`: the query engine wraps each sql block in a subquery.
   const editorBoxRef = useRef<HTMLDivElement>(null);
   const getEditor = useCallback(() => editorRef.current, []);
   useSchemaObjectDrop(editorBoxRef, getEditor, {
     enabled: !editorCollapsed && !example,
+    omitStatementTerminator: true,
   });
 
   // ── Schema for SQL autocomplete ───────────────────────────────────────
