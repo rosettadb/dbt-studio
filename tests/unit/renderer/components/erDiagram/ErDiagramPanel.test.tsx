@@ -1,7 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { ErDiagramModal } from '../../../../../src/renderer/components/erDiagram/ErDiagramModal';
 import {
   ErDiagramPanel,
   LARGE_SCHEMA_TABLES,
@@ -43,22 +42,19 @@ const tables = [
   },
 ];
 
-describe('ErDiagramModal', () => {
+describe('ErDiagramPanel', () => {
   it('opens on the schema it was opened for, with counts', () => {
     wrap(
-      <ErDiagramModal
-        isOpen
-        onClose={() => {}}
-        sourceName="Warehouse"
+      <ErDiagramPanel
         tables={tables}
         initialSchema="sales"
+        headerStart={<button type="button">Back to editor</button>}
       />,
     );
 
     expect(
-      screen.getByRole('dialog', { name: 'ER Diagram' }),
+      screen.getByRole('button', { name: 'Back to editor' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Warehouse')).toBeInTheDocument();
     expect(screen.getByTestId('diagram')).toHaveTextContent('customers,orders');
     expect(
       screen.getByText(/2 tables · 1 relationships \(1 matched by name\)/),
@@ -66,14 +62,7 @@ describe('ErDiagramModal', () => {
   });
 
   it('switches schema from the dropdown', () => {
-    wrap(
-      <ErDiagramModal
-        isOpen
-        onClose={() => {}}
-        tables={tables}
-        initialSchema="sales"
-      />,
-    );
+    wrap(<ErDiagramPanel tables={tables} initialSchema="sales" />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
     fireEvent.click(screen.getByRole('option', { name: 'audit' }));
@@ -114,12 +103,7 @@ describe('ErDiagramModal', () => {
     };
     const legendFor = (schemaTables: ErTableInput[], schema: string) => {
       const { unmount } = wrap(
-        <ErDiagramModal
-          isOpen
-          onClose={() => {}}
-          tables={schemaTables}
-          initialSchema={schema}
-        />,
+        <ErDiagramPanel tables={schemaTables} initialSchema={schema} />,
       );
       const legend = screen.queryByTestId('er-diagram-legend');
       const text = legend ? legend.textContent : null;
@@ -138,9 +122,7 @@ describe('ErDiagramModal', () => {
 
   it('lists schemas without tables too, and says they are empty', () => {
     wrap(
-      <ErDiagramModal
-        isOpen
-        onClose={() => {}}
+      <ErDiagramPanel
         tables={tables}
         schemaNames={['sales', 'audit', 'staging']}
         initialSchema="sales"
@@ -157,53 +139,31 @@ describe('ErDiagramModal', () => {
   });
 
   it('starts on the first schema when none is given', () => {
-    wrap(<ErDiagramModal isOpen onClose={() => {}} tables={tables} />);
+    wrap(<ErDiagramPanel tables={tables} />);
 
     expect(screen.getByTestId('diagram')).toHaveTextContent('events');
   });
 
   it('says a schema without tables is empty instead of showing another one', () => {
-    wrap(
-      <ErDiagramModal
-        isOpen
-        onClose={() => {}}
-        tables={tables}
-        initialSchema="staging"
-      />,
-    );
+    wrap(<ErDiagramPanel tables={tables} initialSchema="staging" />);
 
     expect(screen.getByText('No tables in this schema.')).toBeInTheDocument();
     expect(screen.queryByTestId('diagram')).not.toBeInTheDocument();
   });
 
   it('shows loading and errors instead of the diagram', () => {
-    const { rerender } = wrap(
-      <ErDiagramModal isOpen onClose={() => {}} tables={[]} isLoading />,
-    );
+    const { rerender } = wrap(<ErDiagramPanel tables={[]} isLoading />);
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
 
     rerender(
       <ThemeProvider theme={theme}>
-        <ErDiagramModal
-          isOpen
-          onClose={() => {}}
-          tables={[]}
-          error="Catalog unreachable"
-        />
+        <ErDiagramPanel tables={[]} error="Catalog unreachable" />
       </ThemeProvider>,
     );
     expect(screen.getByText('Catalog unreachable')).toBeInTheDocument();
     expect(screen.queryByTestId('diagram')).not.toBeInTheDocument();
   });
 
-  it('renders nothing while closed', () => {
-    wrap(<ErDiagramModal isOpen={false} onClose={() => {}} tables={tables} />);
-
-    expect(screen.queryByTestId('er-diagram-modal')).not.toBeInTheDocument();
-  });
-});
-
-describe('ErDiagramPanel', () => {
   it('asks before drawing a very large schema', () => {
     const manyTables = Array.from(
       { length: LARGE_SCHEMA_TABLES + 1 },

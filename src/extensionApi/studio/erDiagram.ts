@@ -1,2 +1,2 @@
-/** Full-screen ER diagram of a connection's tables, one schema at a time. */
-export { ErDiagramModal } from '../../renderer/components/erDiagram/ErDiagramModal';
+/** The ER diagram of one schema with its legend, counts and schema picker. */
+export { ErDiagramPanel } from '../../renderer/components/erDiagram/ErDiagramPanel';

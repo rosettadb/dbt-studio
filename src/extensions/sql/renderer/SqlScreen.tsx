@@ -24,6 +24,7 @@ import {
   Tab,
 } from '@mui/material';
 import {
+  ArrowBack,
   Stop,
   TableChart,
   Refresh,
@@ -78,7 +79,7 @@ import {
   useRenameDuckLakeColumn,
 } from '../../../extensionApi/studio/controllers';
 import { SchemaTreeViewerWithSchema } from '../../../extensionApi/studio/schemaTreeViewer';
-import { ErDiagramModal } from '../../../extensionApi/studio/erDiagram';
+import { ErDiagramPanel } from '../../../extensionApi/studio/erDiagram';
 import { SavedQueriesList } from './sqlEditor/SavedQueriesList';
 import { SqlEditorActions } from './sqlEditor/SqlEditorActions';
 import { AppContext } from '../../../extensionApi/studio/context';
@@ -860,8 +861,13 @@ const Sql = () => {
     ],
   );
 
-  // Schema whose ER diagram is open, or null when it is closed.
+  // Schema whose ER diagram is shown in place of the editor, or null when
+  // the editor is shown. It belongs to the open connection, so switching
+  // connection or tab goes back to the editor.
   const [erDiagramSchema, setErDiagramSchema] = useState<string | null>(null);
+  useEffect(() => {
+    setErDiagramSchema(null);
+  }, [activeConnectionId]);
   // Every schema for the diagram's picker, not the tree's filtered list.
   let erDiagramSchemaNames: string[] | undefined;
   if (isDuckLakeConnection) {
@@ -869,12 +875,28 @@ const Sql = () => {
   } else if (activeConnectionId) {
     erDiagramSchemaNames = tabSchemaNames[activeConnectionId];
   }
+  // Tree actions that write into the editor or show results bring the editor
+  // back first, or they would happen out of sight behind the diagram.
+  const insertTextFromTree = useCallback(
+    (text: string, options: { asStatement: boolean }) => {
+      setErDiagramSchema(null);
+      handleSchemaInsertText(text, options);
+    },
+    [handleSchemaInsertText],
+  );
+  const previewFromTree = useCallback(
+    (sql: string) => {
+      setErDiagramSchema(null);
+      handleSchemaPreview(sql);
+    },
+    [handleSchemaPreview],
+  );
 
   const { onContextMenu: handleSchemaContextMenu, menu: schemaContextMenu } =
     useSchemaTreeContextMenu({
       connectionType: connectionInput?.type,
-      onInsertText: handleSchemaInsertText,
-      onPreviewSql: handleSchemaPreview,
+      onInsertText: insertTextFromTree,
+      onPreviewSql: previewFromTree,
       onRename: handleSchemaRename,
       describeRename: describeSchemaRename,
       onRefresh: handleRefreshSchema,
@@ -1193,14 +1215,6 @@ const Sql = () => {
             </Box>
           )}
           {schemaContextMenu}
-          <ErDiagramModal
-            isOpen={erDiagramSchema !== null}
-            onClose={() => setErDiagramSchema(null)}
-            sourceName={activeConnectionName}
-            tables={isDuckLakeConnection ? duckLakeTables : activeSchema}
-            schemaNames={erDiagramSchemaNames}
-            initialSchema={erDiagramSchema ?? undefined}
-          />
         </Box>
       }
     >
@@ -1369,15 +1383,174 @@ const Sql = () => {
 
                     {activeTab &&
                       connectionInput &&
-                      (hasResults || hasError || isLoading ? (
-                        <SplitPane
-                          split="horizontal"
-                          sizes={sizes}
-                          onChange={(newSizes) =>
-                            setSizes(newSizes as [number, number])
-                          }
-                          sashRender={renderSash}
+                      erDiagramSchema !== null && (
+                        <Box
+                          sx={{ height: '100%' }}
+                          data-testid="sql-er-diagram"
                         >
+                          <ErDiagramPanel
+                            // A new right-click starts on the schema clicked.
+                            key={erDiagramSchema}
+                            tables={
+                              isDuckLakeConnection
+                                ? duckLakeTables
+                                : activeSchema
+                            }
+                            schemaNames={erDiagramSchemaNames}
+                            initialSchema={erDiagramSchema}
+                            headerSx={{ px: 2, py: 1.5 }}
+                            headerStart={
+                              <Box
+                                sx={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 1.5,
+                                }}
+                              >
+                                <Button
+                                  size="small"
+                                  startIcon={<ArrowBack />}
+                                  onClick={() => setErDiagramSchema(null)}
+                                >
+                                  Back to editor
+                                </Button>
+                                <Typography variant="subtitle1">
+                                  ER Diagram
+                                </Typography>
+                              </Box>
+                            }
+                          />
+                        </Box>
+                      )}
+
+                    {/* Hidden, not removed, while the diagram is shown, so the
+                        query, its undo history and a running query survive. */}
+                    <Box
+                      sx={{
+                        height: '100%',
+                        display: erDiagramSchema !== null ? 'none' : 'block',
+                      }}
+                    >
+                      {activeTab &&
+                        connectionInput &&
+                        (hasResults || hasError || isLoading ? (
+                          <SplitPane
+                            split="horizontal"
+                            sizes={sizes}
+                            onChange={(newSizes) =>
+                              setSizes(newSizes as [number, number])
+                            }
+                            sashRender={renderSash}
+                          >
+                            <Box
+                              data-testid="sql-editor-pane"
+                              sx={{ height: '100%' }}
+                            >
+                              <SqlEditor
+                                key={activeTabId}
+                                ref={sqlEditorRef}
+                                completions={completions}
+                                schemaTables={
+                                  isDuckLakeConnection
+                                    ? duckLakeTables
+                                    : activeSchema
+                                }
+                                connectionInput={
+                                  connectionInput as ConnectionInput
+                                }
+                                connectionId={activeTab.connectionId}
+                                initialQuery={activeTab.query}
+                                queryHistory={queryHistory}
+                                setQueryHistory={setQueryHistory}
+                                setLoadingQuery={handleSetLoadingQuery}
+                                setQueryResults={handleQueryResults}
+                                setError={handleSetError}
+                                onQueryChange={handleQueryChange}
+                                onQuerySaved={handleQuerySaved}
+                                onQueryStart={(id, query) => {
+                                  if (activeTabId) {
+                                    setTabExecutions((prev) => ({
+                                      ...prev,
+                                      [activeTabId]: { id, sql: query },
+                                    }));
+                                  }
+                                }}
+                                onQuerySuccess={handleRefreshSchema}
+                                isLoading={isLoadingConnection}
+                              />
+                            </Box>
+
+                            <Box
+                              sx={{
+                                height: '100%',
+                                padding: 1,
+                                minHeight: 0,
+                                overflow: 'hidden',
+                                background: theme.palette.background.paper,
+                              }}
+                            >
+                              {isLoading && (
+                                <Box
+                                  sx={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    height: '100%',
+                                    gap: 2,
+                                  }}
+                                >
+                                  <Button
+                                    variant="contained"
+                                    color="primary"
+                                    onClick={handleCancelQuery}
+                                    size="small"
+                                    startIcon={<Stop />}
+                                  >
+                                    Stop Query
+                                  </Button>
+                                  <CircularProgress size={50} />
+                                </Box>
+                              )}
+                              {!isLoading && hasError && (
+                                <ErrorMessage
+                                  title="Query Failed"
+                                  description={activeTab.error}
+                                  query={
+                                    activeTabId
+                                      ? tabExecutions[activeTabId]?.sql
+                                      : undefined
+                                  }
+                                />
+                              )}
+                              {!isLoading && !hasError && hasResults && (
+                                <QueryResult
+                                  results={activeTab.results}
+                                  exportContext={{
+                                    connectionType: connectionInput.type,
+                                    connectionId: activeTab.connectionId,
+                                    duckLakeInstanceId: isDuckLakeType(
+                                      connectionInput.type,
+                                    )
+                                      ? (connectionInput as any).instanceId
+                                      : undefined,
+                                    duckLakeReady: isDuckLakeType(
+                                      connectionInput.type,
+                                    )
+                                      ? (connectionInput as any).status !==
+                                          'loading' &&
+                                        (connectionInput as any).status !==
+                                          'connecting'
+                                      : undefined,
+                                    originalSql:
+                                      (activeTab.results as any)?.originalSql ??
+                                      activeTab.query,
+                                  }}
+                                />
+                              )}
+                            </Box>
+                          </SplitPane>
+                        ) : (
                           <Box
                             data-testid="sql-editor-pane"
                             sx={{ height: '100%' }}
@@ -1415,114 +1588,8 @@ const Sql = () => {
                               isLoading={isLoadingConnection}
                             />
                           </Box>
-
-                          <Box
-                            sx={{
-                              height: '100%',
-                              padding: 1,
-                              minHeight: 0,
-                              overflow: 'hidden',
-                              background: theme.palette.background.paper,
-                            }}
-                          >
-                            {isLoading && (
-                              <Box
-                                sx={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  height: '100%',
-                                  gap: 2,
-                                }}
-                              >
-                                <Button
-                                  variant="contained"
-                                  color="primary"
-                                  onClick={handleCancelQuery}
-                                  size="small"
-                                  startIcon={<Stop />}
-                                >
-                                  Stop Query
-                                </Button>
-                                <CircularProgress size={50} />
-                              </Box>
-                            )}
-                            {!isLoading && hasError && (
-                              <ErrorMessage
-                                title="Query Failed"
-                                description={activeTab.error}
-                                query={
-                                  activeTabId
-                                    ? tabExecutions[activeTabId]?.sql
-                                    : undefined
-                                }
-                              />
-                            )}
-                            {!isLoading && !hasError && hasResults && (
-                              <QueryResult
-                                results={activeTab.results}
-                                exportContext={{
-                                  connectionType: connectionInput.type,
-                                  connectionId: activeTab.connectionId,
-                                  duckLakeInstanceId: isDuckLakeType(
-                                    connectionInput.type,
-                                  )
-                                    ? (connectionInput as any).instanceId
-                                    : undefined,
-                                  duckLakeReady: isDuckLakeType(
-                                    connectionInput.type,
-                                  )
-                                    ? (connectionInput as any).status !==
-                                        'loading' &&
-                                      (connectionInput as any).status !==
-                                        'connecting'
-                                    : undefined,
-                                  originalSql:
-                                    (activeTab.results as any)?.originalSql ??
-                                    activeTab.query,
-                                }}
-                              />
-                            )}
-                          </Box>
-                        </SplitPane>
-                      ) : (
-                        <Box
-                          data-testid="sql-editor-pane"
-                          sx={{ height: '100%' }}
-                        >
-                          <SqlEditor
-                            key={activeTabId}
-                            ref={sqlEditorRef}
-                            completions={completions}
-                            schemaTables={
-                              isDuckLakeConnection
-                                ? duckLakeTables
-                                : activeSchema
-                            }
-                            connectionInput={connectionInput as ConnectionInput}
-                            connectionId={activeTab.connectionId}
-                            initialQuery={activeTab.query}
-                            queryHistory={queryHistory}
-                            setQueryHistory={setQueryHistory}
-                            setLoadingQuery={handleSetLoadingQuery}
-                            setQueryResults={handleQueryResults}
-                            setError={handleSetError}
-                            onQueryChange={handleQueryChange}
-                            onQuerySaved={handleQuerySaved}
-                            onQueryStart={(id, query) => {
-                              if (activeTabId) {
-                                setTabExecutions((prev) => ({
-                                  ...prev,
-                                  [activeTabId]: { id, sql: query },
-                                }));
-                              }
-                            }}
-                            onQuerySuccess={handleRefreshSchema}
-                            isLoading={isLoadingConnection}
-                          />
-                        </Box>
-                      ))}
+                        ))}
+                    </Box>
                   </Box>
                 </>
               );

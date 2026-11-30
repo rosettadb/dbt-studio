@@ -140,7 +140,7 @@ test.describe('SQL Editor - Data tree interactions', () => {
     expect(await sqlEditor.getQueryText()).toContain(`main.${TABLE}`);
   });
 
-  test('right-click a schema → Show ER diagram draws its tables and keys', async ({
+  test('right-click a schema → Show ER diagram draws it in the editor area', async ({
     electronApp,
   }) => {
     const mainWindow = await findStableWindow(electronApp);
@@ -169,8 +169,10 @@ test.describe('SQL Editor - Data tree interactions', () => {
 
     await tree.runSchemaAction('main', 'er-diagram');
 
-    const diagram = mainWindow.getByTestId('er-diagram-modal');
+    // The diagram takes the editor's place; the editor is only hidden.
+    const diagram = mainWindow.getByTestId('sql-er-diagram');
     await expect(diagram).toBeVisible();
+    await expect(sqlEditor.monacoEditor).toBeHidden();
     await Promise.all(
       [TABLE, 'e2e_customers', 'e2e_invoices'].map((table) =>
         expect(
@@ -182,7 +184,8 @@ test.describe('SQL Editor - Data tree interactions', () => {
     await expect(diagram).toContainText('3 tables · 1 relationships');
     await expect(diagram).not.toContainText('matched by name');
 
-    await mainWindow.keyboard.press('Escape');
+    await diagram.getByRole('button', { name: 'Back to editor' }).click();
     await expect(diagram).toBeHidden();
+    await expect(sqlEditor.monacoEditor).toBeVisible();
   });
 });
