@@ -779,6 +779,13 @@ const Sql = () => {
   // switching either goes back to the editor. Anything that writes into the
   // editor or shows results also goes back, or it would happen out of sight.
   const [erDiagramSchema, setErDiagramSchema] = useState<string | null>(null);
+  // Counts Show ER diagram clicks, so clicking the schema already shown still
+  // starts the panel fresh on it, not on one picked in its dropdown.
+  const [erDiagramOpenCount, setErDiagramOpenCount] = useState(0);
+  const showErDiagram = useCallback((schema: string) => {
+    setErDiagramSchema(schema);
+    setErDiagramOpenCount((count) => count + 1);
+  }, []);
   useEffect(() => {
     setErDiagramSchema(null);
   }, [activeTabId, activeConnectionId]);
@@ -889,7 +896,7 @@ const Sql = () => {
       onRename: handleSchemaRename,
       describeRename: describeSchemaRename,
       onRefresh: handleRefreshSchema,
-      onShowErDiagram: setErDiagramSchema,
+      onShowErDiagram: showErDiagram,
     });
 
   const renderSash = () => (
@@ -1380,8 +1387,8 @@ const Sql = () => {
                           data-testid="sql-er-diagram"
                         >
                           <ErDiagramPanel
-                            // A new right-click starts on the schema clicked.
-                            key={erDiagramSchema}
+                            // Every Show ER diagram starts on the schema clicked.
+                            key={erDiagramOpenCount}
                             tables={
                               isDuckLakeConnection
                                 ? duckLakeTables
@@ -1395,6 +1402,11 @@ const Sql = () => {
                               isDuckLakeConnection
                                 ? duckLakeSchemaLoading
                                 : isLoadingSchema
+                            }
+                            // A failed DuckLake load shows its error, not "No
+                            // tables in this schema."
+                            error={
+                              isDuckLakeConnection ? duckLakeSchemaError : null
                             }
                             headerSx={{ px: 2, py: 1.5 }}
                             headerStart={
