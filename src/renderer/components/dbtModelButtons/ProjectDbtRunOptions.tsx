@@ -1,7 +1,5 @@
 import React from 'react';
-import { PlayCircleOutline, StopCircleOutlined } from '@mui/icons-material';
 import { toast } from 'react-toastify';
-import { SplitButton } from '../splitButton';
 import { usePaletteCommands } from '../commandPalette/commands';
 import { icons } from '../../../../assets';
 import { Icon } from '../icon';
@@ -11,6 +9,7 @@ import {
   DbtCommandType,
   Project,
 } from '../../../types/backend';
+import type { ProjectRunOption } from '../../../types/projectTypes';
 import { useAppContext, useDbt, useProcess, useRosettaDBT } from '../../hooks';
 import { useRefreshProjectFiles } from '../../hooks/useRefreshProjectFiles';
 import {
@@ -29,18 +28,35 @@ import { path } from '../../lib/path';
 import { projectMenuItems } from '../../../extensionHost/renderer/contributions.renderer';
 import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
 
-interface ProjectDbtSplitButtonProps {
+const SERVE_DOCS_ID = 'dbt.docs-serve';
+
+interface ProjectDbtRunOptionsProps {
   project: Project;
+  /** Gets the options to offer and returns what uses them. */
+  children: (options: ProjectRunOption[]) => React.ReactNode;
 }
 
-// Project-level dbt / Rosetta actions, plus the entries extensions add to
-// this menu. Self-contained: it reads
+const rosettaIcon = (
+  <img
+    src={icons.rosetta}
+    alt="Rosetta"
+    width={16}
+    height={16}
+    style={{ display: 'inline-block', objectFit: 'contain' }}
+  />
+);
+
+// Project-level dbt / Rosetta run options, plus the entries extensions add
+// to the project's Run menu. It draws no button: the options go to
+// `children` (the top bar's Run button), and only the dialogs some options
+// open are rendered here. Self-contained: it reads
 // settings, environment and the project's connection itself, refreshes the
 // file tree through the shared query cache, and opens files through the tabs
 // store. Which bottom panel surfaces a run is decided by the panels
 // subscribing to the CLI / cloud-run / runner stores, not here.
-export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
+export const ProjectDbtRunOptions: React.FC<ProjectDbtRunOptionsProps> = ({
   project,
+  children,
 }) => {
   const { data: settings } = useGetSettings();
   const { env: environment } = useAppContext();
@@ -64,6 +80,8 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     docsGenerate: dbtDocsGenerate,
     deps: dbtDeps,
     seed: dbtSeed,
+    stopCurrentCommand: stopDbt,
+    activeCommand: activeDbtCommand,
     isRunning: isRunningDbt,
   } = useDbt(refreshProjectFiles, (command) => {
     setRunInCloudModal(command);
@@ -109,7 +127,8 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
 
   // Define all menu items with environment restrictions
   const allMenuItems: {
-    name: string | React.ReactNode;
+    id: string;
+    name: string;
     onClick: () => void;
     leftIcon: React.ReactNode;
     subTitle: string;
@@ -120,6 +139,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
   }[] = [
     // Rosetta Layer Generation Commands (Local Only)
     {
+      id: 'rosetta.raw-layer',
       name: 'Raw Layer',
       onClick: () => {
         if (!rosettaPath) {
@@ -128,22 +148,12 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
         }
         setOpenRawLayerModal(true);
       },
-      leftIcon: (
-        <img
-          src={icons.rosetta}
-          alt="Rosetta"
-          width={18}
-          height={18}
-          style={{
-            display: 'inline-block',
-            objectFit: 'contain',
-          }}
-        />
-      ),
+      leftIcon: rosettaIcon,
       subTitle: 'Generate dbt Raw Layer',
       localOnly: true,
     },
     {
+      id: 'rosetta.staging-layer',
       name: 'Staging Layer',
       onClick: () => {
         if (!rosettaPath) {
@@ -152,22 +162,12 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
         }
         setStagingModal(true);
       },
-      leftIcon: (
-        <img
-          src={icons.rosetta}
-          alt="Rosetta"
-          width={18}
-          height={18}
-          style={{
-            display: 'inline-block',
-            objectFit: 'contain',
-          }}
-        />
-      ),
+      leftIcon: rosettaIcon,
       subTitle: 'Generate dbt Staging Layer (runs extract first)',
       localOnly: true,
     },
     {
+      id: 'rosetta.incremental-layer',
       name: 'Incremental/Enhanced Layer',
       onClick: () => {
         if (!rosettaPath) {
@@ -176,23 +176,13 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
         }
         setIncrementalModal(true);
       },
-      leftIcon: (
-        <img
-          src={icons.rosetta}
-          alt="Rosetta"
-          width={18}
-          height={18}
-          style={{
-            display: 'inline-block',
-            objectFit: 'contain',
-          }}
-        />
-      ),
+      leftIcon: rosettaIcon,
       subTitle: 'Generate dbt Incremental Layer',
       localOnly: true,
     },
     // Production DBT Commands (Available in both environments)
     {
+      id: 'dbt.run',
       name: 'Run',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -206,6 +196,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.test',
       name: 'Test',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -219,6 +210,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.build',
       name: 'Build',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -232,6 +224,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.compile',
       name: 'Compile',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -245,6 +238,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.debug',
       name: 'Debug',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -258,6 +252,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: true, // Debug is for local development
     },
     {
+      id: 'dbt.docs-generate',
       name: 'Generate Docs',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -272,23 +267,11 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       hidden: isDbtV2, // dbt Core v2 does not support docs generation
     },
     {
-      name: (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-          }}
-        >
-          <span>Serve Docs</span>
-          {isRunning ? <StopCircleOutlined /> : <PlayCircleOutline />}
-        </div>
-      ),
+      // Runs until stopped: the Run button is Stop while the server is up.
+      id: SERVE_DOCS_ID,
+      name: 'Serve Docs',
       onClick: () => {
-        if (isRunning) {
-          stop();
-          return;
-        }
+        if (isRunning) return;
         start(
           `cd "${project.path}" && "${dbtPath}" docs serve`,
           connection?.connection?.name ?? '',
@@ -300,6 +283,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       hidden: isDbtV2, // dbt Core v2 does not support docs generation/serving
     },
     {
+      id: 'dbt.clean',
       name: 'Clean',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -313,6 +297,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.deps',
       name: 'Deps',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -326,6 +311,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.seed',
       name: 'Seed',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -339,6 +325,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     ...contributedItems.map((item) => ({
+      id: item.id,
       name: item.name,
       onClick: () => item.onSelect({ project, settings }),
       leftIcon: <item.icon />,
@@ -364,10 +351,6 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
 
   usePaletteCommands(
     filteredMenuItems
-      .filter(
-        (item): item is typeof item & { name: string } =>
-          typeof item.name === 'string',
-      )
       .filter((item) =>
         [
           'Run',
@@ -414,33 +397,38 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     projectTooltipTitle = 'Please configure dbt path in settings';
   }
 
+  // dbt and Rosetta commands share one command runner, so while any of
+  // them runs none of the others can start. A local dbt command started
+  // here can be stopped; a cloud run or a Rosetta command cannot.
+  const isCommandRunning =
+    isRunningDbt || isRunningRosettaDbt || isCloudRunActive;
+  const canStopDbt = isRunningDbt && activeDbtCommand !== null;
+
+  const options: ProjectRunOption[] = filteredMenuItems.map((item) => {
+    const base = {
+      id: item.id,
+      label: item.name,
+      subTitle: item.subTitle,
+      icon: item.leftIcon,
+      dividerBefore: item.dividerBefore,
+      run: item.onClick,
+    };
+    if (item.id === SERVE_DOCS_ID) {
+      // The docs server is its own process, apart from the command runner.
+      return { ...base, isRunning, stop: () => stop() };
+    }
+    return {
+      ...base,
+      isRunning: isCommandRunning,
+      stop: canStopDbt ? stopDbt : undefined,
+      disabled: cloudV2Blocked,
+      tooltip: projectTooltipTitle,
+    };
+  });
+
   return (
     <>
-      <SplitButton
-        title="Project"
-        tooltipTitle={projectTooltipTitle}
-        disabled={
-          isRunningDbt ||
-          isRunningRosettaDbt ||
-          isCloudRunActive ||
-          cloudV2Blocked
-        }
-        isLoading={isRunningDbt || isRunningRosettaDbt || isCloudRunActive}
-        leftIcon={<PlayCircleOutline />}
-        height={24}
-        menuItems={filteredMenuItems.map((item) => {
-          /* eslint-disable @typescript-eslint/no-unused-vars */
-          const {
-            localOnly: _l,
-            cloudOnly: _c,
-            hidden: _h,
-            ...menuItem
-          } = item;
-          /* eslint-enable @typescript-eslint/no-unused-vars */
-          // dividerBefore is kept — SplitButton supports it
-          return menuItem;
-        })}
-      />
+      {children(options)}
       {openRawLayerModal && project?.path && (
         <RawLayerModal
           isOpen={openRawLayerModal}

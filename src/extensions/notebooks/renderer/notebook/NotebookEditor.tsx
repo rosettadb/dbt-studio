@@ -59,6 +59,7 @@ import { resolveConnectionCredentials } from '../../../../extensionApi/studio/co
 import { useConvertSqlNotebook } from '../pythonNotebooks.controller';
 import { pythonNotebookToSummary } from './python/PythonNotebookEditor';
 import { usePaletteCommand } from '../../../../extensionApi/studio/commands';
+import { useRunAction } from '../../../../extensionApi/studio/runActions';
 
 // Module-level singleton for SQL completion provider
 let sharedCompletionProvider: any = null;
@@ -303,6 +304,21 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
       localCells.length > 0 &&
       !isRunningAll &&
       executingCells.size === 0,
+  );
+
+  // Run All is the Run button of the top bar. A SQL notebook run can't be
+  // cancelled, so the button only shows that it is working.
+  useRunAction(
+    notebook
+      ? {
+          id: 'notebook.sql.run-all',
+          label: 'Run All',
+          run: handleRunAll,
+          isRunning: isRunningAll || executingCells.size > 0,
+          disabled: localCells.length === 0,
+          tooltip: 'Run all SQL cells',
+        }
+      : null,
   );
 
   // Handle keyboard shortcuts
@@ -876,8 +892,6 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
       {/* Toolbar */}
       <NotebookToolbar
         notebook={notebook}
-        isExecuting={isRunningAll || executingCells.size > 0}
-        onRunAll={handleRunAll}
         onExport={handleExport}
         onRename={handleRename}
         onDuplicate={handleDuplicate}

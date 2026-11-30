@@ -1,14 +1,18 @@
 import React from 'react';
 import { blue } from '@mui/material/colors';
 import { icons } from '../../../../assets';
-import { ProjectDbtSplitButton } from '../dbtModelButtons';
+import { ProjectDbtRunOptions } from '../dbtModelButtons';
 import type { Project } from '../../../types/backend';
-import type { ProjectType, ProjectTypeUi } from '../../../types/projectTypes';
+import type {
+  ProjectRunOption,
+  ProjectType,
+  ProjectTypeUi,
+} from '../../../types/projectTypes';
 import { getProjectType } from '../../../shared/projectTypes';
 
 /**
  * Renderer side of project types (plan 95a): each type's icon and its
- * actions in the Project screen's top bar.
+ * options for the Run button of the top bar.
  */
 
 // The coloured dbt logo as a plain <img> (the Home "dbt" card uses the same
@@ -23,8 +27,11 @@ const DbtIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
 
 // A wrapper, not the component itself, so the reference is read at render
 // time and an import cycle through components/ can't leave it undefined.
-const DbtTopMenuActions: React.FC<{ project: Project }> = ({ project }) => (
-  <ProjectDbtSplitButton project={project} />
+const DbtRunOptions: React.FC<{
+  project: Project;
+  children: (options: ProjectRunOption[]) => React.ReactNode;
+}> = ({ project, children }) => (
+  <ProjectDbtRunOptions project={project}>{children}</ProjectDbtRunOptions>
 );
 
 // MUI FolderOutlined path: a 2px folder outline with a transparent inside
@@ -53,11 +60,11 @@ const AnalyticsIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
 );
 
 /**
- * One entry per type. A missing key fails tsc. Analytics has no top bar
- * actions: it has no dbt commands.
+ * One entry per type. A missing key fails tsc. Analytics has no run options
+ * of its own: it has no dbt commands.
  */
 const uis: { readonly [K in ProjectType]: ProjectTypeUi } = {
-  dbt: { Icon: DbtIcon, TopMenuActions: DbtTopMenuActions },
+  dbt: { Icon: DbtIcon, RunOptions: DbtRunOptions },
   analytics: { Icon: AnalyticsIcon },
 };
 

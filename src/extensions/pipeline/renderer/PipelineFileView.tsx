@@ -27,6 +27,8 @@ import {
 import { usePipelineActionId } from '../../../extensionApi/studio/cloudRunController';
 import { projectsServices } from '../../../extensionApi/studio/services';
 import { usePipelineMacros } from './usePipelineMacros';
+import { useRunAction } from '../../../extensionApi/studio/runActions';
+import { PIPELINE_RUN_ACTION_ID } from './pipelineRunAction';
 import type {
   FileViewDefinition,
   FileViewProps,
@@ -107,6 +109,27 @@ const PipelineFileView: React.FC<FileViewProps> = ({ tab, project }) => {
   React.useEffect(() => {
     setCodeMode(false);
   }, [tab.path]);
+
+  // In the code view the pipeline stays on the Run button of the top bar
+  // (the visual editor registers the same entry itself, to ask about
+  // unsaved edits first). It runs the file as saved on disk.
+  useRunAction(
+    codeMode
+      ? {
+          id: PIPELINE_RUN_ACTION_ID,
+          priority: 100,
+          label: 'Run Pipeline',
+          run: handleRun,
+          stop:
+            !isCloud && runnerTask
+              ? () => cancelTask(runnerTask.id)
+              : undefined,
+          isRunning: !isCloud && isLocalRunning && Boolean(runnerTask),
+          disabled: Boolean(runDisabledReason),
+          tooltip: runDisabledReason,
+        }
+      : null,
+  );
 
   const handleVisualSave = React.useCallback(
     async (content: string) => {

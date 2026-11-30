@@ -40,6 +40,7 @@ import { toast } from 'react-toastify';
 import { v4 as uuidv4 } from 'uuid';
 import type { editor } from 'monaco-editor';
 import { usePaletteCommand } from '../../../../../extensionApi/studio/commands';
+import { useRunAction } from '../../../../../extensionApi/studio/runActions';
 import type { Notebook } from '../../../../../extensionApi/studio/notebooksTypes';
 import type {
   ExecuteCellResult,
@@ -1057,6 +1058,22 @@ export const PythonNotebookEditor = forwardRef<
       status: 'missing',
     };
 
+  // Run all and Interrupt are the Run button of the top bar: Run All while
+  // the kernel is idle, Stop (interrupt) while it works.
+  useRunAction(
+    notebook
+      ? {
+          id: 'notebook.python.run-all',
+          label: 'Run All',
+          run: handleRunAll,
+          stop: () => interruptKernel.mutate(notebookId),
+          isRunning: kernel?.status === 'busy' || isRunningAll,
+          disabled: effectiveRuntime.status !== 'ready',
+          tooltip: 'Run all cells',
+        }
+      : null,
+  );
+
   // ── Render ──────────────────────────────────────────────────────
   if (isLoading) {
     return (
@@ -1100,9 +1117,6 @@ export const PythonNotebookEditor = forwardRef<
         runtime={effectiveRuntime}
         envMessage={envMessage}
         kernel={kernel}
-        isRunningAll={isRunningAll}
-        onRunAll={handleRunAll}
-        onInterrupt={() => interruptKernel.mutate(notebookId)}
         onRestart={() => {
           setActiveCells([]);
           restartKernel.mutate(notebookId);

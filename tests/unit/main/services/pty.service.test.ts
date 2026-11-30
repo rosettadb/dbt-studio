@@ -8,6 +8,7 @@ import {
   PtyServiceDeps,
   PtySpawn,
   nodePtyLoadPath,
+  runCommandArgs,
 } from '../../../../src/main/services/pty.service';
 import type { ShellProfile } from '../../../../src/types/pty';
 
@@ -532,5 +533,124 @@ describe('nodePtyLoadPath', () => {
     (['darwin', 'linux', 'win32'] as const).forEach((platform) => {
       expect(nodePtyLoadPath(devPath, platform, () => true)).toBe(devPath);
     });
+  });
+});
+
+describe('PtyService command runs', () => {
+  const run = {
+    runId: 'custom.api',
+    command: 'python main.py',
+    title: 'Run API',
+    env: { PORT: '8000', PATH: '/venv/bin' },
+  };
+
+  it('runs the command in the shell with its environment on top', async () => {
+    const { service, spawn } = setup();
+
+    const info = await service.create({ ...request, run });
+
+    expect(spawn).toHaveBeenCalledWith(
+      '/bin/zsh',
+      ['-l', '-i', '-c', 'python main.py'],
+      {
+        name: 'xterm-256color',
+        cols: 120,
+        rows: 32,
+        cwd: '/projects/demo',
+        env: { PATH: '/venv/bin', PORT: '8000' },
+      },
+    );
+    expect(info).toMatchObject({
+      runId: 'custom.api',
+      title: 'Run API',
+      customTitle: true,
+    });
+    expect(service.list()[0].runId).toBe('custom.api');
+  });
+
+  it('leaves a plain shell without a run id', async () => {
+    const { service } = setup();
+
+    const info = await service.create(request);
+
+    expect(info.runId).toBeUndefined();
+  });
+
+  it('drops environment entries that are not text or have no usable name', async () => {
+    const { service, spawn } = setup();
+
+    await service.create({
+      ...request,
+      run: {
+        ...run,
+        env: {
+          GOOD: 'yes',
+          ' ': 'blank name',
+          'A=B': 'bad name',
+          NUM: 1 as unknown as string,
+        },
+      },
+    });
+
+    expect(spawn.mock.calls[0][2].env).toEqual({
+      PATH: '/usr/bin',
+      GOOD: 'yes',
+    });
+  });
+
+  it('does not run a command in another folder than asked', async () => {
+    const { service, spawn } = setup();
+
+    await expect(
+      service.create({ ...request, cwd: '/projects/gone', run }),
+    ).rejects.toThrow('"/projects/gone" does not exist');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('rejects a run without a command', async () => {
+    const { service, spawn } = setup();
+
+    await expect(
+      service.create({ ...request, run: { ...run, command: '   ' } }),
+    ).rejects.toThrow('A command is required');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('builds the run arguments each shell understands', () => {
+    const profile = (shortName: string, args: string[]): ShellProfile => ({
+      id: shortName,
+      name: shortName,
+      shortName,
+      path: shortName,
+      args,
+    });
+
+    expect(runCommandArgs(profile('bash', []), 'make')).toEqual([
+      '-i',
+      '-c',
+      'make',
+    ]);
+    // Git Bash is already interactive
+    expect(runCommandArgs(profile('bash', ['--login', '-i']), 'make')).toEqual([
+      '--login',
+      '-i',
+      '-c',
+      'make',
+    ]);
+    expect(runCommandArgs(profile('pwsh', ['-NoLogo']), 'make')).toEqual([
+      '-NoLogo',
+      '-Command',
+      'make',
+    ]);
+    expect(runCommandArgs(profile('powershell', ['-NoLogo']), 'make')).toEqual([
+      '-NoLogo',
+      '-Command',
+      'make',
+    ]);
+    expect(runCommandArgs(profile('cmd', []), 'make')).toEqual([
+      '/d',
+      '/c',
+      'make',
+    ]);
   });
 });

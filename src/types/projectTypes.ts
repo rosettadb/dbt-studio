@@ -10,7 +10,7 @@ import type { Project } from './backend';
  * - Definitions and lookups: src/shared/projectTypes.ts
  * - Main process (scaffold, connection changes, clone/import detection):
  *   src/main/services/projectTypes.service.ts
- * - Renderer (type icons, top bar actions):
+ * - Renderer (type icons, Run button options):
  *   src/renderer/components/projectTypes/
  *
  * Screens, services and hooks never compare `project.type`; they read the
@@ -86,10 +86,37 @@ export interface ProjectTypeMain {
   detectRoot(folder: string): Promise<string | null>;
 }
 
+/**
+ * One thing a project type lets the Run button of the top bar run: a dbt
+ * command, a Rosetta layer generation, an entry an extension added.
+ */
+export interface ProjectRunOption {
+  id: string;
+  label: string;
+  subTitle?: string;
+  icon?: React.ReactNode;
+  dividerBefore?: boolean;
+  run: () => void;
+  /** Given, the Run button is Stop while this option `isRunning`. */
+  stop?: () => void;
+  isRunning?: boolean;
+  disabled?: boolean;
+  /** Why the option can't run, or anything else worth a tooltip. */
+  tooltip?: string;
+}
+
 /** Renderer side of one project type (components/projectTypes). */
 export interface ProjectTypeUi {
   /** Type icon at `size` px. */
   Icon: React.ComponentType<{ size?: number }>;
-  /** Actions in the project workspace's top bar; none when absent. */
-  TopMenuActions?: React.ComponentType<{ project: Project }>;
+  /**
+   * The type's own options for the Run button of the top bar. It hands them
+   * to `children` and may render dialogs its options open, but no button.
+   * Absent when the type has none; the user's own commands are added for
+   * every type.
+   */
+  RunOptions?: React.ComponentType<{
+    project: Project;
+    children: (options: ProjectRunOption[]) => React.ReactNode;
+  }>;
 }

@@ -24,7 +24,6 @@ import {
   Tab,
 } from '@mui/material';
 import {
-  Stop,
   TableChart,
   Refresh,
   FilterList,
@@ -44,6 +43,7 @@ import { useLocalStorage } from '../../../extensionApi/studio/hooks';
 import { ConnectionInput, Table } from '../../../extensionApi/studio/types';
 import { QueryHistoryType } from './types';
 import { AppLayout } from '../../../extensionApi/studio/layout';
+import { useRunAction } from '../../../extensionApi/studio/runActions';
 import { utils } from '../../../extensionApi/studio/helpers';
 import { SchemaViewContainer, SchemaViewGrid } from './screenStyles';
 import {
@@ -885,6 +885,22 @@ const Sql = () => {
   const hasError = activeTab?.error;
   const isLoading = activeTab?.isLoading;
 
+  // The open tab's query on the Run button of the top bar: Run sends the
+  // whole editor, and while it runs the button is Stop. Nothing is
+  // registered while a contributed tab, or no connection, is in front.
+  useRunAction(
+    activeTab && connectionInput && !activeContributedTab
+      ? {
+          id: 'sql.run',
+          label: 'Run',
+          run: () => sqlEditorRef.current?.runAll(),
+          stop: handleCancelQuery,
+          isRunning: Boolean(isLoading),
+          tooltip: 'Run all queries in this tab',
+        }
+      : null,
+  );
+
   return (
     <AppLayout
       data-testid="sql-editor-screen"
@@ -1416,15 +1432,6 @@ const Sql = () => {
                                   gap: 2,
                                 }}
                               >
-                                <Button
-                                  variant="contained"
-                                  color="primary"
-                                  onClick={handleCancelQuery}
-                                  size="small"
-                                  startIcon={<Stop />}
-                                >
-                                  Stop Query
-                                </Button>
                                 <CircularProgress size={50} />
                               </Box>
                             )}

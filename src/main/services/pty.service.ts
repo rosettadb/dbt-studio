@@ -7,6 +7,7 @@ import type {
   PtyCreateRequest,
   PtyDataEvent,
   PtyExitEvent,
+  PtyRunRequest,
   PtySessionInfo,
   PtySnapshot,
   PtyTitleEvent,
@@ -113,6 +114,43 @@ const clampInt = (
     : fallback;
 
 /**
+ * Arguments that make `profile`'s shell run one command and exit. POSIX
+ * shells stay interactive (`-i`) so the user's rc file, and with it their
+ * PATH, aliases and version managers, applies to the command.
+ */
+export const runCommandArgs = (
+  profile: ShellProfile,
+  command: string,
+): string[] => {
+  const name = profile.shortName.toLowerCase();
+  if (name === 'cmd') return [...profile.args, '/d', '/c', command];
+  if (name === 'pwsh' || name === 'powershell') {
+    return [...profile.args, '-Command', command];
+  }
+  const interactive = profile.args.includes('-i') ? [] : ['-i'];
+  return [...profile.args, ...interactive, '-c', command];
+};
+
+const isValidRun = (run: unknown): run is PtyRunRequest =>
+  !!run &&
+  typeof (run as PtyRunRequest).runId === 'string' &&
+  typeof (run as PtyRunRequest).command === 'string' &&
+  (run as PtyRunRequest).command.trim().length > 0;
+
+/** Only string values under non-empty names reach the shell's environment. */
+const cleanRunEnv = (env: unknown): Record<string, string> => {
+  if (!env || typeof env !== 'object') return {};
+  const result: Record<string, string> = {};
+  Object.entries(env as Record<string, unknown>).forEach(([key, value]) => {
+    const name = key.trim();
+    if (name && !name.includes('=') && typeof value === 'string') {
+      result[name] = value;
+    }
+  });
+  return result;
+};
+
+/**
  * Owns the real shell processes behind the terminal panel. Sessions live in
  * the main process and are independent of any React component (and of the
  * window's renderer being reloaded): the renderer only attaches to them.
@@ -168,12 +206,29 @@ export class PtyService {
       typeof request.cwd === 'string' && this.deps.isDirectory(request.cwd)
         ? request.cwd
         : this.deps.homedir();
-    const env = await this.deps.buildEnv();
+    if (request.run !== undefined && !isValidRun(request.run)) {
+      throw new Error('A command is required to run.');
+    }
+    const { run } = request;
+    // A shell can open in the home folder when its own is gone; a command
+    // must not run somewhere else than asked.
+    if (run && cwd !== request.cwd) {
+      throw new Error(`The folder "${String(request.cwd)}" does not exist.`);
+    }
+    const env = {
+      ...(await this.deps.buildEnv()),
+      ...(run ? cleanRunEnv(run.env) : {}),
+    };
     if (this.shuttingDown) throw new Error('Terminal shutdown is in progress.');
+    const args = run ? runCommandArgs(profile, run.command) : profile.args;
+    const runTitle =
+      run && typeof run.title === 'string'
+        ? run.title.trim().slice(0, MAX_TITLE_LENGTH)
+        : '';
 
     let pty: PtyProcess;
     try {
-      pty = this.deps.spawn(profile.path, profile.args, {
+      pty = this.deps.spawn(profile.path, args, {
         name: 'xterm-256color',
         cols,
         rows,
@@ -189,8 +244,9 @@ export class PtyService {
       info: {
         id: randomUUID(),
         projectId: request.projectId,
-        title: profile.shortName,
-        customTitle: false,
+        // A run keeps its command's name; a shell follows its process.
+        title: runTitle || profile.shortName,
+        customTitle: Boolean(runTitle),
         profileId: profile.id,
         profileName: profile.name,
         shellPath: profile.path,
@@ -201,6 +257,7 @@ export class PtyService {
         createdAt: Date.now(),
         exited: false,
         exitCode: null,
+        ...(run ? { runId: run.runId } : {}),
       },
       pty,
       profile,

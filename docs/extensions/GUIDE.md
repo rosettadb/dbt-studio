@@ -153,6 +153,29 @@ A screen renders inside `AppLayout`, which sets the side panel and the top bar f
 
 Always use `AppLayout`; without it the previous screen's side panel stays visible.
 
+**The Run button of the top bar.** The top bar has one Run button for whatever is in front: the project's selected command, the open SQL tab, the open notebook, the open pipeline. When your screen or file view has something to run, put it there instead of drawing your own Run button:
+
+```jsx
+import { useRunAction } from '@rosetta/studio-api';
+
+useRunAction(
+  job
+    ? {
+        id: 'my-jobs.run',        // unique; one entry per id
+        label: 'Run Job',
+        run: () => start(job),
+        stop: () => cancel(job),  // optional: the button is Stop while isRunning
+        isRunning,
+        disabled: !canRun,
+        tooltip: canRun ? undefined : 'Pick a connection first',
+        priority: 100,            // optional, see below
+      }
+    : null,                       // null: nothing to run right now
+);
+```
+
+The action is on the button while the component is mounted; with nothing registered the button is hidden. The handlers may change on every render. Without `stop` the button shows a spinner while `isRunning`. When several actions are registered the highest `priority` is shown (the latest among equals): a whole screen uses the default `0`, and the file or item that is open inside a screen uses `100` so it takes the button over while it is in front, as an open pipeline does on the project screen. `options`, `selectedOptionId` and `onSelectOption` add a dropdown of things to pick from.
+
 ### 4.3 Components inside an existing screen (slots)
 
 A screen that accepts contributions renders `<Slot id="..." props={...} />` (or reads `useSlot(id)` to lay them out itself). You add to it:
@@ -247,7 +270,7 @@ api.projectMenu.addItem({
 });
 ```
 
-A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed). The run menu is the split button in the top bar of the project screen; today it is shown for dbt projects.
+A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed). The run menu is the dropdown of the Run button in the top bar of the project screen: picking an entry makes it what the Run button runs, and `onSelect` is called when the user then presses Run. Today extension entries are listed for dbt projects.
 
 To open a dialog from a row button or a menu entry, keep the "what should be open" state in a small store of your own and render the dialog from a contribution to `STUDIO_SLOTS.projectOverlays`.
 

@@ -15,7 +15,6 @@ import {
   Button,
 } from '@mui/material';
 import {
-  PlayArrow as RunAllIcon,
   Add as AddCellIcon,
   CleaningServices as ClearIcon,
   GetApp as ExportIcon,
@@ -28,8 +27,6 @@ import { Notebook } from '../../../../extensionApi/studio/notebooksTypes';
 
 interface NotebookToolbarProps {
   notebook: Notebook;
-  isExecuting: boolean;
-  onRunAll: () => void;
   onExport: () => void;
   onRename?: () => void;
   onDuplicate?: () => void;
@@ -41,8 +38,6 @@ interface NotebookToolbarProps {
 
 export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
   notebook,
-  isExecuting,
-  onRunAll,
   onExport,
   onRename,
   onDuplicate,
@@ -363,34 +358,6 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           }}
         >
           Clear
-        </Button>
-
-        {/* Run All Button */}
-        <Button
-          startIcon={<RunAllIcon sx={{ fontSize: 16 }} />}
-          variant="contained"
-          size="small"
-          onClick={onRunAll}
-          disabled={notebook.cells.length === 0 || isExecuting}
-          sx={{
-            textTransform: 'none',
-            fontSize: '0.8125rem',
-            height: 28,
-            px: 1.5,
-            minWidth: 'auto',
-            bgcolor:
-              theme.palette.mode === 'dark' ? 'primary.dark' : 'primary.main',
-            '&:hover': {
-              bgcolor:
-                theme.palette.mode === 'dark' ? 'primary.main' : 'primary.dark',
-            },
-            '&.Mui-disabled': {
-              bgcolor: theme.palette.mode === 'dark' ? 'grey.800' : 'grey.300',
-              color: theme.palette.mode === 'dark' ? 'grey.600' : 'grey.500',
-            },
-          }}
-        >
-          Run All
         </Button>
       </Box>
     </Box>

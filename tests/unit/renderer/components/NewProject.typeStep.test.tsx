@@ -5,7 +5,7 @@ import { NewProject } from '../../../../src/renderer/components/newProject';
 import type { ProjectType } from '../../../../src/types/projectTypes';
 
 jest.mock('../../../../src/renderer/components/dbtModelButtons', () => ({
-  ProjectDbtSplitButton: () => null,
+  ProjectDbtRunOptions: () => null,
 }));
 
 jest.mock('../../../../assets', () => ({
