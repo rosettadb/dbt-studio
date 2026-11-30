@@ -78,7 +78,12 @@ const getReadableTypeName = (typeId: number | string): string => {
     unknown: 'UNKNOWN',
   };
 
-  return typeMap[typeId] || typeMap.unknown;
+  if (typeMap[typeId]) return typeMap[typeId];
+  // Connections like DuckDB send the type name itself, e.g. DECIMAL(10,2)
+  if (typeof typeId === 'string' && typeId && Number.isNaN(Number(typeId))) {
+    return typeId;
+  }
+  return typeMap.unknown;
 };
 
 interface MiniSqlEditorModalProps {
