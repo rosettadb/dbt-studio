@@ -9,6 +9,7 @@ import {
   groupBy,
   like,
   monthOf,
+  ORDERS_TABLE,
   OrderRow,
   Row,
   sampleOrders,
@@ -299,4 +300,5 @@ export const salesOverview: ExamplePage = {
   routePath: '/examples/sales-overview',
   markdown,
   resolve,
+  sampleTables: [ORDERS_TABLE],
 };

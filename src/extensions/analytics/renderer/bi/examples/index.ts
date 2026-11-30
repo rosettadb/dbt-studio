@@ -10,7 +10,7 @@ import { supportOperations } from './supportOperations';
 import { productAnalytics } from './productAnalytics';
 import type { ExamplePage } from './types';
 
-export type { ExamplePage } from './types';
+export type { ExamplePage, SampleTable } from './types';
 
 export const EXAMPLE_PAGES: ExamplePage[] = [
   salesOverview,
@@ -61,9 +61,13 @@ export async function executeExampleQuery(
   }
 }
 
+/** Title of the note at the top of a copy of an example. */
+export const COPY_NOTE_TITLE = 'Point the queries at your own tables';
+
 /**
  * Markdown for a user's copy of an example: same page, minus the
- * "read-only example" notice, with a note to point the SQL at real tables.
+ * "read-only example" notice, with a note (shown on the page until the user
+ * deletes it) that its SQL still reads the sample tables.
  */
 export function duplicateMarkdown(example: ExamplePage, title: string): string {
   const withoutNotice = example.markdown.replace(
@@ -72,12 +76,16 @@ export function duplicateMarkdown(example: ExamplePage, title: string): string {
   );
   const body = withoutNotice.replace(/^---\n[\s\S]*?\n---\n*/, '');
   const safeTitle = title.replace(/"/g, '\\"').replace(/\n/g, ' ');
+  const tables = example.sampleTables
+    .map((table) => `\`${table.name}\``)
+    .join(', ');
   return `---
 title: "${safeTitle}"
 ---
 
-<!-- Copied from the "${example.title}" example. The SQL expects tables named like the
-     sample data (orders, tickets, accounts); change it to read your own tables. -->
+<Alert status="warning" title="${COPY_NOTE_TITLE}">
+This page is a copy of the "${example.title}" example. Its SQL reads the example's sample data (${tables}), which is not in your connection, so the queries fail until you change them to read your own tables. The **Data** tab lists your tables. Delete this note when you are done.
+</Alert>
 
 ${body}`;
 }

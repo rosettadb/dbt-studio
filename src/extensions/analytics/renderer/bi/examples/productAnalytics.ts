@@ -7,6 +7,7 @@
 import type { InputState } from '../engine';
 import {
   AccountRow,
+  ACCOUNTS_TABLE,
   avg,
   groupBy,
   PLANS,
@@ -202,4 +203,5 @@ export const productAnalytics: ExamplePage = {
   routePath: '/examples/product-analytics',
   markdown,
   resolve,
+  sampleTables: [ACCOUNTS_TABLE],
 };

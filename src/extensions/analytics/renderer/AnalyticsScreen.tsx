@@ -233,6 +233,7 @@ const AnalyticsScreen: React.FC = () => {
             {activePageId ? (
               <AnalyticsEditor
                 connectionId={connectionId ?? ''}
+                connectionName={connection?.name}
                 pageId={activePageId}
               />
             ) : (

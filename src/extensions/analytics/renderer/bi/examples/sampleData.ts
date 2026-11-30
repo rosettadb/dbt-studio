@@ -3,6 +3,8 @@
  * fixed seed so every user sees the same numbers, with no connection needed.
  */
 
+import type { SampleTable } from './types';
+
 /* eslint-disable no-bitwise -- unsigned 32-bit arithmetic for a seeded PRNG */
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -52,6 +54,21 @@ export interface OrderRow {
   revenue: number;
   cost: number;
 }
+
+const orderColumns: (keyof OrderRow)[] = [
+  'order_date',
+  'region',
+  'channel',
+  'category',
+  'customer',
+  'revenue',
+  'cost',
+];
+/** The table the Sales Overview SQL reads. */
+export const ORDERS_TABLE: SampleTable = {
+  name: 'orders',
+  columns: orderColumns,
+};
 
 export const REGIONS = [
   'North America',
@@ -138,6 +155,22 @@ export interface TicketRow {
   status: string;
 }
 
+const ticketColumns: (keyof TicketRow)[] = [
+  'created_date',
+  'priority',
+  'channel',
+  'agent',
+  'category',
+  'resolution_hours',
+  'csat',
+  'status',
+];
+/** The table the Support Operations SQL reads. */
+export const TICKETS_TABLE: SampleTable = {
+  name: 'tickets',
+  columns: ticketColumns,
+};
+
 export const PRIORITIES = ['Urgent', 'High', 'Normal', 'Low'];
 const AGENTS = ['Ana', 'Ben', 'Chen', 'Dara', 'Eli', 'Fatima', 'Goran', 'Hana'];
 const TICKET_CATEGORIES = [
@@ -203,6 +236,25 @@ export interface AccountRow {
   uses_api: boolean;
   churned: boolean;
 }
+
+const accountColumns: (keyof AccountRow)[] = [
+  'account',
+  'plan',
+  'signup_month',
+  'seats',
+  'weekly_active_users',
+  'sessions_per_user',
+  'mrr',
+  'uses_reports',
+  'uses_alerts',
+  'uses_api',
+  'churned',
+];
+/** The table the Product Analytics SQL reads. */
+export const ACCOUNTS_TABLE: SampleTable = {
+  name: 'accounts',
+  columns: accountColumns,
+};
 
 export const PLANS = ['Free', 'Starter', 'Growth', 'Enterprise'];
 

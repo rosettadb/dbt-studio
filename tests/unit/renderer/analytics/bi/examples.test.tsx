@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
+  COPY_NOTE_TITLE,
   duplicateMarkdown,
   EXAMPLE_PAGES,
   executeExampleQuery,
@@ -120,6 +121,30 @@ describe('example dashboards', () => {
     expect(copy).toContain('```sql summary');
     expect(validatePage(copy)).toEqual([]);
   });
+
+  it('copies say on the page that their SQL still reads the sample tables', () => {
+    const copy = duplicateMarkdown(EXAMPLE_PAGES[1], 'My support page');
+    expect(copy).toContain(
+      `<Alert status="warning" title="${COPY_NOTE_TITLE}">`,
+    );
+    expect(copy).toContain('"Support Operations" example');
+    expect(copy).toContain('(`tickets`)');
+    // The note comes first, right after the front matter
+    expect(copy.indexOf(COPY_NOTE_TITLE)).toBeLessThan(copy.indexOf('```sql'));
+  });
+
+  it.each(EXAMPLE_PAGES.map((p) => [p.title, p] as const))(
+    '%s: names the sample tables its SQL reads',
+    (_, example) => {
+      expect(example.sampleTables.length).toBeGreaterThan(0);
+      example.sampleTables.forEach((table) => {
+        expect(example.markdown).toMatch(
+          new RegExp(`\\bfrom\\s+${table.name}\\b`, 'i'),
+        );
+        expect(table.columns.length).toBeGreaterThan(0);
+      });
+    },
+  );
 
   it('lists the examples and opens one on click', () => {
     const onOpenPage = jest.fn();

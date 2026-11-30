@@ -13,6 +13,7 @@ import {
   sampleTickets,
   SAMPLE_END,
   TicketRow,
+  TICKETS_TABLE,
 } from './sampleData';
 import type { ExamplePage } from './types';
 
@@ -278,4 +279,5 @@ export const supportOperations: ExamplePage = {
   routePath: '/examples/support-operations',
   markdown,
   resolve,
+  sampleTables: [TICKETS_TABLE],
 };

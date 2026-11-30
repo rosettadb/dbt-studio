@@ -61,6 +61,7 @@ import {
   getExamplePage,
   requestOpenAnalyticsPage,
 } from './bi/examples';
+import { DuplicateExampleDialog } from './bi/examples/DuplicateExampleDialog';
 import { AnalyticsPreviewErrorBoundary } from './AnalyticsPreviewErrorBoundary';
 import {
   AnalyticsEditorResultsSummary,
@@ -74,6 +75,8 @@ import {
 
 interface AnalyticsEditorProps {
   connectionId: string;
+  /** Shown when copying an example, which is saved with this connection. */
+  connectionName?: string;
   pageId: string;
   onSchemaChange?: () => void;
 }
@@ -133,6 +136,7 @@ ORDER BY 1
 
 export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   connectionId,
+  connectionName,
   pageId,
   onSchemaChange,
 }) => {
@@ -371,6 +375,10 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   }, [connectionId, pageId, handleMarkdownChange, getBridgeResults, example]);
 
   // ── Examples: copy into the user's pages ─────────────────────────────
+  // Asked first: the copy's queries read sample tables the connection lacks.
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  useEffect(() => setDuplicateDialogOpen(false), [pageId]);
+
   const handleDuplicateExample = useCallback(() => {
     if (!example || !connectionId) return;
     const slug = example.routePath.split('/').pop() ?? 'example';
@@ -662,7 +670,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
                   size="small"
                   variant="contained"
                   startIcon={<ContentCopy sx={{ fontSize: 14 }} />}
-                  onClick={handleDuplicateExample}
+                  onClick={() => setDuplicateDialogOpen(true)}
                   disabled={!connectionId || createAnalyticsPage.isLoading}
                   sx={{ textTransform: 'none', py: 0.25 }}
                 >
@@ -670,6 +678,16 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
                 </Button>
               </span>
             </Tooltip>
+            <DuplicateExampleDialog
+              open={duplicateDialogOpen}
+              example={example}
+              connectionName={connectionName}
+              onCancel={() => setDuplicateDialogOpen(false)}
+              onDuplicate={() => {
+                setDuplicateDialogOpen(false);
+                handleDuplicateExample();
+              }}
+            />
           </>
         )}
 
