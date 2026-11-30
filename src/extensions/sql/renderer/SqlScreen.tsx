@@ -774,8 +774,18 @@ const Sql = () => {
   const renameDuckLakeTable = useRenameDuckLakeTable();
   const renameDuckLakeColumn = useRenameDuckLakeColumn();
 
+  // Schema whose ER diagram is shown in place of the editor, or null when
+  // the editor is shown. It belongs to the open tab and its connection, so
+  // switching either goes back to the editor. Anything that writes into the
+  // editor or shows results also goes back, or it would happen out of sight.
+  const [erDiagramSchema, setErDiagramSchema] = useState<string | null>(null);
+  useEffect(() => {
+    setErDiagramSchema(null);
+  }, [activeTabId, activeConnectionId]);
+
   const handleSchemaInsertText = useCallback(
     (text: string, options: { asStatement: boolean }) => {
+      setErDiagramSchema(null);
       if (!sqlEditorRef.current?.insertText(text, options)) {
         toast.info('Open a SQL editor tab to insert text');
       }
@@ -784,6 +794,7 @@ const Sql = () => {
   );
 
   const handleSchemaPreview = useCallback((sql: string) => {
+    setErDiagramSchema(null);
     if (!sqlEditorRef.current) {
       toast.info('Open a SQL editor tab to preview data');
       return;
@@ -846,6 +857,7 @@ const Sql = () => {
             )
           : buildRenameTableStatement(ref, newName, connectionInput?.type);
 
+      setErDiagramSchema(null);
       if (sqlEditorRef.current?.insertText(sql, { asStatement: true })) {
         toast.info('Rename statement inserted. Review it, then run it.');
       } else {
@@ -861,13 +873,6 @@ const Sql = () => {
     ],
   );
 
-  // Schema whose ER diagram is shown in place of the editor, or null when
-  // the editor is shown. It belongs to the open connection, so switching
-  // connection or tab goes back to the editor.
-  const [erDiagramSchema, setErDiagramSchema] = useState<string | null>(null);
-  useEffect(() => {
-    setErDiagramSchema(null);
-  }, [activeConnectionId]);
   // Every schema for the diagram's picker, not the tree's filtered list.
   let erDiagramSchemaNames: string[] | undefined;
   if (isDuckLakeConnection) {
@@ -875,28 +880,12 @@ const Sql = () => {
   } else if (activeConnectionId) {
     erDiagramSchemaNames = tabSchemaNames[activeConnectionId];
   }
-  // Tree actions that write into the editor or show results bring the editor
-  // back first, or they would happen out of sight behind the diagram.
-  const insertTextFromTree = useCallback(
-    (text: string, options: { asStatement: boolean }) => {
-      setErDiagramSchema(null);
-      handleSchemaInsertText(text, options);
-    },
-    [handleSchemaInsertText],
-  );
-  const previewFromTree = useCallback(
-    (sql: string) => {
-      setErDiagramSchema(null);
-      handleSchemaPreview(sql);
-    },
-    [handleSchemaPreview],
-  );
 
   const { onContextMenu: handleSchemaContextMenu, menu: schemaContextMenu } =
     useSchemaTreeContextMenu({
       connectionType: connectionInput?.type,
-      onInsertText: insertTextFromTree,
-      onPreviewSql: previewFromTree,
+      onInsertText: handleSchemaInsertText,
+      onPreviewSql: handleSchemaPreview,
       onRename: handleSchemaRename,
       describeRename: describeSchemaRename,
       onRefresh: handleRefreshSchema,
@@ -1200,6 +1189,7 @@ const Sql = () => {
               <SavedQueriesList
                 connectionId={activeConnectionId}
                 onOpenQuery={(query) => {
+                  setErDiagramSchema(null);
                   if (activeTabId) {
                     updateTabQuery(activeTabId, query);
                   }
@@ -1282,6 +1272,7 @@ const Sql = () => {
                           query={activeTab.query}
                           queryHistory={queryHistory}
                           onQuerySelect={(query) => {
+                            setErDiagramSchema(null);
                             updateTabQuery(activeTab.id, query);
                             connectorsServices
                               .updateConnectionQuery(
@@ -1398,6 +1389,13 @@ const Sql = () => {
                             }
                             schemaNames={erDiagramSchemaNames}
                             initialSchema={erDiagramSchema}
+                            // While a refresh runs the tables are empty; show
+                            // loading, not "No tables in this schema."
+                            isLoading={
+                              isDuckLakeConnection
+                                ? duckLakeSchemaLoading
+                                : isLoadingSchema
+                            }
                             headerSx={{ px: 2, py: 1.5 }}
                             headerStart={
                               <Box
