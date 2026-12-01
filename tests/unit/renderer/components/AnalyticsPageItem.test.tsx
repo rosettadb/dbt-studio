@@ -3,9 +3,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   AnalyticsPageItem,
   expandableItemIds,
+  pageIdFromItemId,
   pageItemId,
 } from '../../../../src/extensions/analytics/renderer/AnalyticsPageItem';
-import { AnalyticsTree } from '../../../../src/extensions/analytics/renderer/AnalyticsTree';
+import {
+  AnalyticsTree,
+  openOnKeyboardSelect,
+} from '../../../../src/extensions/analytics/renderer/AnalyticsTree';
 import type { AnalyticsTreeNode } from '../../../../src/types/analyticsPages';
 
 const page = (label: string, pageId: string): AnalyticsTreeNode => ({
@@ -33,6 +37,11 @@ const renderItem = (node: AnalyticsTreeNode, activePageId: string | null) => {
     <AnalyticsTree
       defaultExpandedItems={expandableItemIds([node])}
       selectedItems={activePageId ? pageItemId(activePageId) : null}
+      // The same wiring as the Pages tree
+      onItemSelectionToggle={openOnKeyboardSelect((itemId) => {
+        const pageId = pageIdFromItemId(itemId);
+        if (pageId) handlers.onOpenPage(pageId);
+      })}
     >
       {/* eslint-disable-next-line react/jsx-props-no-spreading */}
       <AnalyticsPageItem node={node} {...handlers} />
@@ -86,6 +95,34 @@ describe('An Analytics page in the Pages tree', () => {
     expect(await screen.findByText('Q1 Report')).toBeTruthy();
   });
 
+  it.each(['Enter', ' '])('opens a page with the %p key', (key) => {
+    const handlers = renderItem(page('Sales Report', 'p1'), null);
+    const item = screen
+      .getByText('Sales Report')
+      .closest('[role="treeitem"]') as HTMLElement;
+    fireEvent.focus(item);
+    fireEvent.keyDown(item, { key });
+    expect(handlers.onOpenPage).toHaveBeenCalledWith('p1');
+  });
+
+  it("doesn't open a page from keys pressed on its buttons", () => {
+    const handlers = renderItem(page('Sales Report', 'p1'), null);
+    fireEvent.keyDown(screen.getByLabelText('Rename page'), { key: ' ' });
+    fireEvent.keyDown(screen.getByLabelText('Delete page'), { key: 'Enter' });
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+  });
+
+  it('opens or closes a folder with Enter, without opening a page', async () => {
+    const handlers = renderItem(folder, null);
+    const item = screen
+      .getByText('sales')
+      .closest('[role="treeitem"]') as HTMLElement;
+    fireEvent.focus(item);
+    fireEvent.keyDown(item, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByText('Q1 Report')).toBeNull());
+    expect(handlers.onOpenPage).not.toHaveBeenCalled();
+  });
+
   it('keeps open every row that has rows under it', () => {
     const nested: AnalyticsTreeNode = {
       ...page('Overview', 'overview'),
@@ -93,7 +130,30 @@ describe('An Analytics page in the Pages tree', () => {
     };
     expect(expandableItemIds([nested, page('Other', 'other')])).toEqual([
       'page:overview',
-      'folder:/Overview/sales',
+      'folder:/overview/sales',
+    ]);
+  });
+
+  it('gives folders under pages with the same title different ids', () => {
+    const reports = (parent: string): AnalyticsTreeNode => ({
+      label: 'Reports',
+      pageId: null,
+      routePath: `/${parent}/reports`,
+      children: [page('Q1', `${parent}-q1`)],
+    });
+    const a = { ...page('Overview', 'a'), children: [reports('a')] };
+    const b = { ...page('Overview', 'b'), children: [reports('b')] };
+    const ids = expandableItemIds([a, b]);
+    expect(ids).toEqual([
+      'page:a',
+      'folder:/a/reports',
+      'page:b',
+      'folder:/b/reports',
+    ]);
+    // Renaming a parent doesn't change its folders' ids.
+    expect(expandableItemIds([{ ...a, label: 'Renamed' }])).toEqual([
+      'page:a',
+      'folder:/a/reports',
     ]);
   });
 });

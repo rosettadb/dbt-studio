@@ -153,6 +153,24 @@ describe('SchemaTreeViewerWithSchema', () => {
     );
   });
 
+  it('keeps a table whose column matches the filter', () => {
+    renderTree({
+      filter: 'TOTAL_amount',
+      schema: [
+        {
+          ...tables[0],
+          schema: 'main',
+          columns: [column('id'), column('total_amount')],
+        },
+        { ...tables[1], schema: 'main' },
+      ],
+    });
+    expandSchema();
+    const rows = screen.getAllByTestId('schema-tree-table');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveAttribute('data-table', 'orders');
+  });
+
   it('does not make the database row draggable', () => {
     renderTree({ draggable: true });
     expect(screen.getByTestId('schema-tree-database')).not.toHaveAttribute(

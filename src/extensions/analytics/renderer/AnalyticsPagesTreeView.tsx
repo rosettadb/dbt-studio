@@ -44,9 +44,15 @@ import { buildAnalyticsTree } from './utils/analyticsTree';
 import {
   AnalyticsPageItem,
   expandableItemIds,
+  pageIdFromItemId,
   pageItemId,
 } from './AnalyticsPageItem';
-import { AnalyticsTree, TreeRow, treeIconSx } from './AnalyticsTree';
+import {
+  AnalyticsTree,
+  openOnKeyboardSelect,
+  TreeRow,
+  treeIconSx,
+} from './AnalyticsTree';
 import { StaticSiteBuildDialog } from './StaticSiteBuildDialog';
 import { AnalyticsExamplesSection } from './bi/examples/AnalyticsExamplesSection';
 import { StaticSiteService } from './staticSite.service';
@@ -348,6 +354,10 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
             setCollapsedItems(expandableItems.filter((id) => !ids.includes(id)))
           }
           selectedItems={activePageId ? pageItemId(activePageId) : null}
+          onItemSelectionToggle={openOnKeyboardSelect((itemId) => {
+            const pageId = pageIdFromItemId(itemId);
+            if (pageId) onOpenPage(pageId);
+          })}
         >
           <TreeItem
             itemId={PAGES_ROOT}

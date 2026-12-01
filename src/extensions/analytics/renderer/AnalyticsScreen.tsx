@@ -25,6 +25,7 @@ import type { SupportedConnectionTypes } from '../../../extensionApi/studio/type
 import { AnalyticsSidebar } from './AnalyticsSidebar';
 import { AnalyticsEditor } from './AnalyticsEditor';
 import { AnalyticsPagesGallery } from './bi/gallery/AnalyticsPagesGallery';
+import { onOpenAnalyticsPageRequest } from './bi/examples';
 
 /** The connection picked last on this screen, kept across restarts. */
 const CONNECTION_STORAGE_KEY = 'dbt-studio:analytics-connection';
@@ -116,6 +117,10 @@ const AnalyticsScreen: React.FC = () => {
   useEffect(() => {
     setActivePageId(null);
   }, [connectionId]);
+
+  // Opens the copy after "Duplicate to my pages". Subscribed here, not in the
+  // side panel, so it works whichever side-panel tab is showing.
+  useEffect(() => onOpenAnalyticsPageRequest(setActivePageId), []);
 
   const [verticalSizes, setVerticalSizes] = useState<(number | string)[]>(
     () => {

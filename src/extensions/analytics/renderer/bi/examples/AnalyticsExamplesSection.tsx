@@ -3,12 +3,17 @@
  * markdown shows how the page language works. Drawn as a tree like the Pages
  * group above it.
  */
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Box, Tooltip } from '@mui/material';
 import { TreeItem } from '@mui/x-tree-view';
 import { AutoStoriesOutlined, LockOutlined, Web } from '@mui/icons-material';
-import { EXAMPLE_PAGES, onOpenAnalyticsPageRequest } from './index';
-import { AnalyticsTree, TreeRow, treeIconSx } from '../../AnalyticsTree';
+import { EXAMPLE_PAGES } from './index';
+import {
+  AnalyticsTree,
+  openOnKeyboardSelect,
+  TreeRow,
+  treeIconSx,
+} from '../../AnalyticsTree';
 
 const EXAMPLES_ROOT = 'examples-root';
 
@@ -16,8 +21,6 @@ export const AnalyticsExamplesSection: React.FC<{
   activePageId: string | null;
   onOpenPage: (pageId: string) => void;
 }> = ({ activePageId, onOpenPage }) => {
-  // Opens the copy after "Duplicate to my pages" in the editor.
-  useEffect(() => onOpenAnalyticsPageRequest(onOpenPage), [onOpenPage]);
   const isExample = EXAMPLE_PAGES.some(
     (example) => example.id === activePageId,
   );
@@ -26,6 +29,11 @@ export const AnalyticsExamplesSection: React.FC<{
       <AnalyticsTree
         defaultExpandedItems={[EXAMPLES_ROOT]}
         selectedItems={isExample ? activePageId : null}
+        onItemSelectionToggle={openOnKeyboardSelect((itemId) => {
+          if (EXAMPLE_PAGES.some((example) => example.id === itemId)) {
+            onOpenPage(itemId);
+          }
+        })}
       >
         <TreeItem
           itemId={EXAMPLES_ROOT}

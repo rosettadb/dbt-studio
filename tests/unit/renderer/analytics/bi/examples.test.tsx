@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   COPY_NOTE_TITLE,
@@ -153,6 +153,20 @@ describe('example dashboards', () => {
     );
     screen.getByText('Support Operations').click();
     expect(onOpenPage).toHaveBeenCalledWith('example:support-operations');
+  });
+
+  it.each(['Enter', ' '])('opens an example with the %p key', (key) => {
+    const onOpenPage = jest.fn();
+    render(
+      <AnalyticsExamplesSection activePageId={null} onOpenPage={onOpenPage} />,
+    );
+    const item = screen
+      .getByText('Product Analytics')
+      .closest('[role="treeitem"]') as HTMLElement;
+    fireEvent.focus(item);
+    fireEvent.keyDown(item, { key });
+    expect(onOpenPage).toHaveBeenCalledWith('example:product-analytics');
+    expect(onOpenPage).toHaveBeenCalledTimes(1);
   });
 });
 

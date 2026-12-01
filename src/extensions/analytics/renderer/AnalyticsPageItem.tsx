@@ -8,10 +8,20 @@ import { TreeRow, treeIconSx } from './AnalyticsTree';
 /** The tree item id of a page. */
 export const pageItemId = (pageId: string) => `page:${pageId}`;
 
-const nodePath = (node: AnalyticsTreeNode, parentPath: string) =>
-  `${parentPath}/${node.label}`;
+/** The page id of a Pages tree item id, or null for a folder. */
+export const pageIdFromItemId = (itemId: string): string | null =>
+  itemId.startsWith('page:') ? itemId.slice('page:'.length) : null;
 
-/** A page's id, or for a folder that is not a page, its path. */
+/**
+ * A row's identity: its route. Titles are only labels, so two folders under
+ * "/a" and "/b" that are both titled "Overview" stay distinct, and renaming a
+ * parent keeps its descendants' ids. Without a route, the parent's path plus
+ * the label stands in.
+ */
+const nodePath = (node: AnalyticsTreeNode, parentPath: string) =>
+  node.routePath ?? `${parentPath}/${node.label}`;
+
+/** A page's id, or for a folder that is not a page, its route. */
 const nodeItemId = (node: AnalyticsTreeNode, parentPath: string) =>
   node.pageId !== null
     ? pageItemId(node.pageId)

@@ -15,6 +15,21 @@ export const treeIconSx = {
   flexShrink: 0,
 };
 
+/**
+ * An `onItemSelectionToggle` handler that opens a row when Enter or Space
+ * selects it. The trees' selection is controlled, so MUI's keyboard selection
+ * alone would do nothing. Clicks are left to the rows' own onClick, keys
+ * pressed on a row's buttons (rename, delete) are ignored, and Enter on a
+ * row with rows under it still only opens or closes it.
+ */
+export const openOnKeyboardSelect =
+  (open: (itemId: string) => void) =>
+  (event: React.SyntheticEvent, itemId: string, isSelected: boolean) => {
+    if (!isSelected || event.type !== 'keydown') return;
+    if ((event.target as HTMLElement | null)?.closest?.('button')) return;
+    open(itemId);
+  };
+
 export const AnalyticsTree = styled(SimpleTreeView)(({ theme }) => ({
   [`& .${treeItemClasses.content}`]: {
     padding: '0px 2px',

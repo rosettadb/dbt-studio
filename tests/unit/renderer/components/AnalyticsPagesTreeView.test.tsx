@@ -48,6 +48,8 @@ jest.mock(
     AnalyticsPageItem: ({ node }: any) => <li>{node.label}</li>,
     expandableItemIds: () => [],
     pageItemId: (id: string) => `page:${id}`,
+    pageIdFromItemId: (id: string) =>
+      id.startsWith('page:') ? id.slice(5) : null,
   }),
 );
 

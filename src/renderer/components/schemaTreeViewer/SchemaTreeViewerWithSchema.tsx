@@ -67,10 +67,15 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
     const filteredTables = React.useMemo(() => {
       if (!filter) return dedupedTables;
       const lowerFilter = filter.toLowerCase();
+      // A table matches by its own name, its schema's name, or the name of
+      // any of its columns.
       return dedupedTables.filter(
         (table) =>
           table.name.toLowerCase().includes(lowerFilter) ||
-          schemaLabel(table.schema).toLowerCase().includes(lowerFilter),
+          schemaLabel(table.schema).toLowerCase().includes(lowerFilter) ||
+          (table.columns ?? []).some((column) =>
+            column.name.toLowerCase().includes(lowerFilter),
+          ),
       );
     }, [dedupedTables, filter]);
 
