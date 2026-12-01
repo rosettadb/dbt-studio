@@ -1010,8 +1010,30 @@ export default class ProjectsService {
     }
   }
 
-  static createFolder({ filePath, name }: { filePath: string; name: string }) {
-    createNewFolder(filePath, name);
+  // Throws when `name` is already taken in `parentPath` by a file or folder.
+  // Used by the user-facing create file/folder flow so a name clash is
+  // reported instead of silently doing nothing (a file and a folder cannot
+  // share a name in the same directory).
+  private static assertNameAvailable(parentPath: string, name: string) {
+    const targetPath = path.join(parentPath, name);
+    if (!fs.existsSync(targetPath)) return;
+    const kind = fs.statSync(targetPath).isDirectory() ? 'folder' : 'file';
+    throw new Error(
+      `A ${kind} named "${name}" already exists in this location.`,
+    );
+  }
+
+  // User-facing folder creation (New Folder modal). Awaits the mkdir so
+  // failures reach the caller, and rejects on a name clash.
+  static async createFolder({
+    filePath,
+    name,
+  }: {
+    filePath: string;
+    name: string;
+  }) {
+    this.assertNameAvailable(filePath, name);
+    await asyncCreateNewFolder(filePath, name);
   }
 
   // Awaitable counterpart to createFolder — use when the folder must exist
@@ -1044,6 +1066,7 @@ export default class ProjectsService {
     name: string;
     content?: string;
   }): string | undefined {
+    this.assertNameAvailable(filePath, name);
     return createNewFile(filePath, name, content);
   }
 

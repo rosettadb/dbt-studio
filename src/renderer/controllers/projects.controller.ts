@@ -114,6 +114,11 @@ export const useDeleteProject = (
       await queryClient.invalidateQueries([QUERY_KEYS.GET_PROJECTS]);
       await queryClient.invalidateQueries([QUERY_KEYS.GET_SELECTED_PROJECT]);
       queryClient.removeQueries([QUERY_KEYS.GET_PROJECT_BY_ID, args[1].id]);
+      // Git data is cached by folder path. The folder is gone now, so a project
+      // created again at the same path must not see the old repo's state.
+      queryClient.removeQueries({
+        predicate: (query) => String(query.queryKey[0]).startsWith('GIT_'),
+      });
       onCustomSuccess?.(...args);
     },
     onError: (...args) => {

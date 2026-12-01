@@ -49,6 +49,7 @@ export const installIpcRendererMock = () => {
       os: 'linux',
       arch: 'x64',
       isDebug: false,
+      getZoomFactor: () => 1,
     },
     path: buildPathBridge('posix'),
   };
