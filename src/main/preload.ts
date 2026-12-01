@@ -1,4 +1,9 @@
-import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
+import {
+  contextBridge,
+  ipcRenderer,
+  IpcRendererEvent,
+  webFrame,
+} from 'electron';
 import os from 'os';
 import nodePath from 'path';
 import { Channels } from '../types/ipc';
@@ -120,6 +125,8 @@ const electronHandler = {
     isDebug:
       process.env.NODE_ENV === 'development' ||
       process.env.DEBUG_PROD === 'true',
+    // The View menu's zoom (1 is Actual Size)
+    getZoomFactor: () => webFrame.getZoomFactor(),
   },
 };
 

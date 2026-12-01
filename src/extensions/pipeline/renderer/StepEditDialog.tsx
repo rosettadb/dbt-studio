@@ -139,8 +139,16 @@ export const StepEditDialog: React.FC<StepEditDialogProps> = ({
       PaperProps={{ sx: { maxHeight: '85vh' } }}
     >
       <DialogTitle sx={{ pb: 1, fontSize: '1rem' }}>Edit Step</DialogTitle>
-      <DialogContent sx={{ overflowY: 'auto' }}>
-        <Stack spacing={2} sx={{ mt: 0.5 }}>
+      <DialogContent
+        sx={{
+          overflowY: 'auto',
+          '& .MuiInputLabel-outlined.MuiInputLabel-sizeSmall:not(.MuiInputLabel-shrink)':
+            {
+              transform: 'translate(14px, calc(24px - 0.55rem)) scale(1)',
+            },
+        }}
+      >
+        <Stack spacing={2} sx={{ mt: 1.5 }}>
           <TextField
             label="Step Name"
             value={name}

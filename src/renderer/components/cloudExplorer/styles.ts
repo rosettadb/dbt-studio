@@ -74,6 +74,13 @@ export const cloudExplorerSx: SxProps<Theme> = {
   minHeight: '100%',
   flexShrink: 0,
   '& > .MuiBox-root': { p: 0 },
+  // The header tint laid over the page colour, so sticky headers stay
+  // opaque while rows scroll under them.
+  '& .MuiTableCell-stickyHeader': {
+    bgcolor: 'background.paper',
+    backgroundImage: (theme: Theme) =>
+      `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})`,
+  },
 };
 
 // Dialogs render through a portal, outside the screen's style scope.
