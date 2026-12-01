@@ -184,9 +184,13 @@ const usePageScaleThatFitsWindow = (isScalingAllowed: boolean) => {
       // Its laid-out height, which a transform doesn't change
       const pageHeight = page.offsetHeight;
       setUnscaledPageHeight(pageHeight);
+      // Zooming in makes the window smaller in page pixels, so fitting it
+      // would shrink the page and cancel the zoom. Fits the window's
+      // Actual Size instead, so zoom still makes the page bigger or smaller.
+      const zoomFactor = window.electron.app.getZoomFactor();
       const scaleThatFits = Math.min(
-        windowBox.clientHeight / pageHeight,
-        windowBox.clientWidth / narrowestComfortablePageWidth,
+        (windowBox.clientHeight * zoomFactor) / pageHeight,
+        (windowBox.clientWidth * zoomFactor) / narrowestComfortablePageWidth,
       );
       // Rounded down, so rounding never leaves the page 1px too tall
       const nextScale = Math.max(
