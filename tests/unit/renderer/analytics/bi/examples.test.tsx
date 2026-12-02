@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   duplicateMarkdown,
@@ -16,6 +16,7 @@ import {
 } from '../../../../../src/extensions/analytics/shared/analyticsBi';
 import { BiPagePreview } from '../../../../../src/extensions/analytics/renderer/bi/BiPagePreview';
 import { AnalyticsExamplesSection } from '../../../../../src/extensions/analytics/renderer/bi/examples/AnalyticsExamplesSection';
+import { DuplicateExampleNoticeDialog } from '../../../../../src/extensions/analytics/renderer/bi/examples/DuplicateExampleNoticeDialog';
 import { buildThumbnail } from '../../../../../src/extensions/analytics/renderer/bi/gallery/thumbnailModel';
 
 jest.mock(
@@ -128,6 +129,33 @@ describe('example dashboards', () => {
     );
     screen.getByText('Support Operations').click();
     expect(onOpenPage).toHaveBeenCalledWith('example:support-operations');
+  });
+
+  it('shows a notice explaining to connect queries after duplicating an example', () => {
+    const onClose = jest.fn();
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <DuplicateExampleNoticeDialog
+          open
+          exampleTitle="Sales Overview"
+          pageTitle="Sales Overview 2"
+          onClose={onClose}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(
+      screen.getByText('Connect queries to your data source'),
+    ).toBeTruthy();
+    expect(screen.getByText('Sales Overview 2')).toBeTruthy();
+    expect(screen.getByText('Sales Overview')).toBeTruthy();
+    expect(screen.getByText(/built-in sample data/i)).toBeTruthy();
+    expect(
+      screen.getByText(/update them to reference your own tables/i),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
