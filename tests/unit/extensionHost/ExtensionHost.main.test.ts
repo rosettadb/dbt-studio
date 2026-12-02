@@ -341,6 +341,26 @@ describe('main extension host', () => {
       });
     });
 
+    it('ignores Chrome DevTools extensions installed in the extensions folder', async () => {
+      const devtoolsFolder = path.join(
+        userData,
+        'extensions',
+        'fmkadmapgofadopljbjfkapdkoienihi',
+      );
+      fs.ensureDirSync(devtoolsFolder);
+      fs.writeJsonSync(path.join(devtoolsFolder, 'manifest.json'), {
+        name: 'React Developer Tools',
+        manifest_version: 3,
+      });
+      const host = newHost();
+
+      await host.start();
+
+      expect(
+        stateOf(host, 'fmkadmapgofadopljbjfkapdkoienihi'),
+      ).toBeUndefined();
+    });
+
     it('refuses a package that is not an extension', async () => {
       const source = path.join(userData, 'source', 'plain');
       fs.ensureDirSync(source);
