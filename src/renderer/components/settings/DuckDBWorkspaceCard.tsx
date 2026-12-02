@@ -212,6 +212,50 @@ export const DuckDBWorkspaceCard: React.FC = () => {
                 {metadata?.status || 'Unknown'}
               </SettingsStatus>
             </SettingsRow>
+            {metadata?.lastError &&
+              (metadata.status === 'fallback_memory' ||
+                metadata.status === 'error') && (
+                <SettingsRow
+                  label="Why main.duckdb didn't open"
+                  description={
+                    <Box
+                      component="span"
+                      sx={{ wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}
+                    >
+                      {metadata.status === 'fallback_memory'
+                        ? 'Studio is using an in-memory database until this is fixed. '
+                        : ''}
+                      {metadata.lastError}
+                    </Box>
+                  }
+                />
+              )}
+            <SettingsRow label="DuckDB Engine">
+              <Typography variant="body2" color="text.secondary">
+                {metadata?.duckdbVersion
+                  ? `DuckDB ${metadata.duckdbVersion}`
+                  : 'Unknown'}
+              </Typography>
+            </SettingsRow>
+            {metadata?.storageVersionLabel && (
+              <SettingsRow label="Storage Version">
+                <Typography variant="body2" color="text.secondary">
+                  {metadata.storageVersionLabel}
+                </Typography>
+              </SettingsRow>
+            )}
+            {(metadata?.backupPath || metadata?.backupError) && (
+              <SettingsRow
+                label="Backup Before DuckDB 2.0"
+                description={
+                  <Box component="span" sx={{ wordBreak: 'break-all' }}>
+                    {metadata.backupPath
+                      ? metadata.backupPath
+                      : `Backup failed: ${metadata.backupError}`}
+                  </Box>
+                }
+              />
+            )}
             <SettingsRow label="File Size">
               <Typography variant="body2" color="text.secondary">
                 {metadata?.sizeHumanReadable || '0 Bytes'}

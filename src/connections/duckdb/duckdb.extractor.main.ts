@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop, consistent-return */
-import { DuckDBInstance } from '@duckdb/node-api';
+import { openDuckDB } from '../../main/utils/duckdbOpen';
 import { Column, Table } from '../../types/backend';
 
 type TableRef = { schema: string; name: string };
@@ -45,7 +45,7 @@ export default class DuckDBSchemaExtractor {
     let connection: any = null;
 
     try {
-      instance = await DuckDBInstance.create(this.database_path);
+      instance = await openDuckDB(this.database_path);
       connection = await instance.connect();
 
       // Set schema context if not 'main'

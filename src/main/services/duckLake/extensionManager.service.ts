@@ -6,7 +6,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { app } from 'electron';
-import { DuckDBInstance } from '@duckdb/node-api';
+import { openDuckDB } from '../../utils/duckdbOpen';
+import { withDuckDbHint } from '../../../connections/duckdb/duckdbErrorHints';
 
 export interface ExtensionInfo {
   path: string;
@@ -65,7 +66,7 @@ export default class DuckLakeExtensionManager {
 
     try {
       // Create a temporary DuckDB instance to test extension loading
-      testInstance = await DuckDBInstance.create(':memory:');
+      testInstance = await openDuckDB(':memory:');
       testConnection = await testInstance.connect();
 
       // Try to install and load the DuckLake extension
@@ -132,7 +133,7 @@ export default class DuckLakeExtensionManager {
     let testConnection: any = null;
 
     try {
-      testInstance = await DuckDBInstance.create(':memory:');
+      testInstance = await openDuckDB(':memory:');
       testConnection = await testInstance.connect();
 
       await testConnection.run('INSTALL ducklake');
@@ -188,7 +189,7 @@ export default class DuckLakeExtensionManager {
     let testConnection: any = null;
 
     try {
-      testInstance = await DuckDBInstance.create(':memory:');
+      testInstance = await openDuckDB(':memory:');
       testConnection = await testInstance.connect();
 
       const results = await Promise.allSettled(
@@ -204,7 +205,7 @@ export default class DuckLakeExtensionManager {
           const extension = requiredExtensions[index];
           missing.push(extension);
           errors.push(
-            `Failed to load ${extension}: ${result.reason?.message || 'Unknown error'}`,
+            `Failed to load ${extension}: ${result.reason?.message ? withDuckDbHint(result.reason.message) : 'Unknown error'}`,
           );
         }
       });
@@ -295,7 +296,7 @@ export default class DuckLakeExtensionManager {
     let testConnection: any = null;
 
     try {
-      testInstance = await DuckDBInstance.create(':memory:');
+      testInstance = await openDuckDB(':memory:');
       testConnection = await testInstance.connect();
 
       await testConnection.run('INSTALL ducklake');

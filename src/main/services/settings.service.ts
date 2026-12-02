@@ -23,6 +23,7 @@ import {
 import { CliAdapter } from '../adapters';
 import { DB_FILE } from '../utils/setupHelpers';
 import DuckDBBootstrap from './duckdb.service';
+import { PRE_V2_BACKUP_DIRNAME } from '../../shared/duckdbVersion';
 import SecureStorageService from './secureStorage.service';
 
 const FACTORY_RESET_SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -148,10 +149,23 @@ export default class SettingsService {
   // Python while installing Rosetta) now each only touch their own fields
   // instead of one clobbering the other's change with a stale full copy.
   static async saveSettings(partialSettings: Partial<SettingsType>) {
-    await databaseStore.updateField('settings', (current) => ({
-      ...current,
-      ...partialSettings,
-    }));
+    let legacySqlCompatChanged = false;
+    await databaseStore.updateField('settings', (current) => {
+      if (partialSettings.duckdbLegacySqlCompat !== undefined) {
+        legacySqlCompatChanged =
+          (current?.duckdbLegacySqlCompat !== false) !==
+          partialSettings.duckdbLegacySqlCompat;
+      }
+      return {
+        ...current,
+        ...partialSettings,
+      };
+    });
+    // The 1.x SQL settings are fixed when an instance opens, so main.duckdb
+    // is re-opened. Other DuckDB connections pick it up when they next open.
+    if (legacySqlCompatChanged) {
+      await DuckDBBootstrap.reinitialize();
+    }
   }
 
   static async getDbtExePath(): Promise<string> {
@@ -640,6 +654,10 @@ export default class SettingsService {
         {
           category: 'persistent DuckDB',
           target: path.join(userDataPath, 'main.duckdb.wal'),
+        },
+        {
+          category: 'persistent DuckDB',
+          target: path.join(userDataPath, PRE_V2_BACKUP_DIRNAME),
         },
         {
           category: 'DuckLake state',

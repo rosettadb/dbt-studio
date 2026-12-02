@@ -127,6 +127,16 @@ export type DuckDBMetadataPayload = {
   maxConnections: number;
   fileExists: boolean;
   duckdbVersion?: string;
+  /** DuckDB's storage_version tag for main.duckdb, e.g. `v1.4.0+`. */
+  storageVersion?: string;
+  /** `storageVersion` as shown in Settings. */
+  storageVersionLabel?: string;
+  /** Why main.duckdb could not be opened (status fallback_memory / error). */
+  lastError?: string;
+  /** Copy of main.duckdb made before DuckDB 2.0 first opened it. */
+  backupPath?: string;
+  /** Set when that copy could not be made. */
+  backupError?: string;
 };
 export type DuckDBLeakInfo = {
   id: string;
@@ -195,6 +205,14 @@ export type SettingsType = {
   kisqlVersion?: string;
   icebergInstalled?: boolean;
   icebergVersion?: string;
+  /**
+   * DuckDB 1.x SQL compatibility settings on every DuckDB instance Studio
+   * opens. Missing means on.
+   */
+  duckdbLegacySqlCompat?: boolean;
+  /** main.duckdb was copied before DuckDB 2.0 first opened it. */
+  duckdbV2BackupDone?: boolean;
+  duckdbV2BackupPath?: string;
 };
 
 export type FileDialogProperties = 'openFile' | 'openDirectory';
@@ -305,6 +323,13 @@ export type PythonPackageActionRequest = {
 
 export type InstalledPythonPackagesResponse = {
   packages: Record<string, string>;
+  /**
+   * Version of the Python `duckdb` package dbt uses, read only (it is not
+   * one of the packages Studio installs). Missing when not installed.
+   */
+  pythonDuckDbVersion?: string;
+  /** Studio's DuckDB engine version, to compare with. */
+  appDuckDbVersion?: string;
 };
 
 export type InstalledDbtCoreInfo = {

@@ -1,4 +1,5 @@
 import DuckDBBootstrap from './duckdb.service';
+import { withDuckDbHint } from '../../connections/duckdb/duckdbErrorHints';
 import type {
   PreviewResult,
   PreviewOptions,
@@ -569,7 +570,7 @@ class CloudPreviewService {
 
       return handleProviderError(
         provider,
-        errorMessage,
+        withDuckDbHint(errorMessage),
         objectPath,
         previewType,
       );

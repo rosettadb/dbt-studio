@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs-extra';
-import { DuckDBInstance } from '@duckdb/node-api';
+import type { DuckDBInstance } from '@duckdb/node-api';
 import {
   DuckDBStatus,
   DuckDBLockStatus,
@@ -10,6 +10,12 @@ import {
   DuckDBLeakInfo,
   DuckDBConnectionSample,
 } from '../../types/backend';
+import { openDuckDB } from '../utils/duckdbOpen';
+import {
+  PRE_V2_BACKUP_DIRNAME,
+  storageVersionLabel,
+} from '../../shared/duckdbVersion';
+import { getDuckDbEngineVersion } from '../utils/duckdbEngineVersion';
 
 const DB_FILENAME = 'main.duckdb';
 const MAX_POOL_SIZE = 10;
@@ -39,6 +45,85 @@ export default class DuckDBBootstrap {
 
   private static factoryResetInProgress = false;
 
+  private static lastError: string | undefined;
+
+  private static storageVersion: string | undefined;
+
+  private static backupPath: string | undefined;
+
+  private static backupError: string | undefined;
+
+  /**
+   * Copies main.duckdb (and its WAL) once, before DuckDB 2.0 first opens
+   * it, so going back to Studio 1.8 always has an untouched file. A failed
+   * copy is logged and shown in Settings, never blocks startup, and is
+   * tried again next start.
+   */
+  static async backupBeforeV2(dbPath: string): Promise<void> {
+    const { default: databaseStore } = await import('../database');
+    const settings = await databaseStore.getField('settings');
+    if (settings?.duckdbV2BackupDone) {
+      this.backupPath = settings.duckdbV2BackupPath;
+      return;
+    }
+
+    const backupDir = path.join(path.dirname(dbPath), PRE_V2_BACKUP_DIRNAME);
+    const backupFile = path.join(backupDir, path.basename(dbPath));
+    try {
+      let backupPath: string | undefined;
+      if (await fs.pathExists(backupFile)) {
+        // Made on an earlier start; the marker was lost (e.g. a settings
+        // save from a stale copy). Never overwrite the first copy.
+        backupPath = backupDir;
+      } else if (await fs.pathExists(dbPath)) {
+        backupPath = backupDir;
+        await fs.ensureDir(backupPath);
+        await fs.copy(dbPath, backupFile);
+        const walPath = `${dbPath}.wal`;
+        if (await fs.pathExists(walPath)) {
+          await fs.copy(walPath, path.join(backupPath, path.basename(walPath)));
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[DuckDB] Backed up main.duckdb to ${backupPath}`);
+      }
+      // A fresh install has nothing to back up.
+      await databaseStore.updateField('settings', (current) => ({
+        ...current,
+        duckdbV2BackupDone: true,
+        duckdbV2BackupPath: backupPath,
+      }));
+      this.backupPath = backupPath;
+      this.backupError = undefined;
+    } catch (error) {
+      this.backupError = (error as Error)?.message ?? String(error);
+      // eslint-disable-next-line no-console
+      console.error('[DuckDB] Backup before DuckDB 2.0 failed:', error);
+    }
+  }
+
+  private static async readStorageVersion(): Promise<void> {
+    this.storageVersion = undefined;
+    if (!this.instance || this.dbPath === ':memory:') return;
+    let connection: any = null;
+    try {
+      connection = await this.instance.connect();
+      const result = await connection.runAndReadAll(
+        "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = current_database()",
+      );
+      const value = result.getRows()[0]?.[0];
+      this.storageVersion = typeof value === 'string' ? value : undefined;
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.warn('[DuckDB] Could not read storage version:', error);
+    } finally {
+      try {
+        connection?.closeSync?.();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   static async initialize(): Promise<void> {
     if (this.factoryResetInProgress) {
       throw new Error('DuckDB is unavailable during factory reset');
@@ -54,16 +139,13 @@ export default class DuckDBBootstrap {
         // Ensure directory exists
         await fs.ensureDir(userDataPath);
 
-        // Check if file exists
-        const fileExists = await fs.pathExists(this.dbPath);
-        if (!fileExists) {
-          // It will be created by DuckDB
-        }
+        this.lastError = undefined;
+        await this.backupBeforeV2(this.dbPath);
 
-        // Initialize DuckDB instance
-        // Note: @duckdb/node-api might behave differently depending on version
-        // We assume DuckDBInstance.create(path) works
-        this.instance = await DuckDBInstance.create(this.dbPath);
+        // DuckDB creates the file when it is missing, readable by DuckDB
+        // 1.4+. An existing file keeps its own storage version.
+        this.instance = await openDuckDB(this.dbPath);
+        await this.readStorageVersion();
 
         this.status = 'ready';
         // eslint-disable-next-line no-console
@@ -71,15 +153,18 @@ export default class DuckDBBootstrap {
       } catch (error) {
         // eslint-disable-next-line no-console
         console.error('[DuckDB] Initialization failed:', error);
+        this.lastError = (error as Error)?.message ?? String(error);
 
         try {
           // eslint-disable-next-line no-console
           console.log('[DuckDB] Falling back to in-memory database');
-          this.instance = await DuckDBInstance.create(':memory:');
+          this.instance = await openDuckDB(':memory:');
           this.status = 'fallback_memory';
           this.dbPath = ':memory:';
         } catch (fallbackError) {
           this.status = 'error';
+          this.lastError =
+            `${this.lastError ?? ''}\nIn-memory fallback also failed: ${(fallbackError as Error)?.message ?? String(fallbackError)}`.trim();
           // eslint-disable-next-line no-console
           console.error('[DuckDB] Fallback failed:', fallbackError);
         }
@@ -200,15 +285,7 @@ export default class DuckDBBootstrap {
 
     const activeConnections = this.pool.filter((p) => p.inUse).length;
 
-    // Get DuckDB version from package.json — no SQL query needed
-    let duckdbVersion: string | undefined;
-    try {
-      // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
-      const pkg = require('@duckdb/node-api/package.json');
-      duckdbVersion = pkg.version as string;
-    } catch {
-      // not critical
-    }
+    const duckdbVersion = getDuckDbEngineVersion();
 
     // Determine lock status
     let lockStatus: DuckDBLockStatus = 'unknown';
@@ -232,6 +309,13 @@ export default class DuckDBBootstrap {
       maxConnections: MAX_POOL_SIZE,
       fileExists,
       duckdbVersion,
+      storageVersion: this.storageVersion,
+      storageVersionLabel: this.storageVersion
+        ? storageVersionLabel(this.storageVersion)
+        : undefined,
+      lastError: this.lastError,
+      backupPath: this.backupPath,
+      backupError: this.backupError,
     };
   }
 

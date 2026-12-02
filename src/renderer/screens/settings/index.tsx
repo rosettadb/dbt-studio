@@ -99,7 +99,7 @@ const Settings: React.FC = () => {
     localSettingsRef.current = localSettings;
   }, [localSettings]);
 
-  const handleChangeV2 = async (name: string, value: string) => {
+  const handleChangeV2 = async (name: string, value: string | boolean) => {
     const previousSettings = localSettingsRef.current;
     const newSettings = { ...previousSettings, [name]: value };
     localSettingsRef.current = newSettings;
@@ -186,7 +186,12 @@ const Settings: React.FC = () => {
       case 'profile':
         return <ProfileSettings />;
       case 'duckdb':
-        return <DuckDBSettings />;
+        return (
+          <DuckDBSettings
+            settings={localSettings}
+            onSettingsChange={handleChangeV2}
+          />
+        );
       case 'ai-providers':
         return <AIProvidersSettings />;
       case 'dbt':

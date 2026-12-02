@@ -3,7 +3,12 @@
  * Defines the contract for all catalog-specific implementations
  */
 
-import { DuckDBInstance } from '@duckdb/node-api';
+import fs from 'fs';
+import { openDuckDB } from '../../../utils/duckdbOpen';
+import {
+  STUDIO_DUCKLAKE_SPEC_VERSION,
+  STUDIO_STORAGE_COMPAT_VERSION,
+} from '../../../../shared/duckdbVersion';
 import {
   DuckLakeCatalogConfig,
   DuckLakeInstance,
@@ -205,7 +210,7 @@ export abstract class CatalogAdapter {
         config.temp_directory = runtimeOptions.tempDirectory;
       }
 
-      const instance = await DuckDBInstance.create(':memory:', config);
+      const instance = await openDuckDB(':memory:', { config });
       return instance;
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -256,7 +261,21 @@ export abstract class CatalogAdapter {
   }
 
   /**
-   * Execute ATTACH command for DuckLake catalog
+   * Execute ATTACH command for DuckLake catalog.
+   *
+   * DuckDB 2.0 ships DuckLake 1.1, and dbt on DuckDB 1.5 only reads the 1.0
+   * spec. So Studio never moves a catalog to 1.1 on its own:
+   *
+   * 1. Attach asking for spec 1.0 with automatic migration on. New catalogs
+   *    are created as 1.0, 1.0 catalogs stay 1.0, and pre-1.0 catalogs are
+   *    migrated to 1.0 (what Studio on DuckDB 1.5 did).
+   * 2. A catalog already on 1.1 (made by DuckDB 2.0 elsewhere) refuses the
+   *    1.0 request; attach it again without migration so it stays 1.1.
+   *
+   * For a DuckDB-backed catalog, pass `metadataFile`: the file is attached
+   * first, so an existing file keeps its storage version (DuckLake would
+   * otherwise upgrade it to 2.0 storage) and a new file is created readable
+   * by DuckDB 1.4+.
    */
   // eslint-disable-next-line class-methods-use-this
   protected async attachDuckLakeCatalog(
@@ -265,17 +284,46 @@ export abstract class CatalogAdapter {
     instanceName: string,
     dataPath: string,
     options?: {
-      automaticMigration?: boolean;
+      /** DuckDB catalog file, for `ducklake:<file>` catalogs only. */
+      metadataFile?: string;
     },
   ): Promise<void> {
     try {
       const escapedInstanceName = instanceName.replace(/"/g, '""');
-      const automaticMigration =
-        options?.automaticMigration === undefined
-          ? true
-          : options.automaticMigration;
-      const attachQuery = `ATTACH '${attachString}' AS "${escapedInstanceName}" (DATA_PATH '${dataPath.replace(/'/g, "''")}', AUTOMATIC_MIGRATION ${automaticMigration ? 'TRUE' : 'FALSE'})`;
-      await connection.run(attachQuery);
+      const escapedDataPath = dataPath.replace(/'/g, "''");
+      let metadataOption = '';
+
+      if (options?.metadataFile) {
+        const metadataName = `__ducklake_metadata_${instanceName}`.replace(
+          /"/g,
+          '""',
+        );
+        const escapedFile = options.metadataFile.replace(/'/g, "''");
+        const storageOption = fs.existsSync(options.metadataFile)
+          ? ''
+          : ` (STORAGE_VERSION '${STUDIO_STORAGE_COMPAT_VERSION}')`;
+        await connection.run(
+          `ATTACH IF NOT EXISTS '${escapedFile}' AS "${metadataName}"${storageOption}`,
+        );
+        metadataOption = `, METADATA_CATALOG '${metadataName.replace(/'/g, "''")}'`;
+      }
+
+      const attach = (extraOptions: string) =>
+        connection.run(
+          `ATTACH '${attachString}' AS "${escapedInstanceName}" (DATA_PATH '${escapedDataPath}'${metadataOption}, ${extraOptions})`,
+        );
+
+      try {
+        await attach(
+          `AUTOMATIC_MIGRATION TRUE, DUCKLAKE_VERSION '${STUDIO_DUCKLAKE_SPEC_VERSION}'`,
+        );
+      } catch (error) {
+        const message = (error as Error)?.message ?? '';
+        if (!message.includes('Cannot downgrade a DuckLake catalog')) {
+          throw error;
+        }
+        await attach('AUTOMATIC_MIGRATION FALSE');
+      }
 
       // Switch to the attached DuckLake catalog
       await connection.run(`USE "${escapedInstanceName}"`);

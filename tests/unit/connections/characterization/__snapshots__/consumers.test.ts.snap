@@ -25,7 +25,10 @@ exports[`buildDialectHints characterization duckdb 1`] = `
 "
 
 ## Dialect Specifics
-You are connected to DuckDB. Ensure all queries use DuckDB SQL syntax and functions."
+You are connected to DuckDB. Ensure all queries use DuckDB SQL syntax and functions.
+- Lambdas: write \`lambda x: x + 1\`, not \`x -> x + 1\` (the arrow form is deprecated in DuckDB 2.0).
+- Integer division (\`//\`) and modulo (\`%\`) by zero raise an error: wrap them in \`TRY(...)\` when the divisor can be 0.
+- S3 credentials go in a secret (\`CREATE SECRET\`), never in the URL (\`s3://...?s3_access_key_id=\` is refused)."
 `;
 
 exports[`buildDialectHints characterization ducklake 1`] = `
@@ -33,8 +36,11 @@ exports[`buildDialectHints characterization ducklake 1`] = `
 
 ## DuckLake Specifics
 You are connected to a DuckLake lakehouse. DuckLake is a DuckDB extension (not a separate library).
-- Versions: DuckDB v<version>-r.1, DuckLake extension minimal v1.0.
+- Versions: DuckDB v<version>, DuckLake extension minimal v1.1.
 - Dialect: Use DuckDB SQL dialect and functions.
+- Lambdas: write \`lambda x: x + 1\`, not \`x -> x + 1\` (the arrow form is deprecated in DuckDB 2.0).
+- Integer division (\`//\`) and modulo (\`%\`) by zero raise an error: wrap them in \`TRY(...)\` when the divisor can be 0.
+- S3 credentials go in a secret (\`CREATE SECRET\`), never in the URL (\`s3://...?s3_access_key_id=\` is refused).
 - Attach: \`ATTACH 'ducklake:my.ducklake' AS my_ducklake; USE my_ducklake;\`
 - Time Travel: \`SELECT ... FROM tbl AT (VERSION => 2)\` or \`AT (TIMESTAMP => '2025-01-01')\`
 - Snapshots: \`FROM my_ducklake.snapshots();\`

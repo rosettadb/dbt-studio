@@ -4,6 +4,7 @@ import { ConnectionDbt } from '../core/ConnectionDbt.main';
 import type { ProfileImportContext } from '../core/ConnectionDbt.main';
 import type { QueryContext, TestResult } from '../core/Connection.main';
 import type { AgentHintContext } from '../core/agentHints.main';
+import { DUCKDB_V2_DIALECT_HINT } from '../core/agentHints.main';
 import {
   duckdbDescriptor,
   type DuckDBConnection,
@@ -94,7 +95,7 @@ export class DuckDBConnector extends ConnectionDbt<
 
   // sqlAgent.ts 67-70; identical in the three agents
   agentHint(_ctx: AgentHintContext): string {
-    return '\n\n## Dialect Specifics\nYou are connected to DuckDB. Ensure all queries use DuckDB SQL syntax and functions.';
+    return `\n\n## Dialect Specifics\nYou are connected to DuckDB. Ensure all queries use DuckDB SQL syntax and functions.\n${DUCKDB_V2_DIALECT_HINT}`;
   }
 
   // CS mapToDbtConnection (1483-1489)

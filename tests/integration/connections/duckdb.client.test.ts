@@ -1,7 +1,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { executeDuckDBQuery } from '../../../src/connections/duckdb/duckdb.client.main';
+import {
+  createDuckDBDatabase,
+  executeDuckDBQuery,
+} from '../../../src/connections/duckdb/duckdb.client.main';
 import type { DuckDBConnection } from '../../../src/types/backend';
 
 const TEST_DIR = path.join(os.tmpdir(), 'dbt-studio-duckdb-client-test');
@@ -97,5 +100,45 @@ describe('executeDuckDBQuery result values', () => {
       { name: 'dbl', type: 'DOUBLE' },
       { name: 'n', type: 'DECIMAL(10,2)' },
     ]);
+  });
+});
+
+// DuckDB 2.0 (plan 97). The file header stores the storage version as a
+// little-endian number at byte 12: 67 is DuckDB 1.4, 999 means 2.0+.
+const headerStorageNumber = (file: string) =>
+  fs.readFileSync(file).readUInt32LE(12);
+
+describe('DuckDB 2.0 compatibility', () => {
+  beforeAll(() => {
+    fs.mkdirSync(TEST_DIR, { recursive: true });
+  });
+
+  afterAll(() => {
+    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+  });
+
+  it('creates new databases that DuckDB 1.4 can read', async () => {
+    const created = await createDuckDBDatabase(path.join(TEST_DIR, 'new'));
+    expect(created.created).toBe(true);
+    expect(headerStorageNumber(created.path)).toBe(67);
+
+    const result = await executeDuckDBQuery(
+      { ...connection, database_path: created.path },
+      "SELECT tags['storage_version'] AS v FROM duckdb_databases() WHERE database_name = current_database()",
+    );
+    expect(result.data).toEqual([{ v: 'v1.4.0+' }]);
+  });
+
+  it('runs DuckDB 1.x SQL by default and adds a hint when it fails', async () => {
+    const legacy = await executeDuckDBQuery(
+      connection,
+      "SELECT list_transform([1, 2], x -> x + 1) AS arrow, 1 // 0 AS div, 'abc' ~ 'b' AS re",
+    );
+    expect(legacy.success).toBe(true);
+    expect(legacy.data?.[0]).toMatchObject({ div: null, re: false });
+
+    const failed = await executeDuckDBQuery(connection, 'SELECT 1 FROM nope');
+    expect(failed.success).toBe(false);
+    expect(failed.error).toContain('nope');
   });
 });

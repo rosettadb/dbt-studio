@@ -5,6 +5,7 @@ import type { QueryResponseType, Table } from '../../types/backend';
 import { ConnectionDbt } from '../core/ConnectionDbt.main';
 import type { QueryContext, TestResult } from '../core/Connection.main';
 import type { AgentHintContext } from '../core/agentHints.main';
+import { DUCKDB_V2_DIALECT_HINT } from '../core/agentHints.main';
 import type { DuckDBDBTConnection } from '../duckdb/duckdb.shared';
 import {
   ducklakeDescriptor,
@@ -91,6 +92,7 @@ export class DuckLakeConnector extends ConnectionDbt<
 You are connected to a DuckLake lakehouse. DuckLake is a DuckDB extension (not a separate library).
 - Versions: DuckDB v${ctx.duckdbVersion}, DuckLake extension minimal v${ctx.ducklakeVersion}.
 - Dialect: Use DuckDB SQL dialect and functions.
+${DUCKDB_V2_DIALECT_HINT}
 - Attach: \`ATTACH 'ducklake:my.ducklake' AS my_ducklake; USE my_ducklake;\`
 - Time Travel: \`SELECT ... FROM tbl AT (VERSION => 2)\` or \`AT (TIMESTAMP => '2025-01-01')\`
 - Snapshots: \`FROM my_ducklake.snapshots();\`

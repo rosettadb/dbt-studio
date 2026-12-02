@@ -1,8 +1,9 @@
 /* eslint-disable prefer-promise-reject-errors, consistent-return */
-import { DuckDBInstance } from '@duckdb/node-api';
 import fs from 'fs';
 import path from 'path';
 import { DuckDBConnection, QueryResponseType } from '../../types/backend';
+import { openDuckDB } from '../../main/utils/duckdbOpen';
+import { withDuckDbHint } from './duckdbErrorHints';
 
 /**
  * Creates an empty DuckDB database for the connection form. Adds `.duckdb`
@@ -24,20 +25,20 @@ export async function createDuckDBDatabase(
   try {
     // DuckDB creates the file when it opens a missing path. An existing file
     // is opened read-only, which only checks that it is a DuckDB database.
-    instance = exists
-      ? await DuckDBInstance.create(databasePath, { access_mode: 'READ_ONLY' })
-      : await DuckDBInstance.create(databasePath);
+    // New files are written in a format DuckDB 1.4+ can read (openDuckDB).
+    instance = await openDuckDB(databasePath, { readOnly: exists });
     connection = await instance.connect();
     if (!exists) {
       await connection.run('CHECKPOINT');
     }
   } catch (error: any) {
-    if (error.message?.includes('not a valid DuckDB database file')) {
+    const original: string = error.originalMessage ?? error.message ?? '';
+    if (original.includes('not a valid DuckDB database file')) {
       throw new Error(
         `${fileName} already exists and is not a DuckDB database. Choose another file name.`,
       );
     }
-    if (error.message?.includes('Conflicting lock')) {
+    if (original.includes('Conflicting lock')) {
       throw new Error(
         `${fileName} is locked by another process. Close any DuckDB CLI sessions and try again.`,
       );
@@ -121,7 +122,7 @@ export async function testDuckDBConnection(
     if (fs.statSync(config.database_path).isDirectory()) {
       return false;
     }
-    instance = await DuckDBInstance.create(config.database_path);
+    instance = await openDuckDB(config.database_path);
     connection = await instance.connect();
 
     try {
@@ -197,8 +198,9 @@ export async function testDuckDBConnection(
       throw new Error(errorMsg);
     }
 
-    if (error.message?.includes('Conflicting lock')) {
-      const pidMatch = error.message.match(/PID (\d+)/);
+    const original: string = error.originalMessage ?? error.message ?? '';
+    if (original.includes('Conflicting lock')) {
+      const pidMatch = original.match(/PID (\d+)/);
       const pid = pidMatch ? pidMatch[1] : 'unknown';
       const errorMsg = `The DuckDB file is locked by another process (PID: ${pid}). Please close any DuckDB CLI sessions or run: kill ${pid}`;
       throw new Error(errorMsg);
@@ -277,7 +279,7 @@ export const executeDuckDBQuery = async (
   }
 
   try {
-    instance = await DuckDBInstance.create(config.database_path);
+    instance = await openDuckDB(config.database_path);
     connection = await instance.connect();
 
     // Set schema context if specified and not 'main'
@@ -333,7 +335,9 @@ export const executeDuckDBQuery = async (
   } catch (error: any) {
     return {
       success: false,
-      error: error?.message || 'Unknown error occurred during query execution',
+      error: error?.message
+        ? withDuckDbHint(error.message)
+        : 'Unknown error occurred during query execution',
     };
   } finally {
     try {

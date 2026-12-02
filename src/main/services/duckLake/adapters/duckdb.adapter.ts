@@ -67,6 +67,7 @@ export class DuckDBCatalogAdapter extends CatalogAdapter {
         attachString,
         instance.name,
         instance.dataPath,
+        { metadataFile: config.duckdb.metadataPath },
       );
 
       this.connectionInfo = {

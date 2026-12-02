@@ -79,6 +79,7 @@ import {
 import { DbtMonoIcon } from '../icon/DbtMonoIcon';
 import { useActiveInstallTasks } from '../../hooks';
 import { useTaskManager } from '../../context';
+import { compareDuckDbVersions } from '../../../shared/duckdbVersion';
 import {
   isDbtRuntimeSubject,
   isDbtV2SwitchSubject,
@@ -289,6 +290,13 @@ export const DbtSettings: React.FC<DbtSettingsProps> = ({
     [key: string]: string;
   }>({});
   const [isCheckingPackages, setIsCheckingPackages] = React.useState(false);
+  // Python duckdb version dbt uses, compared with Studio's DuckDB engine.
+  const [duckDbVersions, setDuckDbVersions] = React.useState<
+    [python: string, app: string] | null
+  >(null);
+  const duckDbVersionMatch = duckDbVersions
+    ? compareDuckDbVersions(duckDbVersions[0], duckDbVersions[1])
+    : null;
   // Package checks run pip and take seconds, so they can overlap. Only the
   // newest check or row update counts: a check that finishes after a newer
   // one is dropped instead of undoing it.
@@ -303,13 +311,19 @@ export const DbtSettings: React.FC<DbtSettingsProps> = ({
     latestInstalledPackagesChangeRef.current += 1;
     const thisChange = latestInstalledPackagesChangeRef.current;
     let packages: { [key: string]: string } | null = null;
+    let versions: [string, string] | null = null;
     try {
-      packages = (await getInstalledPackages()).packages;
+      const response = await getInstalledPackages();
+      packages = response.packages;
+      if (response.pythonDuckDbVersion && response.appDuckDbVersion) {
+        versions = [response.pythonDuckDbVersion, response.appDuckDbVersion];
+      }
     } catch {
       if (clearOnError) packages = {};
     }
     if (packages && thisChange === latestInstalledPackagesChangeRef.current) {
       setInstalledPackages(packages);
+      setDuckDbVersions(versions);
     }
   };
 
@@ -1396,6 +1410,12 @@ export const DbtSettings: React.FC<DbtSettingsProps> = ({
           </SettingsRow>
         )}
       </SettingsSection>
+
+      {duckDbVersionMatch && duckDbVersionMatch.level !== 'ok' && (
+        <Alert severity={duckDbVersionMatch.level}>
+          {duckDbVersionMatch.message}
+        </Alert>
+      )}
 
       {versionChangeResult && (
         <Alert severity={versionChangeResult.ok ? 'success' : 'error'}>

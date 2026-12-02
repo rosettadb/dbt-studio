@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@databricks/sql": "^1.11.0",
-    "@duckdb/node-api": "^1.5.2-r.1",
+    "@duckdb/node-api": "2.0.1-r.1",
     "@google-cloud/spanner": "8.13.0",
     "@grpc/grpc-js": "1.14.6",
     "@lydell/node-pty": "^1.1.0",

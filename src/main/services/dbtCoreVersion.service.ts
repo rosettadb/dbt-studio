@@ -26,6 +26,7 @@ import {
   PythonPackageVersionListItem,
   PythonPackageVersionListResponse,
 } from '../../types/backend';
+import { getDuckDbEngineVersion } from '../utils/duckdbEngineVersion';
 import {
   DBT_ADAPTER_PACKAGES,
   getPackageInstallSource,
@@ -548,8 +549,32 @@ export class DbtCoreVersionService {
     const packages = Object.fromEntries(
       entries.filter((entry): entry is readonly [string, string] => !!entry),
     );
+    const pythonDuckDbVersion = await this.getPythonDuckDbVersion(python);
 
-    return { packages };
+    return pythonDuckDbVersion
+      ? {
+          packages,
+          pythonDuckDbVersion,
+          appDuckDbVersion: getDuckDbEngineVersion(),
+        }
+      : { packages };
+  }
+
+  /**
+   * The Python `duckdb` version in the managed env, read only. `duckdb` is
+   * deliberately not in ALLOWED_PYTHON_PACKAGES, which would also let the
+   * UI install or uninstall it.
+   */
+  static async getPythonDuckDbVersion(
+    pythonPath?: string,
+  ): Promise<string | null> {
+    try {
+      const python = pythonPath ?? (await getPythonExecutable());
+      const result = await runProcess(python, ['-m', 'pip', 'show', 'duckdb']);
+      return result.exitCode === 0 ? parsePipShowVersion(result.stdout) : null;
+    } catch {
+      return null;
+    }
   }
 
   static async installLatestPackage(
