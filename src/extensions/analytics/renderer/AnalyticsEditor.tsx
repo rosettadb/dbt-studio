@@ -170,10 +170,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     [number | string, number | string]
   >(['50%', '50%']);
   const [editorCollapsed, setEditorCollapsed] = useState(false);
-  const [duplicatedNotice, setDuplicatedNotice] = useState<{
-    exampleTitle: string;
-    pageTitle: string;
-  } | null>(null);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
 
   // ── Query execution + inputs (Plan 97 page runtime) ────────────────────
   const executeQuery = useCallback<QueryExecutor>(
@@ -380,6 +377,11 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // ── Examples: copy into the user's pages ─────────────────────────────
   const handleDuplicateExample = useCallback(() => {
     if (!example || !connectionId) return;
+    setDuplicateConfirmOpen(true);
+  }, [example, connectionId]);
+
+  const handleConfirmDuplicateExample = useCallback(() => {
+    if (!example || !connectionId) return;
     const slug = example.routePath.split('/').pop() ?? 'example';
     const existing = new Set(pages.map((p) => p.routePath));
     let routePath = `/${slug}`;
@@ -389,7 +391,6 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       n += 1;
     }
     const title = n > 2 ? `${example.title} ${n - 1}` : example.title;
-    const exampleTitle = example.title;
     createAnalyticsPage.mutate(
       {
         connectionId,
@@ -401,8 +402,8 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       },
       {
         onSuccess: (newPage: { id: string }) => {
+          setDuplicateConfirmOpen(false);
           requestOpenAnalyticsPage(newPage.id);
-          setDuplicatedNotice({ exampleTitle, pageTitle: title });
         },
       },
     );
@@ -825,10 +826,11 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       </Box>
 
       <DuplicateExampleNoticeDialog
-        open={Boolean(duplicatedNotice)}
-        exampleTitle={duplicatedNotice?.exampleTitle ?? ''}
-        pageTitle={duplicatedNotice?.pageTitle ?? ''}
-        onClose={() => setDuplicatedNotice(null)}
+        open={duplicateConfirmOpen && Boolean(example)}
+        exampleTitle={example?.title ?? ''}
+        isSubmitting={createAnalyticsPage.isLoading}
+        onCancel={() => setDuplicateConfirmOpen(false)}
+        onConfirm={handleConfirmDuplicateExample}
       />
     </Box>
   );

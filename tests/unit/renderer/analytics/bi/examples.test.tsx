@@ -131,31 +131,33 @@ describe('example dashboards', () => {
     expect(onOpenPage).toHaveBeenCalledWith('example:support-operations');
   });
 
-  it('shows a notice explaining to connect queries after duplicating an example', () => {
-    const onClose = jest.fn();
+  it('confirms before duplicating an example and supports cancel', () => {
+    const onCancel = jest.fn();
+    const onConfirm = jest.fn();
     render(
       <ThemeProvider theme={createTheme()}>
         <DuplicateExampleNoticeDialog
           open
           exampleTitle="Sales Overview"
-          pageTitle="Sales Overview 2"
-          onClose={onClose}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
         />
       </ThemeProvider>,
     );
 
-    expect(
-      screen.getByText('Connect queries to your data source'),
-    ).toBeTruthy();
-    expect(screen.getByText('Sales Overview 2')).toBeTruthy();
+    expect(screen.getByText('Duplicate example dashboard?')).toBeTruthy();
     expect(screen.getByText('Sales Overview')).toBeTruthy();
     expect(screen.getByText(/built-in sample data/i)).toBeTruthy();
     expect(
       screen.getByText(/update them to reference your own tables/i),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });
 
