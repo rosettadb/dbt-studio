@@ -55,6 +55,11 @@ export const ChartFrame: React.FC<{
           position: 'relative',
           overflow: 'hidden',
           contain: 'layout size',
+          // Recharts marks SVG layers/sectors focusable; clicking a pie slice
+          // otherwise draws a rectangular browser focus box around its bbox.
+          '& .recharts-wrapper:focus, & .recharts-wrapper *:focus': {
+            outline: 'none',
+          },
         }}
       >
         <Box sx={{ position: 'absolute', inset: 0, minWidth: 0, minHeight: 0 }}>

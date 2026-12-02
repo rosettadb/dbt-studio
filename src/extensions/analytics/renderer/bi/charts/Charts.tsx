@@ -505,6 +505,8 @@ const PieBase: React.FC<BiImplProps & { donut: boolean }> = ({
             innerRadius={`${inner}%`}
             outerRadius="80%"
             isAnimationActive={false}
+            rootTabIndex={-1}
+            style={{ outline: 'none' }}
             label={
               s.labels
                 ? ({ value }: { value: number }) =>
