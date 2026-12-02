@@ -17,6 +17,15 @@ import {
 
 const STATE_FILE = 'state.json';
 const STAGING_PREFIX = '.staging-';
+const CHROME_EXTENSION_ID_RE = /^[a-p]{32}$/;
+
+const isChromeDevtoolsExtension = (
+  folderName: string,
+  location: string,
+): boolean =>
+  CHROME_EXTENSION_ID_RE.test(folderName) &&
+  !fs.existsSync(path.join(location, MANIFEST_FILE)) &&
+  fs.existsSync(path.join(location, 'manifest.json'));
 
 export interface ExtensionsState {
   /** Ids the user switched off. Everything else is on. */
@@ -95,9 +104,13 @@ export const discoverInstalled = (): DiscoveredExtension[] => {
   return fs
     .readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map((entry) => {
+    .flatMap((entry) => {
       const location = path.join(root, entry.name);
-      return { folderName: entry.name, location, ...readManifestAt(location) };
+      // electron-devtools-installer shares <userData>/extensions for Chrome DevTools extensions.
+      if (isChromeDevtoolsExtension(entry.name, location)) return [];
+      return [
+        { folderName: entry.name, location, ...readManifestAt(location) },
+      ];
     });
 };
 
