@@ -23,13 +23,13 @@ const AGENT_RESPONSE_CHANNELS = [
 /**
  * Main-process half of the Analytics extension: the Analytics pages of each
  * connection, their export as a static site, and the AI agent of the
- * Analytics tab.
+ * Analytics screen.
  */
 const activate = (api: ExtensionMainApi): void => {
   registerAnalyticsPagesHandlers(api);
   registerStaticSiteHandlers(api);
 
-  // The assistant of the Analytics tab.
+  // The assistant of the Analytics screen.
   api.agents.add('analytics', (base, context) =>
     createAnalyticsAgent(base, {
       connectionMeta: context.connectionMeta,

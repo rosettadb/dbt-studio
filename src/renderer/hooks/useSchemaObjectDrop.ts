@@ -29,6 +29,11 @@ import {
 export type SchemaObjectDropOptions = {
   /** Disable the drop target without unmounting. Defaults to true. */
   enabled?: boolean;
+  /**
+   * Drop the `;` after a Shift-dropped SELECT, for editors whose queries are
+   * wrapped in another statement (Analytics pages). Defaults to false.
+   */
+  omitStatementTerminator?: boolean;
   /** Called after text has been inserted. */
   onDropped?: (payload: SchemaDragPayload, insertedText: string) => void;
 };
@@ -45,7 +50,11 @@ export function useSchemaObjectDrop(
   getEditor: () => monaco.editor.ICodeEditor | null | undefined,
   options: SchemaObjectDropOptions = {},
 ): void {
-  const { enabled = true, onDropped } = options;
+  const {
+    enabled = true,
+    omitStatementTerminator = false,
+    onDropped,
+  } = options;
 
   useEffect(() => {
     const element = containerRef.current;
@@ -72,7 +81,10 @@ export function useSchemaObjectDrop(
       const position =
         getPositionAtClientPoint(editor, event.clientX, event.clientY) ??
         editor.getPosition();
-      const text = buildDropText(payload, event.shiftKey);
+      const dropText = buildDropText(payload, event.shiftKey);
+      const text = omitStatementTerminator
+        ? dropText.replace(/;\s*$/, '')
+        : dropText;
       // Shift on a table/view drops a full SELECT; everything else is a name.
       const asStatement =
         event.shiftKey && (payload.kind === 'table' || payload.kind === 'view');
@@ -88,5 +100,5 @@ export function useSchemaObjectDrop(
       element.removeEventListener('dragover', handleDragOver, true);
       element.removeEventListener('drop', handleDrop, true);
     };
-  }, [containerRef, getEditor, enabled, onDropped]);
+  }, [containerRef, getEditor, enabled, omitStatementTerminator, onDropped]);
 }

@@ -9,8 +9,8 @@ import { useLastDataLakeRoute } from '../../hooks/useLastDataLakeRoute';
 export type SidebarItem = NavigationItem & { disabled: boolean };
 
 // Studio's own sidebar items. Extensions add theirs to the same registry;
-// `order` leaves room between them (300 is the SQL Editor and 400
-// Notebooks, which their extensions add).
+// `order` leaves room between them (300 is the SQL Editor, 400
+// Notebooks and 450 Analytics, which their extensions add).
 const coreItems: NavigationItem[] = [
   {
     id: 'home',
