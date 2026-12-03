@@ -176,30 +176,7 @@ if (!gotTheLock) {
             );
           };
 
-          // Load settings to check if this is first run
           const settings = await SettingsService.loadSettings();
-          const isFirstRun = settings.isSetup !== 'true';
-
-          // Only auto-install Rosetta on first run
-          if (isFirstRun) {
-            await updateMessage('Downloading latest Rosetta release...');
-            try {
-              await SettingsService.updateRosetta();
-            } catch (e) {
-              console.error('Failed to install Rosetta:', e);
-            }
-          } else if (
-            !settings.rosettaPath ||
-            !fs.existsSync(settings.rosettaPath)
-          ) {
-            await updateMessage(
-              'Rosetta not configured - please set up in Settings > Rosetta',
-            );
-          } else {
-            await updateMessage(
-              `Rosetta ready - version ${settings.rosettaVersion}`,
-            );
-          }
 
           // Only auto-install Python when it isn't present. Users can pick a
           // different version in Settings > Python; unconditionally calling
@@ -215,6 +192,7 @@ if (!gotTheLock) {
           }
 
           // Extensions prepare what they need before the window opens (the
+          // Rosetta CLI extension downloads the CLI on the first run, the
           // Pipelines extension puts the local runner in place).
           await startExtensionHost();
           await extensionHost.runStartupTasks(updateMessage);

@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { chartsFileView } from '../../../../../src/renderer/components/fileViews/ChartsFileView';
+import { chartsFileView } from '../../../../../src/extensions/dbt-charts/renderer/ChartsFileView';
 import type { EditorTabState } from '../../../../../src/types/editor';
 import type { Project } from '../../../../../src/types/backend';
 
@@ -50,7 +50,7 @@ jest.mock('../../../../../src/renderer/controllers', () => ({
 }));
 
 jest.mock(
-  '../../../../../src/renderer/components/dbtCharts/useChartsMarkers',
+  '../../../../../src/extensions/dbt-charts/renderer/useChartsMarkers',
   () => ({
     useChartsMarkers: jest.fn(),
   }),
@@ -74,7 +74,7 @@ let validation: {
 } | null = null;
 
 jest.mock(
-  '../../../../../src/renderer/controllers/dbtCharts.controller',
+  '../../../../../src/extensions/dbt-charts/renderer/dbtCharts.controller',
   () => ({
     chartsErrorMessage: (error: unknown) => String(error),
     useProjectChartsState: () => ({

@@ -3,7 +3,7 @@ import path from 'path';
 import { resolveHtmlPath } from '../../utils/setupHelpers';
 import { createWindowStateKeeper } from '../../utils/windowState';
 import MenuBuilder from './menu';
-import { nextZoomLevel, zoomActionFor } from '../../utils/dbtChartsWebview';
+import { nextZoomLevel, zoomActionFor } from '../../utils/windowZoom';
 
 const mainWindowState = createWindowStateKeeper('main-window-state');
 

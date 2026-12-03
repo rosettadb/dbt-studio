@@ -5,7 +5,6 @@ import path from 'path';
 import { app } from 'electron';
 import type { Session } from 'electron';
 import os from 'os';
-import AdmZip from 'adm-zip';
 import * as tar from 'tar';
 import { downloadForInstall } from '../utils/installTask';
 import { loadDefaultSettings } from '../utils/fileHelper';
@@ -13,7 +12,6 @@ import databaseStore from '../database';
 import {
   CliUpdateResponseType,
   SettingsType,
-  RosettaVersionInfo,
   InstallResult,
   DuckDBMetadataPayload,
   DuckDBDiagnostics,
@@ -24,6 +22,7 @@ import { CliAdapter } from '../adapters';
 import { DB_FILE } from '../utils/setupHelpers';
 import DuckDBBootstrap from './duckdb.service';
 import SecureStorageService from './secureStorage.service';
+import { collectFactoryResetTargets } from './factoryResetTargets';
 
 const FACTORY_RESET_SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -154,16 +153,6 @@ export default class SettingsService {
     }));
   }
 
-  static async getDbtExePath(): Promise<string> {
-    const settings = await this.loadSettings();
-    const pythonDir = path.dirname(settings.pythonPath);
-
-    if (process.platform === 'win32') {
-      return path.join(pythonDir, 'dbt.exe');
-    }
-    return path.join(pythonDir, 'dbt');
-  }
-
   static async checkCliUpdates(): Promise<CliUpdateResponseType> {
     const settings = await this.loadSettings();
     const results: CliUpdateResponseType = {
@@ -203,135 +192,6 @@ export default class SettingsService {
       }
     }
     return results;
-  }
-
-  static async updateRosetta() {
-    if (process.env.E2E_TESTING === 'true') {
-      const dummyName =
-        process.platform === 'win32' ? 'dummy-rosetta.exe' : 'dummy-rosetta';
-      const dummyPath = path.join(os.tmpdir(), dummyName);
-      fs.ensureFileSync(dummyPath);
-
-      if (process.platform !== 'win32') {
-        fs.chmodSync(dummyPath, 0o755);
-      }
-
-      await this.saveSettings({
-        rosettaVersion: '0.0.0-test',
-        rosettaPath: dummyPath,
-      });
-
-      return {
-        binaryPath: dummyPath,
-        version: '0.0.0-test',
-        binDirectory: path.dirname(dummyPath),
-        status: 'installed',
-      };
-    }
-    const settings = await this.loadSettings();
-
-    const { platform, arch } = process;
-
-    const osMap: Record<string, string> = {
-      darwin: 'mac',
-      win32: 'win',
-      linux: 'linux',
-    };
-
-    const archMap: Record<string, string> = {
-      arm64: 'aarch64',
-      x64: 'x64',
-    };
-
-    const osName = osMap[platform];
-    const archName = archMap[arch];
-
-    if (!osName || !archName) {
-      throw new Error(`Unsupported OS or architecture: ${platform}-${arch}`);
-    }
-
-    const latestRelease = await axios.get(
-      'https://api.github.com/repos/rosettadb/rosetta/releases/latest',
-    );
-    const version = latestRelease.data.tag_name.replace(/^v/, '');
-
-    const zipName = `rosetta-${version}-${osName}_${archName}-with-drivers.zip`;
-    const downloadUrl = `https://github.com/rosettadb/rosetta/releases/download/v${version}/${zipName}`;
-
-    let rosettaBasePath: string;
-    switch (platform) {
-      case 'darwin':
-      case 'linux':
-        rosettaBasePath = path.join(os.homedir(), '.rosetta');
-        break;
-      case 'win32':
-        rosettaBasePath = 'C:/rosetta';
-        break;
-      default:
-        throw new Error(`Unsupported platform: ${platform}`);
-    }
-
-    const extractPath = path.join(
-      rosettaBasePath,
-      `rosetta-${version}-${osName}_${archName}`,
-    );
-    const binPath = path.join(
-      extractPath,
-      `rosetta-${version}-${osName}_${archName}`,
-      'bin',
-    );
-    const binaryPath = path.join(binPath, 'rosetta');
-
-    const alreadyInstalled =
-      fs.existsSync(settings.rosettaPath || '') &&
-      settings.rosettaVersion === version;
-
-    if (alreadyInstalled) {
-      return {
-        binaryPath: settings.rosettaPath,
-        version,
-        binDirectory: path.dirname(settings.rosettaPath),
-        status: 'up-to-date',
-      };
-    }
-
-    if (settings.rosettaPath && fs.existsSync(settings.rosettaPath)) {
-      const oldRoot = path.resolve(settings.rosettaPath, '../../');
-      await fs.remove(oldRoot);
-    }
-
-    await fs.mkdirp(rosettaBasePath);
-    const zipPath = path.join(rosettaBasePath, zipName);
-
-    const response = await axios.get(downloadUrl, {
-      responseType: 'arraybuffer',
-    });
-    await fs.writeFile(zipPath, response.data);
-
-    const zip = new AdmZip(zipPath);
-    zip.extractAllTo(extractPath, true);
-
-    const binFiles = await fs.readdir(binPath);
-    await Promise.all(
-      binFiles.map(async (file) => {
-        const filePath = path.join(binPath, file);
-        await fs.chmod(filePath, 0o755);
-      }),
-    );
-
-    await this.saveSettings({
-      rosettaVersion: version,
-      rosettaPath: binaryPath,
-    });
-
-    await fs.remove(zipPath);
-
-    return {
-      binaryPath,
-      version,
-      binDirectory: binPath,
-      status: 'installed',
-    };
   }
 
   private static async performPythonInstall(version: string) {
@@ -597,13 +457,11 @@ export default class SettingsService {
 
     try {
       const projects = await databaseStore.getField('projects');
-      const settings = await databaseStore.getField('settings');
       const projectPaths = await this.resolveProjectPaths(
         (projects ?? []).map((project) => project.path),
       );
-      const managedRosettaPath = await this.resolveManagedRosettaPath(
-        settings?.rosettaPath,
-      );
+      // What extensions keep outside Studio's folders (the Rosetta CLI).
+      const extensionTargets = await collectFactoryResetTargets();
 
       stage = 'stopping active resources';
       teardownStarted = true;
@@ -685,9 +543,7 @@ export default class SettingsService {
           category: 'registered projects',
           target,
         })),
-        ...(managedRosettaPath
-          ? [{ category: 'managed Rosetta', target: managedRosettaPath }]
-          : []),
+        ...extensionTargets,
       ];
 
       const removalResults = await Promise.allSettled(
@@ -823,39 +679,6 @@ export default class SettingsService {
     return Array.from(new Set(resolved));
   }
 
-  private static async resolveManagedRosettaPath(
-    rosettaPath?: string,
-  ): Promise<string | null> {
-    if (!rosettaPath?.trim()) return null;
-
-    const managedRoot =
-      process.platform === 'win32'
-        ? path.resolve('C:/rosetta')
-        : path.resolve(app.getPath('home'), '.rosetta');
-    // The Rosetta installer stores a binary file path. Its packaged layout is
-    // <managed-root>/<version>/<version>/bin/rosetta, so climb from the
-    // binary through bin and the nested archive directory to the owned
-    // version directory.
-    const installPath = path.resolve(rosettaPath, '../../..');
-    const relative = path.relative(managedRoot, installPath);
-    const isManagedChild =
-      relative !== '' &&
-      !relative.startsWith('..') &&
-      !path.isAbsolute(relative) &&
-      path.basename(installPath).startsWith('rosetta-');
-
-    if (!isManagedChild) return null;
-    if (
-      (await fs.pathExists(installPath)) &&
-      (await fs.lstat(installPath)).isSymbolicLink()
-    ) {
-      throw new Error(
-        'The managed Rosetta installation uses an unsafe symlink',
-      );
-    }
-    return installPath;
-  }
-
   private static async stopFactoryResetResources(): Promise<void> {
     const [
       { default: AgentService },
@@ -936,195 +759,6 @@ export default class SettingsService {
     } finally {
       if (timeout) clearTimeout(timeout);
     }
-  }
-
-  // Rosetta version management
-  static async checkRosettaVersions(): Promise<RosettaVersionInfo> {
-    const settings = await this.loadSettings();
-    const currentVersion = settings.rosettaVersion;
-    const currentPath = settings.rosettaPath;
-
-    try {
-      // Get all available versions from GitHub releases
-      const response = await axios.get(
-        'https://api.github.com/repos/rosettadb/rosetta/releases',
-      );
-      const releases = response.data;
-
-      const availableVersions = releases.map((release: any) => {
-        const version = release.tag_name.replace(/^v/, '');
-        return {
-          version,
-          releaseDate: release.published_at,
-          isPrerelease: release.prerelease,
-          downloadUrl: this.getRosettaDownloadUrl(release),
-          isNewer: this.compareVersions(version, currentVersion || '0.0.0') > 0,
-          isOlder: this.compareVersions(version, currentVersion || '0.0.0') < 0,
-          releaseNotes: release.body,
-        };
-      });
-
-      const latestStable = releases
-        .find((r: any) => !r.prerelease)
-        ?.tag_name.replace(/^v/, '');
-      const latestPrerelease = releases
-        .find((r: any) => r.prerelease)
-        ?.tag_name.replace(/^v/, '');
-
-      return {
-        currentVersion,
-        currentPath,
-        availableVersions,
-        latestStable,
-        latestPrerelease,
-      };
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      return {
-        currentVersion,
-        currentPath,
-        availableVersions: [],
-        latestStable: '',
-        latestPrerelease: undefined,
-      };
-    }
-  }
-
-  static async installRosettaVersion(version: string): Promise<InstallResult> {
-    try {
-      const settings = await this.loadSettings();
-      const { platform, arch } = process;
-
-      const osMap: Record<string, string> = {
-        darwin: 'mac',
-        win32: 'win',
-        linux: 'linux',
-      };
-
-      const archMap: Record<string, string> = {
-        arm64: 'aarch64',
-        x64: 'x64',
-      };
-
-      const osName = osMap[platform];
-      const archName = archMap[arch];
-
-      if (!osName || !archName) {
-        throw new Error(`Unsupported OS or architecture: ${platform}-${arch}`);
-      }
-
-      const zipName = `rosetta-${version}-${osName}_${archName}-with-drivers.zip`;
-      const downloadUrl = `https://github.com/rosettadb/rosetta/releases/download/v${version}/${zipName}`;
-
-      let rosettaBasePath: string;
-      switch (platform) {
-        case 'darwin':
-        case 'linux':
-          rosettaBasePath = path.join(os.homedir(), '.rosetta');
-          break;
-        case 'win32':
-          rosettaBasePath = 'C:/rosetta';
-          break;
-        default:
-          throw new Error(`Unsupported platform: ${platform}`);
-      }
-
-      const extractPath = path.join(
-        rosettaBasePath,
-        `rosetta-${version}-${osName}_${archName}`,
-      );
-      const binPath = path.join(
-        extractPath,
-        `rosetta-${version}-${osName}_${archName}`,
-        'bin',
-      );
-      const binaryPath = path.join(binPath, 'rosetta');
-
-      // Remove old installation if exists
-      if (settings.rosettaPath && fs.existsSync(settings.rosettaPath)) {
-        const oldRoot = path.resolve(settings.rosettaPath, '../../');
-        await fs.remove(oldRoot);
-      }
-
-      await fs.mkdirp(rosettaBasePath);
-      const zipPath = path.join(rosettaBasePath, zipName);
-
-      // Download the release
-      const response = await downloadForInstall(downloadUrl, {
-        responseType: 'arraybuffer',
-      });
-      await fs.writeFile(zipPath, response.data);
-
-      // Extract the archive
-      const zip = new AdmZip(zipPath);
-      zip.extractAllTo(extractPath, true);
-
-      // Set executable permissions
-      const binFiles = await fs.readdir(binPath);
-      await Promise.all(
-        binFiles.map(async (file) => {
-          const filePath = path.join(binPath, file);
-          await fs.chmod(filePath, 0o755);
-        }),
-      );
-
-      // Update settings
-      await this.saveSettings({
-        rosettaVersion: version,
-        rosettaPath: binaryPath,
-      });
-
-      // Clean up download file
-      await fs.remove(zipPath);
-
-      return {
-        success: true,
-        version,
-        path: binaryPath,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        version,
-        path: '',
-        error:
-          error instanceof Error ? error.message : 'Unknown error occurred',
-      };
-    }
-  }
-
-  static async uninstallRosetta(): Promise<void> {
-    const settings = await this.loadSettings();
-    if (settings.rosettaPath && fs.existsSync(settings.rosettaPath)) {
-      const rosettaRoot = path.resolve(settings.rosettaPath, '../../');
-      await fs.remove(rosettaRoot);
-    }
-
-    await this.saveSettings({ rosettaVersion: '', rosettaPath: '' });
-  }
-
-  private static getRosettaDownloadUrl(release: any): string {
-    const { platform, arch } = process;
-    const osMap: Record<string, string> = {
-      darwin: 'mac',
-      win32: 'win',
-      linux: 'linux',
-    };
-
-    const archMap: Record<string, string> = {
-      arm64: 'aarch64',
-      x64: 'x64',
-    };
-
-    const osName = osMap[platform];
-    const archName = archMap[arch];
-    const version = release.tag_name.replace(/^v/, '');
-
-    if (!osName || !archName) {
-      return '';
-    }
-
-    return `https://github.com/rosettadb/rosetta/releases/download/v${version}/rosetta-${version}-${osName}_${archName}-with-drivers.zip`;
   }
 
   static async installPackage(packageName: string): Promise<void> {

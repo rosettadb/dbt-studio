@@ -1,7 +1,7 @@
 import {
   diagnosticsForFile,
   parseValidateJson,
-} from '../../../../src/main/utils/dbtChartsDiagnostics';
+} from '../../../../src/extensions/dbt-charts/main/dbtChartsDiagnostics';
 
 // Shapes from dbt-charts 0.11.1: ValidateResult
 // (src/dbt_charts/agent_api/validate.py) and Diagnostic

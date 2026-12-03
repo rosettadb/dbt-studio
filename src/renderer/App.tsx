@@ -99,7 +99,6 @@ const App: React.FC = () => {
           <Route path="settings/ai-providers" element={<Settings />} />
           <Route path="settings/dbt" element={<Settings />} />
           <Route path="settings/python" element={<Settings />} />
-          <Route path="settings/rosetta" element={<Settings />} />
           <Route path="settings/installation" element={<Settings />} />
           <Route path="settings/about" element={<Settings />} />
           <Route path="settings/flowfile" element={<Settings />} />

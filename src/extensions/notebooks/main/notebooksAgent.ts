@@ -16,7 +16,7 @@ import NotebookKernelService from './notebookKernel.service';
 import type { NotebookCell } from '../../../extensionApi/studioMain/notebooksTypes';
 import type { PythonNotebook } from '../../../extensionApi/studioMain/pythonNotebooksTypes';
 import { composeAgentRuntime } from '../../../extensionApi/studioMain/composeAgentRuntime';
-import { createDbtTools } from '../../../extensionApi/studioMain/dbtTools';
+import { createDbtTools } from './dbtTools';
 import { createFilesystemTools } from '../../../extensionApi/studioMain/filesystemTools';
 import { EnrichedConnectionMeta } from '../../../extensionApi/studioMain/agentTypes';
 import {

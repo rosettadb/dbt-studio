@@ -6,6 +6,7 @@ export {
   useGetConnections,
   useGetSelectedProject,
   useGetSettings,
+  useGetSettingsWithDatabaseInfo,
   useImportConnectionFromNotebook,
   useRenameDuckLakeColumn,
   useRenameDuckLakeTable,

@@ -21,12 +21,14 @@ import {
   dashboardCards,
   editorActions,
   fileTreeHoverPreviews,
+  fileTreeIcons,
   fileTreeRowActions,
   navigationItems,
   projectMenuItems,
   screens,
   settingsPages,
   slotRegistry,
+  statusBarItems,
   workspaceTabRegistry,
 } from './contributions.renderer';
 import { loadExtensionModule } from './moduleLoader.renderer';
@@ -363,6 +365,7 @@ export class ExtensionHostRenderer {
       fileTree: {
         addRowAction: (action) => track(fileTreeRowActions.add(action)),
         addHoverPreview: (preview) => track(fileTreeHoverPreviews.add(preview)),
+        addIcon: (icon) => track(fileTreeIcons.add(icon)),
       },
       projectMenu: {
         addItem: (item) => track(projectMenuItems.add(item)),
@@ -372,6 +375,9 @@ export class ExtensionHostRenderer {
       },
       commands: {
         add: (command) => track(toDisposable(registerCommand(command))),
+      },
+      statusBar: {
+        addItem: (item) => track(statusBarItems.add(item)),
       },
       ipc: {
         // Extension channels are not in Studio's channel list, hence the cast.

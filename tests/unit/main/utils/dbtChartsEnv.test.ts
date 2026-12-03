@@ -4,7 +4,7 @@ import fs from 'fs-extra';
 import {
   buildDbtChartsEnv,
   createRedactor,
-} from '../../../../src/main/utils/dbtChartsEnv';
+} from '../../../../src/extensions/dbt-charts/main/dbtChartsEnv';
 
 const SECRET = 's3cret-Pa55word';
 

@@ -41,7 +41,10 @@ import {
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
 import { registerScreenAgent } from '../../main/services/ai/agents/screenAgents';
 import { registerProjectToolset } from '../../main/services/ai/agents/projectToolsets';
+import { registerProjectAgentProfile } from '../../main/services/ai/agents/projectAgentProfiles';
 import { onWillDeleteConnection } from '../../main/services/connectionEvents';
+import { registerFactoryResetTargets } from '../../main/services/factoryResetTargets';
+import { registerSelectedFileEnhancer } from '../../main/services/selectedFileEnhancers';
 
 // `__non_webpack_require__` is webpack's handle to Node's real `require`; it
 // does not exist when this file runs outside a webpack bundle (jest).
@@ -142,8 +145,13 @@ export class ExtensionHostMain {
   /**
    * Adds an internal extension. Called before `start`, for the extensions
    * compiled into the app. `module` is absent when it has no main half.
+   * `options.locked` makes it one that cannot be switched off.
    */
-  registerBuiltin(manifest: unknown, module?: ExtensionMainModule): void {
+  registerBuiltin(
+    manifest: unknown,
+    module?: ExtensionMainModule,
+    options: { locked?: boolean } = {},
+  ): void {
     const parsed = parseExtensionManifest(manifest);
     if (!parsed.ok) {
       throw new Error(
@@ -158,6 +166,7 @@ export class ExtensionHostMain {
         source: 'builtin',
         enabled: true,
         state: 'inactive',
+        locked: options.locked || undefined,
       },
       builtinModule: module,
       tracked: [],
@@ -216,7 +225,10 @@ export class ExtensionHostMain {
         const { disabled } = readState();
         this.entries.forEach((entry) => {
           if (entry.broken) return;
-          const enabled = !disabled.includes(entry.description.id);
+          // A locked extension runs whatever the saved list says.
+          const enabled =
+            entry.description.locked === true ||
+            !disabled.includes(entry.description.id);
           entry.description.enabled = enabled;
           entry.liveEnabled = enabled;
         });
@@ -250,6 +262,11 @@ export class ExtensionHostMain {
   setEnabled(extensionId: string, enabled: boolean): Promise<void> {
     return this.enqueue(async () => {
       const entry = this.requireEntry(extensionId);
+      if (entry.description.locked && !enabled) {
+        throw new Error(
+          `"${extensionId}" is part of Studio and cannot be switched off`,
+        );
+      }
       entry.description.enabled = enabled;
 
       const state = readState();
@@ -620,10 +637,16 @@ export class ExtensionHostMain {
       agents: {
         add: (screenKey, factory, options) =>
           track(toDisposable(registerScreenAgent(screenKey, factory, options))),
+        addFileContextEnhancer: (enhancer) =>
+          track(toDisposable(registerSelectedFileEnhancer(enhancer))),
       },
       projectAgent: {
         addTools: (toolset) =>
           track(toDisposable(registerProjectToolset(toolset))),
+        setProfile: (projectType, profile) =>
+          track(
+            toDisposable(registerProjectAgentProfile(projectType, profile)),
+          ),
       },
       connections: {
         onWillDelete: (listener) =>
@@ -643,6 +666,10 @@ export class ExtensionHostMain {
               ),
             ),
           ),
+      },
+      factoryReset: {
+        addTargets: (provider) =>
+          track(toDisposable(registerFactoryResetTargets(provider))),
       },
       get studio() {
         return (host.studioApi?.() ?? {}) as ExtensionMainApi['studio'];

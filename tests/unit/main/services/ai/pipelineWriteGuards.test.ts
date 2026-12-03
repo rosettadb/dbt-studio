@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createFilesystemTools } from '../../../../../src/main/services/ai/tools/filesystem.tools';
-import { createDbtTools } from '../../../../../src/main/services/ai/tools/dbt.tools';
+import { createDbtTools } from '../../../../../src/extensions/dbt/main/agent/dbt.tools';
 import FileMutationRollbackService from '../../../../../src/main/services/ai/fileMutationRollback.service';
 import { registerProjectToolset } from '../../../../../src/main/services/ai/agents/projectToolsets';
 import { pipelineToolset } from '../../../../../src/extensions/pipeline/main/pipelineToolset';
@@ -21,9 +21,12 @@ jest.mock('../../../../../src/main/services/settings.service', () => ({
   default: {},
 }));
 
-jest.mock('../../../../../src/main/services/dbtCoreVersion.service', () => ({
-  DbtCoreVersionService: {},
-}));
+jest.mock(
+  '../../../../../src/extensions/dbt/main/runtime/dbtCoreVersion.service',
+  () => ({
+    DbtCoreVersionService: {},
+  }),
+);
 
 jest.mock('../../../../../src/main/services/secureStorage.service', () => ({
   __esModule: true,

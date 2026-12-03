@@ -1,4 +1,3 @@
-import FolderIcon from '@mui/icons-material/Folder';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import VpnKeyIcon from '@mui/icons-material/VpnKey';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
@@ -37,6 +36,11 @@ export interface SettingsSidebarElement {
   text: string;
   path: string;
   externalUrl?: string;
+  /**
+   * Position inside its group, lowest first. Entries without one keep the
+   * order they are listed in, after those that have one.
+   */
+  order?: number;
 }
 
 export interface SettingsSidebarCategory {
@@ -87,26 +91,25 @@ export const settingsSidebarCategories: SettingsSidebarCategory[] = [
         icon: DbtMonoIcon as any,
         text: 'dbt™ Core',
         path: '/app/settings/dbt',
+        order: 100,
       },
       {
         icon: PythonMonoIcon as any,
         text: 'Python',
         path: '/app/settings/python',
-      },
-      {
-        icon: FolderIcon,
-        text: 'Rosetta CLI',
-        path: '/app/settings/rosetta',
+        order: 200,
       },
       {
         icon: DuckDBIcon as any,
         text: 'DuckDB',
         path: '/app/settings/duckdb',
+        order: 400,
       },
       {
         icon: AccountTreeIcon as any,
         text: 'Flowfile',
         path: '/app/settings/flowfile',
+        order: 500,
       },
     ],
   },
@@ -133,7 +136,7 @@ export const DEFAULT_PAGE_CATEGORY = 'Extensions';
 
 // Pages added through the settings-page registry (by Studio below, and by
 // extensions) are merged into the built-in list: into the group with the
-// same label when there is one, otherwise into a group of their own placed
+// same label when there is one (at the place their `order` gives them), otherwise into a group of their own placed
 // before the unlabelled last group (Documentation, About).
 export const mergeRegisteredPages = (
   pages: ReadonlyArray<SettingsPage>,
@@ -148,6 +151,7 @@ export const mergeRegisteredPages = (
       icon: page.icon as SvgIconComponent,
       text: page.label,
       path: `/app/settings/${page.id}`,
+      order: page.order,
     };
     const existing = categories.find((category) => category.label === label);
     if (existing) {
@@ -160,6 +164,16 @@ export const mergeRegisteredPages = (
       lastIsUnlabelled ? categories.length - 1 : categories.length,
       0,
       { label, items: [element] },
+    );
+  });
+  // A page with an order goes between the built-in ones of its group
+  // (the Rosetta CLI between Python and DuckDB). Array.prototype.sort is
+  // stable, so entries without an order stay as listed, after the others.
+  categories.forEach((category) => {
+    category.items.sort(
+      (a, b) =>
+        (a.order ?? Number.MAX_SAFE_INTEGER) -
+        (b.order ?? Number.MAX_SAFE_INTEGER),
     );
   });
   return categories;

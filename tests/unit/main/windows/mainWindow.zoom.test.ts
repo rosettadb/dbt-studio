@@ -19,11 +19,6 @@ jest.mock('../../../../src/main/utils/setupHelpers', () => ({
 jest.mock('../../../../src/main/windows/main/menu', () =>
   jest.fn().mockImplementation(() => ({ buildMenu: jest.fn() })),
 );
-// Only the zoom helpers are used; this keeps the board server's imports out
-jest.mock('../../../../src/main/utils/dbtChartsServer', () => ({
-  getRunningServerOrigin: jest.fn(),
-}));
-
 // A window whose zoom level is a plain number, and which keeps the handlers
 // the app registers on its page
 const createFakeWindow = () => {

@@ -1,0 +1,81 @@
+import type { BrowserWindow } from 'electron';
+import type {
+  ExtensionMainApi,
+  ExtensionMainModule,
+} from '../../../extensionApi/main';
+import type {
+  DbtAdapterSupport,
+  DbtMainExports,
+} from '../../../extensionApi/dbt';
+import SettingsService from '../../../extensionApi/studioMain/settingsService';
+import { runtimeFromSettings } from '../shared/dbtRuntime';
+import { createDbtTools } from './agent/dbt.tools';
+import { dbtAgentProfile } from './agent/dbtAgentProfile';
+import { registerLineageHandlers } from './lineageHandlers';
+import { DbtCoreVersionService } from './runtime/dbtCoreVersion.service';
+import { registerDbtRuntimeHandlers } from './runtime/dbtRuntimeHandlers';
+import { registerDbtRuntimeEvidenceProvider } from '../../../extensionApi/studioMain/secondBrainEvidence';
+import { enhanceSelectedFile } from './selectedFileContext';
+
+const toAdapterSupport = (
+  capability: DbtAdapterSupport,
+): DbtAdapterSupport => ({
+  adapter: capability.adapter,
+  displayName: capability.displayName,
+  status: capability.status,
+  canExecute: capability.canExecute,
+  notes: capability.notes,
+});
+
+/** Main-process half of the dbt extension. */
+const activate = (api: ExtensionMainApi): DbtMainExports => {
+  // Lineage and the dbt autocomplete, read from the project's manifest.
+  registerLineageHandlers(api);
+
+  // What the assistant is told about the file that is open: the kind of dbt
+  // file it is and what a model depends on.
+  api.agents.addFileContextEnhancer(enhanceSelectedFile);
+
+  // The dbt versions, switching between them, and the adapter packages.
+  registerDbtRuntimeHandlers(api);
+
+  // The assistant's memory records which dbt is installed.
+  api.subscriptions.push({
+    dispose: registerDbtRuntimeEvidenceProvider(() =>
+      DbtCoreVersionService.getInstalledDbtCore(),
+    ),
+  });
+
+  // The assistant of the project screen in a dbt project: the dbt tools
+  // and the dbt instructions.
+  api.projectAgent.setProfile('dbt', dbtAgentProfile);
+
+  // What other extensions ask the dbt extension (src/extensionApi/dbt.ts).
+  return {
+    apiVersion: 1,
+    getRuntime: async () =>
+      runtimeFromSettings(await SettingsService.loadSettings()),
+    getInstalledPackages: async () =>
+      (await DbtCoreVersionService.getInstalledPackages()).packages,
+    getAdapterSupport: async (adapterType) =>
+      toAdapterSupport(
+        await DbtCoreVersionService.getAdapterCapability(adapterType),
+      ),
+    getProjectAdapterSupport: async (projectPath) =>
+      toAdapterSupport(
+        (
+          await DbtCoreVersionService.checkProjectAdapterCompatibility(
+            projectPath,
+          )
+        ).adapter,
+      ),
+    createAgentTools: (projectPath, options) =>
+      createDbtTools(
+        projectPath,
+        undefined,
+        options?.mainWindow as BrowserWindow | undefined,
+      ),
+  };
+};
+
+export const dbtMain: ExtensionMainModule = { activate };

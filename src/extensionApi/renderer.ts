@@ -185,6 +185,18 @@ export interface FileTreeRowAction {
   Component: React.ComponentType<FileTreeRow>;
 }
 
+/**
+ * The icon of matching files in the project file tree, in place of the one
+ * Studio picks from the file name. The first icon that matches a row wins.
+ */
+export interface FileTreeIcon {
+  id: string;
+  order?: number;
+  when: (row: FileTreeRow) => boolean;
+  /** Sized by the row: render the icon with `fontSize="inherit"`. */
+  Component: React.ComponentType<FileTreeRow>;
+}
+
 /** What shows when the pointer rests on the name of a matching tree row. */
 export interface FileTreeHoverPreview {
   id: string;
@@ -210,6 +222,22 @@ export interface ProjectMenuItem {
   cloudOnly?: boolean;
   dividerBefore?: boolean;
   onSelect: (context: ProjectMenuContext) => void;
+}
+
+/**
+ * An entry at the right end of the status bar at the bottom of the window
+ * (a tool's version, for example).
+ */
+export interface StatusBarItem {
+  id: string;
+  /** Position, lowest first. Studio's own use 200, 300, 500. */
+  order?: number;
+  /**
+   * Renders the entry with `StatusBarValue` (from `@rosetta/studio-api`), so
+   * it looks like the others and gets its separator; return null to show
+   * nothing (the tool is not installed).
+   */
+  Component: React.ComponentType;
 }
 
 /** What a workspace tab's two parts get from the screen that hosts it. */
@@ -372,6 +400,8 @@ export interface ExtensionRendererApi {
   readonly fileTree: {
     addRowAction: (action: FileTreeRowAction) => Disposable;
     addHoverPreview: (preview: FileTreeHoverPreview) => Disposable;
+    /** Replaces the icon of matching files (folders keep theirs). */
+    addIcon: (icon: FileTreeIcon) => Disposable;
   };
   readonly projectMenu: {
     addItem: (item: ProjectMenuItem) => Disposable;
@@ -383,6 +413,10 @@ export interface ExtensionRendererApi {
   readonly commands: {
     /** A command in the command palette (Ctrl/Cmd+Shift+P). */
     add: (command: CommandDefinition) => Disposable;
+  };
+  readonly statusBar: {
+    /** An entry at the right end of the status bar. */
+    addItem: (item: StatusBarItem) => Disposable;
   };
   readonly ipc: {
     /** Calls a handler the main half registered with `api.ipc.handle`. */

@@ -4,12 +4,14 @@ import type {
   DashboardCard,
   EditorAction,
   FileTreeHoverPreview,
+  FileTreeIcon,
   FileTreeRowAction,
   NavigationItem,
   ProjectMenuItem,
   ScreenDefinition,
   SettingsPage,
   SlotContribution,
+  StatusBarItem,
   WorkspaceTab,
 } from '../../extensionApi/renderer';
 import {
@@ -39,7 +41,12 @@ export const fileTreeRowActions = createRegistry<FileTreeRowAction>({
   compare: byOrder,
 });
 export const fileTreeHoverPreviews = createRegistry<FileTreeHoverPreview>();
+export const fileTreeIcons = createRegistry<FileTreeIcon>({ compare: byOrder });
 export const projectMenuItems = createRegistry<ProjectMenuItem>({
+  compare: byOrder,
+});
+
+export const statusBarItems = createRegistry<StatusBarItem>({
   compare: byOrder,
 });
 

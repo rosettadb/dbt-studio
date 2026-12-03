@@ -5,7 +5,7 @@ import {
   isChartsBoardPath,
   isChartsPartial,
   looksLikeChartsPath,
-} from '../../../src/shared/dbtCharts';
+} from '../../../src/extensions/dbt-charts/shared/dbtCharts';
 
 const PROJECT = '/projects/shop';
 const at = (relative: string) => `${PROJECT}/${relative}`;

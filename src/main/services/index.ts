@@ -15,7 +15,6 @@ import DuckLakeInstanceStore from './duckLake/instanceStore.service';
 import DuckLakeValidationService from './duckLake/validation.service';
 import DuckLakeConnectionManager from './duckLake/connectionManager.service';
 import DuckDBBootstrap from './duckdb.service';
-import LineageService from './lineage.service';
 import SqlParserService from './sqlParser.service';
 import { FlowfileService } from './flowfile.service';
 import { TaskManagerService } from './taskManager.service';
@@ -38,7 +37,6 @@ export {
   DuckLakeValidationService,
   DuckLakeConnectionManager,
   DuckDBBootstrap,
-  LineageService,
   SqlParserService,
   FlowfileService,
   TaskManagerService,

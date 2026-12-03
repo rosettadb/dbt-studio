@@ -224,23 +224,6 @@ export type DataBase = {
   icebergInstances?: IcebergInstanceConfig[];
 };
 
-// Rosetta Version Management Types
-export type RosettaVersionInfo = {
-  currentVersion: string | null;
-  currentPath: string | null;
-  availableVersions: {
-    version: string;
-    releaseDate: string;
-    isPrerelease: boolean;
-    downloadUrl: string;
-    isNewer: boolean;
-    isOlder: boolean;
-    releaseNotes?: string;
-  }[];
-  latestStable: string;
-  latestPrerelease?: string;
-};
-
 export type DbtCoreVersionListItem = {
   version: string;
   isPrerelease: boolean;

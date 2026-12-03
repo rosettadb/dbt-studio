@@ -29,7 +29,6 @@ import {
   ProfileSettings,
   DbtSettings,
   PythonSettings,
-  RosettaSettings,
   AboutSettings,
   AIProvidersSettings,
   DuckDBSettings,
@@ -160,7 +159,6 @@ const Settings: React.FC = () => {
     dbt: 'dbt runtimes, adapters and packages used to build your projects.',
     python:
       'Embedded interpreter used by dbt Core, Flowfile and column lineage.',
-    rosetta: 'Rosetta CLI versions and installation.',
     duckdb: 'Local DuckDB instance used for caching, data preview and storage.',
     flowfile: 'Install and manage Flowfile.',
     about: 'Version, help links and advanced options.',
@@ -198,8 +196,6 @@ const Settings: React.FC = () => {
         );
       case 'python':
         return <PythonSettings settings={localSettings} />;
-      case 'rosetta':
-        return <RosettaSettings settings={localSettings} />;
       case 'flowfile':
         return (
           <FlowfileSettings

@@ -6,6 +6,7 @@ export type {
   CustomError,
   FileNode,
   GetQueryResultsRequest,
+  InstallResult,
   Project,
   QueryResponseType,
   QueryResultSnapshot,

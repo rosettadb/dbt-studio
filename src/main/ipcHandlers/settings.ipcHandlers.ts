@@ -3,18 +3,8 @@ import { initializeDataStorage } from '../utils/setupHelpers';
 import { FileDialogProperties, SettingsType } from '../../types/backend';
 import { SettingsService } from '../services';
 import { SettingsChannels } from '../../types/ipc';
-import { DbtCoreVersionService } from '../services/dbtCoreVersion.service';
-import {
-  isDbtV2SwitchQueued,
-  removeQueuedInstalls,
-  runInstallTask,
-} from '../utils/installTask';
-import {
-  DBT_V2_SWITCH_BLOCKS_ADAPTERS_MESSAGE,
-  MANAGED_ENVIRONMENT_INSTALL_TYPES,
-  isDbtRuntimeSubject,
-} from '../../shared/installTasks';
-import { DBT_ADAPTER_PACKAGES } from '../../shared/dbtAdapterPackages';
+import { removeQueuedInstalls, runInstallTask } from '../utils/installTask';
+import { MANAGED_ENVIRONMENT_INSTALL_TYPES } from '../../shared/installTasks';
 
 const handlerChannels: SettingsChannels[] = [
   'settings:load',
@@ -23,9 +13,6 @@ const handlerChannels: SettingsChannels[] = [
   'settings:checkCliUpdates',
   'settings:updateCli',
   'settings:dialog',
-  'version:rosetta:check',
-  'version:rosetta:install',
-  'version:rosetta:uninstall',
   'version:python:check',
   'version:python:install',
   'version:python:uninstall',
@@ -33,23 +20,7 @@ const handlerChannels: SettingsChannels[] = [
   'version:python:versions:install',
   'settings:reset-factory',
   'settings:restart',
-  'dbt:versions:list',
-  'dbt:installed:get',
-  'dbt:versionChange:plan',
-  'dbt:versionChange:install',
-  'dbt:compatibility:check',
-  'dbt:adapters:active',
-  'dbt:adapters:check',
-  'dbt:packages:installed',
-  'dbt:package:installLatest',
-  'dbt:package:uninstall',
-  'dbt:packageVersions:list',
-  'dbt:packageVersion:install',
 ];
-
-const isAdapterBlockedByV2Switch = (packageName: string) =>
-  (DBT_ADAPTER_PACKAGES as readonly string[]).includes(packageName) &&
-  isDbtV2SwitchQueued();
 
 const removeSettingsIpcHandlers = () => {
   handlerChannels.forEach((channel) => {
@@ -77,10 +48,6 @@ const registerSettingsHandlers = (mainWindow: BrowserWindow) => {
     return SettingsService.checkCliUpdates();
   });
 
-  ipcMain.handle('settings:getDbtPath', async () => {
-    return SettingsService.getDbtExePath();
-  });
-
   ipcMain.handle(
     'settings:dialog',
     async (
@@ -103,25 +70,6 @@ const registerSettingsHandlers = (mainWindow: BrowserWindow) => {
       return result.filePaths;
     },
   );
-
-  // Rosetta version management handlers
-  ipcMain.handle('version:rosetta:check', async () => {
-    return SettingsService.checkRosettaVersions();
-  });
-
-  ipcMain.handle('version:rosetta:install', async (_event, version: string) => {
-    return runInstallTask(
-      'install:rosetta',
-      `Installing Rosetta ${version}`,
-      () => SettingsService.installRosettaVersion(version),
-    );
-  });
-
-  ipcMain.handle('version:rosetta:uninstall', async () => {
-    return runInstallTask('install:rosetta', 'Uninstalling Rosetta', () =>
-      SettingsService.uninstallRosetta(),
-    );
-  });
 
   // Managed Python version management handlers
   ipcMain.handle('version:python:check', async () => {
@@ -202,90 +150,6 @@ const registerSettingsHandlers = (mainWindow: BrowserWindow) => {
   ipcMain.handle('settings:installSqlGlot', async () => {
     return runInstallTask('install:sqlglot', 'Installing sqlglot', () =>
       SettingsService.installSqlGlot(),
-    );
-  });
-
-  ipcMain.handle('dbt:versions:list', async (_event, request) => {
-    return DbtCoreVersionService.listDbtCoreVersions(request);
-  });
-
-  ipcMain.handle('dbt:installed:get', async () => {
-    return DbtCoreVersionService.getInstalledDbtCore();
-  });
-
-  ipcMain.handle('dbt:versionChange:plan', async (_event, request) => {
-    return DbtCoreVersionService.planVersionChange(request);
-  });
-
-  ipcMain.handle('dbt:versionChange:install', async (_event, request) => {
-    return runInstallTask(
-      'install:dbt',
-      `Switching to dbt-core ${request.targetVersion}`,
-      (control) => DbtCoreVersionService.installVersionChange(request, control),
-      { subject: `dbt-core@${request.targetVersion}`, endsOnSignal: true },
-    );
-  });
-
-  ipcMain.handle('dbt:compatibility:check', async () => {
-    return DbtCoreVersionService.checkCurrentProjectCompatibility();
-  });
-
-  ipcMain.handle('dbt:adapters:active', async (_event, request) => {
-    return DbtCoreVersionService.getActiveAdapterCapabilities(
-      request?.projectPath,
-    );
-  });
-
-  ipcMain.handle('dbt:adapters:check', async (_event, request) => {
-    return DbtCoreVersionService.checkProjectAdapterCompatibility(
-      request?.projectPath,
-    );
-  });
-
-  ipcMain.handle('dbt:packages:installed', async () => {
-    return DbtCoreVersionService.getInstalledPackages();
-  });
-
-  ipcMain.handle('dbt:package:installLatest', async (_event, request) => {
-    if (isAdapterBlockedByV2Switch(request.packageName)) {
-      return { ok: false, error: DBT_V2_SWITCH_BLOCKS_ADAPTERS_MESSAGE };
-    }
-    return runInstallTask(
-      'install:dbt',
-      `Installing ${request.packageName}`,
-      (control) => DbtCoreVersionService.installLatestPackage(request, control),
-      { subject: request.packageName, stoppable: true, endsOnSignal: true },
-    );
-  });
-
-  ipcMain.handle('dbt:package:uninstall', async (_event, request) => {
-    return runInstallTask(
-      'install:dbt',
-      `Uninstalling ${request.packageName}`,
-      (control) => DbtCoreVersionService.uninstallPackage(request, control),
-      { subject: request.packageName, endsOnSignal: true },
-    );
-  });
-
-  ipcMain.handle('dbt:packageVersions:list', async (_event, req) => {
-    return DbtCoreVersionService.listPackageVersions(req?.packageName);
-  });
-
-  ipcMain.handle('dbt:packageVersion:install', async (_event, req) => {
-    if (isAdapterBlockedByV2Switch(req.packageName)) {
-      return { ok: false, error: DBT_V2_SWITCH_BLOCKS_ADAPTERS_MESSAGE };
-    }
-    return runInstallTask(
-      'install:dbt',
-      `Installing ${req.packageName} ${req.version}`,
-      (control) => DbtCoreVersionService.installPackageVersion(req, control),
-      {
-        subject: `${req.packageName}@${req.version}`,
-        // A dbt Core switch first uninstalls the other runtime, so it can't
-        // be stopped halfway; adapters can while pip is still downloading.
-        stoppable: !isDbtRuntimeSubject(req.packageName),
-        endsOnSignal: true,
-      },
     );
   });
 };

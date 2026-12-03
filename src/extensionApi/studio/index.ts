@@ -8,6 +8,7 @@
  * Not listed: `duckLakeService` (its export is already in `services`) and
  * the transitional `pipelineShared`.
  */
+export * from './agentEvents';
 export * from './analyticsPagesTypes';
 export * from './chartDataTransformer';
 export * from './chartRenderer';
@@ -26,10 +27,12 @@ export * from './context';
 export * from './controllers';
 export * from './customTable';
 export * from './customTablePagination';
+export * from './dbtMonoIcon';
 export * from './duckLakeCompletions';
 export * from './ducklakeShared';
 export * from './editor';
 export * from './erDiagram';
+export * from './fileViews';
 export * from './gitService';
 export * from './helpers';
 export * from './helpersUtils';
@@ -41,6 +44,7 @@ export * from './ipcClient';
 export * from './layout';
 export * from './modal';
 export * from './modals';
+export * from './monacoUri';
 // `CompletionItem` of a notebook is listed as NotebookCompletionItem: the
 // name is taken by the editor's completion item in './types'.
 export type {
@@ -51,9 +55,11 @@ export type {
   NotebookImportPreview,
   SchemaInfo,
 } from './notebooksTypes';
+export * from './overflowTip';
 export * from './path';
 export * from './projectTypes';
 export * from './projectsService';
+export * from './pythonCompletions';
 export * from './pythonMonoIcon';
 export * from './pythonNotebooksTypes';
 export * from './queryKeys';
@@ -71,10 +77,12 @@ export * from './shimmer';
 export * from './sidebarIcons';
 export * from './sqlSchemaCompletions';
 export * from './sqlStatements';
+export * from './statusBar';
 export * from './tabContextMenu';
 export * from './tabs';
 export * from './taskChannel';
 export * from './taskManager';
 export * from './terminal';
+export * from './terminalPanel';
 export * from './types';
 export * from './unsavedChangesDialog';
