@@ -30,6 +30,11 @@ import type {
   FactoryResetTargetProvider,
 } from '../main/services/factoryResetTargets';
 import type { ProjectAgentProfile } from '../main/services/ai/agents/projectAgentProfiles';
+import type {
+  ProjectTypeDefinition,
+  ProjectTypeMain,
+  ScaffoldInput,
+} from '../types/projectTypes';
 import type { SelectedFileEnhancer } from '../main/services/selectedFileEnhancers';
 import type {
   ScreenAgentContext,
@@ -52,6 +57,8 @@ export type { ConnectionDefinition, QueryContext, TestResult };
 export type { FactoryResetTarget, FactoryResetTargetProvider };
 
 export type { SelectedFileEnhancer };
+
+export type { ProjectTypeDefinition, ProjectTypeMain, ScaffoldInput };
 
 /**
  * A database an extension adds, main-process side: its facts
@@ -191,6 +198,19 @@ export interface ExtensionMainApi {
      */
     onWillDelete: (
       listener: (connectionId: string) => Promise<void> | void,
+    ) => Disposable;
+  };
+  readonly projectTypes: {
+    /**
+     * Adds a kind of project, main-process side: what it is (`definition`,
+     * the same object the UI half registers) and what it does (`main`):
+     * writing a new project's files, reacting to its connection changing,
+     * reading fields from its own config files, and recognizing a cloned or
+     * imported folder as one. An id that is already taken is refused.
+     */
+    register: (
+      definition: ProjectTypeDefinition,
+      main: ProjectTypeMain,
     ) => Disposable;
   };
   readonly factoryReset: {

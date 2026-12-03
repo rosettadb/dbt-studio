@@ -21,6 +21,7 @@ export type {
   CloudPipelineData,
   CloudStepStatus,
 } from '../../types/cloudAction';
+export type { TaskRecord } from '../../types/ipc';
 export type {
   CompletionItem,
   SecureStorageAccount,

@@ -12,7 +12,15 @@ import {
   listProjectAgentProfileTools,
 } from '../../../src/main/services/ai/agents/projectAgentProfiles';
 import type { DbtMainExports } from '../../../src/extensionApi/dbt';
+import {
+  getProjectTypeMain,
+  listProjectTypeMains,
+} from '../../../src/main/services/projectTypeMains';
+import { isProjectType, projectTypeOf } from '../../../src/shared/projectTypes';
 import { collectDbtRuntimeEvidence } from '../../../src/main/services/ai/secondBrain/dbtRuntimeEvidence';
+
+// The extension under test adds the dbt project type itself.
+(global as any).removeDbtProjectType();
 
 // Studio's side of the API, stubbed: only the extension is under test.
 jest.mock('../../../src/main/services', () => ({
@@ -75,6 +83,15 @@ jest.mock('../../../src/main/utils/installTask', () => ({
   downloadForInstall: jest.fn(),
   runInstallTask: jest.fn(),
   INSTALL_TIMEOUT_MS: 1,
+}));
+// What a dbt project does calls Studio's project and connection services.
+jest.mock('../../../src/extensions/dbt/main/dbtProjectTypeMain', () => ({
+  dbtProjectTypeMain: {
+    scaffold: jest.fn(),
+    onConnectionChanged: jest.fn(),
+    readConnectionFiles: jest.fn(async () => ({})),
+    detectRoot: jest.fn(async (folder: string) => `${folder}/dbt`),
+  },
 }));
 jest.mock('../../../src/extensions/dbt/main/agent/cli.tools', () => ({
   createStudioCliTools: jest.fn(() => ({})),
@@ -153,6 +170,32 @@ describe('dbt extension, main half', () => {
       'dbt:packageVersions:list',
       'dbt:packageVersion:install',
     ]);
+  });
+
+  it('adds dbt projects as a project type, and takes them back', async () => {
+    const host = await startHost();
+
+    expect(isProjectType('dbt')).toBe(true);
+    expect(projectTypeOf({ type: 'dbt' })).toMatchObject({
+      id: 'dbt',
+      title: 'dbt Project',
+      capabilities: { dbt: true, lineage: true, runHistory: true },
+    });
+    // A project saved before project types existed is a dbt project.
+    expect(projectTypeOf({}).id).toBe('dbt');
+    expect(listProjectTypeMains()).toContain('dbt');
+    await expect(getProjectTypeMain('dbt')?.detectRoot('/repo')).resolves.toBe(
+      '/repo/dbt',
+    );
+
+    // Without the extension a dbt project opens as a plain folder of files.
+    await host.deactivateAll();
+    expect(isProjectType('dbt')).toBe(false);
+    expect(getProjectTypeMain('dbt')).toBeUndefined();
+    expect(projectTypeOf({ type: 'dbt' })).toMatchObject({
+      id: 'analytics',
+      capabilities: { dbt: false, lineage: false },
+    });
   });
 
   it("tells the assistant's memory which dbt is installed, while it runs", async () => {

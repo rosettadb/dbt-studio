@@ -91,6 +91,8 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.fileTree.addRowAction(action)` / `api.fileTree.addHoverPreview(preview)` | A button on matching rows of the project file tree, and what shows when the pointer rests on a row |
 | `api.fileTree.addIcon(icon)` | The icon of matching files in the project file tree |
 | `api.statusBar.addItem(item)` | An entry at the right end of the status bar |
+| `api.projectTypes.register(definition, ui)` | A kind of project: its icon and top bar actions (section 6.5) |
+| `api.setup.addItem(item)` | Questions and an install row in the first-run setup wizard |
 | `api.projectMenu.addItem(item)` | An entry in the run menu of the project screen's top bar |
 | `api.editor.addAction(action)` | A button in the bar above the code editor, next to the file's breadcrumb |
 | `api.monaco` | The Monaco namespace all editors share: languages, autocomplete, formatting, hover |
@@ -358,6 +360,32 @@ api.statusBar.addItem({
 
 **A settings page in an existing group.** `order` places a page among the built-in pages of its `category` (in "Plugins": dbt 100, Python 200, Rosetta CLI 300, DuckDB 400, Flowfile 500). A page without an order comes after them.
 
+**The first-run setup wizard.** An item is a few questions and what is then installed for the answers:
+
+```js
+api.setup.addItem({
+  id: 'my-tool',                       // also the key of its install row
+  order: 300,                          // dbt 100, Studio's optional tools 500
+  initialState: { version: null },
+  load: (setState) => { /* fetch the versions to offer, then setState(...) */ },
+  choices: [{
+    id: 'my-tool-version',
+    title: (state) => 'Which version of My Tool?',
+    doneTitle: 'My Tool',
+    summary: (state) => state.version ?? 'Latest',
+    Component: VersionChoice,          // receives { state, setState, onDone }
+  }],
+  install: (state) => ({
+    label: `My Tool ${state.version ?? ''}`,
+    icon: <MyToolIcon fontSize="small" />,
+    run: async (report) => { report.detail('Downloading...', 40); /* ... */ return { version: '1.2.0' }; },
+  }),
+  pythonRequirement: (state) => null,  // or { minMinor: 11, neededBy: 'My Tool' }
+});
+```
+
+The questions of all items are asked one after another; a component calls `onDone()` when an answer is picked (`onDone({ resetFollowing: true })` when the answer changes what the later questions are about), or sets `continueButton: true` to get a Continue button. Studio installs Python first (new enough for every `pythonRequirement`), then each item's row in order; a row that throws shows as failed with Retry. `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` is the example.
+
 **The Python autocomplete.** A tool with its own Python API adds to every Python editor with `registerPythonCompletionContributor` (from `@rosetta/studio-api`): `itemsAt(position)` returns the items of a position the tool owns (inside `dbt.ref('`), or null; `codeSnippets(range)` returns snippets for ordinary code. It returns a disposable; push it onto `api.subscriptions`.
 
 ### 4.8 A database connection
@@ -492,6 +520,7 @@ exports.deactivate = () => { /* stop what you started outside api */ };
 | `api.agents.addFileContextEnhancer(enhancer)` | What the extension knows about the file the user has open, when it goes to an assistant as context (section 6.3) |
 | `api.projectAgent.addTools(toolset)` | Tools for the project agent (section 6.2) |
 | `api.projectAgent.setProfile(projectType, profile)` | The tools and instructions of the project agent in one kind of project (section 6.2) |
+| `api.projectTypes.register(definition, main)` | A kind of project: what it does in the main process (section 6.5) |
 | `api.factoryReset.addTargets(provider)` | Files and folders outside Studio's own folders that "Reset to factory settings" must delete too |
 | `api.startup.addTask({ id, run })` | Work to do while Studio starts, behind the splash screen. `run({ setMessage })` can change the splash line. A task that throws is logged and Studio still starts. |
 | `api.studio` | Studio's own backend pieces (below) |
@@ -648,6 +677,44 @@ The two dbt engines take the same commands but differ in what they can connect t
 
 `src/extensions/dbt-charts/main/dbtApi.ts` (which dbt to run `dbt parse` with) and `src/extensions/sql/main/dbtTools.ts` (the dbt tools of a linked project) are the examples.
 
+### 6.5 A kind of project
+
+A project has a type, which decides what Studio creates in its folder, which connections it accepts and what the project screen shows. Analytics projects are Studio's own; dbt projects are the dbt extension's. An extension adds a type with the same `definition` in both halves:
+
+```ts
+// shared by both halves
+export const jobsProjectType = {
+  id: 'jobs',
+  order: 300,                              // place in the New Project wizard; dbt 100, Analytics 1000
+  label: 'jobs project', title: 'Jobs Project',
+  description: 'Schedule and run jobs.',
+  capabilities: { dbt: false, rosettaLayers: false, lineage: false, runHistory: false, pipelines: true, datalakeAsInstance: true },
+  acceptsConnection: (connectionType) => true,
+  templateItems: [{ id: 'readme', label: 'README', description: 'README.md', defaultOn: true }],
+};
+
+// main half
+api.projectTypes.register(jobsProjectType, {
+  scaffold: async ({ projectPath, name, include, connectionId }) => { /* write the new project's files */ },
+  onConnectionChanged: async (project) => { /* the project connection was set or changed */ },
+  readConnectionFiles: async (project) => ({}),          // extra fields read from the project's own files
+  detectRoot: async (folder) => null,                    // the project root when a cloned or imported folder is one of these
+});
+
+// UI half
+api.projectTypes.register(jobsProjectType, {
+  Icon: JobsIcon,                                        // receives { size }
+  TopMenuActions: JobsRunMenu,                           // optional; receives { project }
+});
+```
+
+- An id that is already taken is refused. Register in both halves, or the type is only half there.
+- On clone and import the types are asked in the order they were added; the first whose `detectRoot` finds a root wins, and Analytics takes whatever is left.
+- A project whose type is not known right now (its extension is switched off or did not start) still opens: it is shown as a plain folder of files, with the Analytics icon and none of what its own type adds, and nothing is read from or written to its config files. Its stored type is kept, so it is itself again once the extension is back.
+- A project saved before project types existed has no type and is a dbt project.
+
+`src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts` and `renderer/dbtProjectTypeUi.tsx` are the example.
+
 ## 7. Internal extensions
 
 The tools that ship with Studio as extensions live in `src/extensions/<name>/` and are compiled into the app. They use the same `activate(api)` and the same API, and are listed in `src/extensionHost/main/builtinExtensions.main.ts` and `src/extensionHost/renderer/builtinExtensions.renderer.ts`.
@@ -665,7 +732,7 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 
 **Notebooks** (`src/extensions/notebooks/`) is the fourth: a sidebar entry, a screen that itself takes tabs from other extensions (`STUDIO_WORKSPACES.notebooks`), a Home card, and a main half with the notebook stores, environments and kernels, the AI agent of the Notebooks screen, and a `deactivate()` that stops every running kernel when Studio quits or the extension is switched off.
 
-**dbt** (`src/extensions/dbt/`) is always on. So far it holds the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command), lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
+**dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type, the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
 
 **Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry.
 
@@ -697,6 +764,8 @@ Where to look for a real example of each injection point:
 | The open file as context for an assistant | `src/extensions/dbt/main/selectedFileContext.ts` |
 | Status bar entry, a settings page placed by `order` | `src/extensions/rosetta-cli/renderer/index.ts` |
 | File tree icon | `src/extensions/dbt-charts/renderer/index.ts` |
+| A kind of project | `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts`, `renderer/dbtProjectTypeUi.tsx` |
+| Questions and an install row in the setup wizard | `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` |
 | Start-up task, factory reset target, exports for other extensions | `src/extensions/rosetta-cli/main/index.ts` |
 | Reading another extension's exports | `src/extensions/dbt-charts/main/dbtApi.ts`, `src/extensions/dbt-charts/renderer/dbtApi.ts` |
 | Adding to the Python autocomplete | `src/extensions/dbt/renderer/languageIntelligence/pythonDbtCompletions.ts` |

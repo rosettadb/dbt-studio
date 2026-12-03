@@ -19,6 +19,10 @@ import type {
 } from '../extensionHost/renderer/documents.renderer';
 import type { Project, SettingsType } from '../types/backend';
 import type {
+  ProjectTypeDefinition,
+  ProjectTypeUi,
+} from '../types/projectTypes';
+import type {
   Disposable,
   ExtensionConnectionDescriptor,
   ExtensionDescription,
@@ -40,6 +44,8 @@ import type {
 } from '../renderer/components/terminal/panels/types';
 
 export type { ConnectionFormProps, ConnectionUi };
+
+export type { ProjectTypeDefinition, ProjectTypeUi };
 
 /**
  * A database an extension adds, UI side: its facts (`descriptor`, the same
@@ -240,6 +246,78 @@ export interface StatusBarItem {
   Component: React.ComponentType;
 }
 
+/** What a question of the first-run setup wizard gets. */
+export interface SetupChoiceProps<S = any> {
+  /** The answers of this item so far. */
+  state: S;
+  setState: (update: (previous: S) => S) => void;
+  /**
+   * Marks the question answered and opens the next one. With
+   * `resetFollowing`, every question after this one counts as unanswered
+   * again (the answer changed what they are about).
+   */
+  onDone: (options?: { resetFollowing?: boolean }) => void;
+}
+
+/** One question the first-run setup wizard asks. */
+export interface SetupChoice<S = any> {
+  id: string;
+  /** Heading while the question is open. */
+  title: (state: S) => string;
+  /** Heading once it is answered. */
+  doneTitle: string;
+  /** The answer in a few words, shown next to the heading once answered. */
+  summary: (state: S) => string;
+  Component: React.ComponentType<SetupChoiceProps<S>>;
+  /**
+   * Shows a Continue button under the component. Without it the component
+   * calls `onDone` itself when an answer is picked.
+   */
+  continueButton?: boolean;
+}
+
+/** One row of the wizard's install page. */
+export interface SetupInstall {
+  label: string;
+  icon: React.ReactElement;
+  /**
+   * Installs what was chosen. `report.detail` says what is being installed
+   * right now (and how far along, 0 to 100); `report.warning` is shown with
+   * the finished row. Throw to fail the row; the user can retry it.
+   */
+  run: (report: {
+    detail: (text: string, progress?: number) => void;
+    warning: (text: string) => void;
+  }) => Promise<{ version?: string; path?: string }>;
+}
+
+/**
+ * Something the first-run setup wizard sets up: the questions it asks and
+ * what it then installs. Studio installs Python first, then every item in
+ * order.
+ */
+export interface SetupItem<S = any> {
+  /** Also the key of its install row. */
+  id: string;
+  order?: number;
+  initialState: S;
+  /**
+   * Runs once when the wizard opens, to fetch what the questions need (the
+   * versions to offer). It puts what it fetched into the state itself.
+   */
+  load?: (setState: (update: (previous: S) => S) => void) => void;
+  choices: SetupChoice<S>[];
+  /** The install row for the answers, or null when nothing is installed. */
+  install: (state: S) => SetupInstall | null;
+  /**
+   * The oldest Python 3 minor version the answers need (dbt 2.x: 11).
+   * Studio installs a Python that is new enough before the items.
+   */
+  pythonRequirement?: (
+    state: S,
+  ) => { minMinor: number; neededBy: string } | null;
+}
+
 /** What a workspace tab's two parts get from the screen that hosts it. */
 export interface WorkspaceTabProps<S = unknown> {
   /** The connection the screen is working on; null while none is picked. */
@@ -413,6 +491,21 @@ export interface ExtensionRendererApi {
   readonly commands: {
     /** A command in the command palette (Ctrl/Cmd+Shift+P). */
     add: (command: CommandDefinition) => Disposable;
+  };
+  readonly projectTypes: {
+    /**
+     * Adds a kind of project, UI side: what it is (`definition`, the same
+     * object the main half registers) and its icon and top bar actions
+     * (`ui`). An id that is already taken is refused.
+     */
+    register: (
+      definition: ProjectTypeDefinition,
+      ui: ProjectTypeUi,
+    ) => Disposable;
+  };
+  readonly setup: {
+    /** Adds questions and an install row to the first-run setup wizard. */
+    addItem: (item: SetupItem) => Disposable;
   };
   readonly statusBar: {
     /** An entry at the right end of the status bar. */

@@ -37,16 +37,18 @@ import {
   Close,
 } from '@mui/icons-material';
 import { toast } from 'react-toastify';
-import {
+import type {
   DbtAdapterCapabilityResponse,
   DbtProjectCompatibilityResult,
   DbtVersionChangePlan,
   DbtVersionListResponse,
   PythonPackageInstallVersionResponse,
   PythonPackageVersionListResponse,
+} from '../../../../extensionApi/studio/dbtTypes';
+import type {
   SettingsType,
-} from '../../../types/backend';
-import type { TaskRecord } from '../../../types/ipc';
+  TaskRecord,
+} from '../../../../extensionApi/studio/types';
 import {
   useCheckCurrentProjectCompatibility,
   useGetActiveAdapterCapabilities,
@@ -55,18 +57,16 @@ import {
   useInstallDbtVersionChange,
   useInstallLatestPackage,
   useInstallPackageVersion,
-  useInstallPython,
   useListDbtCoreVersions,
   useListPackageVersions,
   usePlanDbtVersionChange,
   useUninstallPackage,
-} from '../../controllers';
-import { ConfirmationModal } from '../modals';
-import {
   DBT_ADAPTER_PACKAGES,
   DBT_ADAPTER_PACKAGE_DESCRIPTIONS,
   getPackageInstallSource,
-} from '../../../shared/dbtAdapterPackages';
+} from '../../../../extensionApi/studio/dbtTypes';
+import { useInstallPython } from '../../../../extensionApi/studio/controllers';
+import { ConfirmationModal } from '../../../../extensionApi/studio/modals';
 import {
   SettingsRefreshButton,
   SettingsRow,
@@ -75,16 +75,16 @@ import {
   SettingsStack,
   SettingsStatus,
   useSettingsWarningStyle,
-} from './SettingsLayout';
-import { DbtMonoIcon } from '../icon/DbtMonoIcon';
-import { useActiveInstallTasks } from '../../hooks';
-import { useTaskManager } from '../../context';
+} from '../../../../extensionApi/studio/settingsLayout';
+import { DbtMonoIcon } from '../../../../extensionApi/studio/dbtMonoIcon';
+import { useActiveInstallTasks } from '../../../../extensionApi/studio/hooks';
+import { useTaskManager } from '../../../../extensionApi/studio/taskManager';
 import {
   isDbtRuntimeSubject,
   isDbtV2SwitchSubject,
   isInstallCancelledError,
   isSubjectForPackage,
-} from '../../../shared/installTasks';
+} from '../../../../extensionApi/studio/installTasks';
 
 const CANCEL_QUEUED_TOOLTIP =
   'Remove from the queue. Nothing has been installed yet, so nothing needs cleaning up.';

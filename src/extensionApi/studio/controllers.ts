@@ -8,9 +8,11 @@ export {
   useGetSettings,
   useGetSettingsWithDatabaseInfo,
   useImportConnectionFromNotebook,
+  useInstallPython,
   useRenameDuckLakeColumn,
   useRenameDuckLakeTable,
   useSetConnectionEnvVariable,
   useTestConnection,
   useUpdateConnection,
+  useUpdateSettings,
 } from '../../renderer/controllers';

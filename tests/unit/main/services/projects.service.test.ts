@@ -10,6 +10,11 @@ import ConnectorsService from '../../../../src/main/services/connectors.service'
 import SecureStorageService from '../../../../src/main/services/secureStorage.service';
 import type { Project } from '../../../../src/types/backend';
 import { connectors } from '../../../../src/connections/registry.main';
+import { dbtProjectTypeMain } from '../../../../src/extensions/dbt/main/dbtProjectTypeMain';
+import { registerProjectTypeMain } from '../../../../src/main/services/projectTypeMains';
+
+// What a dbt project does reaches Studio the way the dbt extension adds it.
+registerProjectTypeMain('dbt', dbtProjectTypeMain);
 
 jest.mock('@aws-sdk/client-s3', () => {
   const Dummy = class {};

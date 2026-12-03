@@ -15,10 +15,17 @@ import type { Project } from './backend';
  *
  * Screens, services and hooks never compare `project.type`; they read the
  * type's capabilities or go through those three modules.
+ *
+ * A type other than Analytics comes from an extension, which adds all three
+ * parts with `api.projectTypes.register` in its main and UI halves.
  */
 
-/** Every project type. A project saved without `type` is a dbt project. */
-export type ProjectType = 'dbt' | 'analytics';
+/**
+ * The id of a project type: `analytics` (Studio's own), `dbt` (the dbt
+ * extension's), or one another extension adds. A project saved without
+ * `type` is a dbt project.
+ */
+export type ProjectType = string;
 
 /** What the project workspace shows for a type. */
 export interface ProjectTypeCapabilities {
@@ -50,6 +57,8 @@ export interface ProjectTemplateItem {
 
 export interface ProjectTypeDefinition {
   id: ProjectType;
+  /** Position in the New Project wizard, lowest first. */
+  order?: number;
   /** Lower-case noun, e.g. "dbt project". */
   label: string;
   /** Title-case heading, e.g. "dbt Project". */

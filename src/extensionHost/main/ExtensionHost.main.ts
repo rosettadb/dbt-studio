@@ -45,6 +45,8 @@ import { registerProjectAgentProfile } from '../../main/services/ai/agents/proje
 import { onWillDeleteConnection } from '../../main/services/connectionEvents';
 import { registerFactoryResetTargets } from '../../main/services/factoryResetTargets';
 import { registerSelectedFileEnhancer } from '../../main/services/selectedFileEnhancers';
+import { registerProjectTypeMain } from '../../main/services/projectTypeMains';
+import { registerProjectType } from '../../shared/projectTypes';
 
 // `__non_webpack_require__` is webpack's handle to Node's real `require`; it
 // does not exist when this file runs outside a webpack bundle (jest).
@@ -666,6 +668,24 @@ export class ExtensionHostMain {
               ),
             ),
           ),
+      },
+      projectTypes: {
+        register: (definition, main) => {
+          // Both or neither: a type without its behaviour is not left behind.
+          const removeDefinition = registerProjectType(definition);
+          try {
+            const removeMain = registerProjectTypeMain(definition.id, main);
+            return track(
+              toDisposable(() => {
+                removeMain();
+                removeDefinition();
+              }),
+            );
+          } catch (error) {
+            removeDefinition();
+            throw error;
+          }
+        },
       },
       factoryReset: {
         addTargets: (provider) =>

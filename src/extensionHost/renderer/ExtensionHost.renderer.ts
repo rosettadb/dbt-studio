@@ -27,6 +27,7 @@ import {
   projectMenuItems,
   screens,
   settingsPages,
+  setupItems,
   slotRegistry,
   statusBarItems,
   workspaceTabRegistry,
@@ -43,6 +44,8 @@ import { registerFileView } from '../../renderer/components/fileViews/registry';
 import { registerTerminalPanel } from '../../renderer/components/terminal/panels/registry';
 import { registerCommand } from '../../renderer/components/commandPalette/commands';
 import { registerConnectionUi } from '../../connections/core/uiRegistry.renderer';
+import { registerProjectTypeUi } from '../../renderer/components/projectTypes';
+import { registerProjectType } from '../../shared/projectTypes';
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
 
 const messageOf = (error: unknown): string =>
@@ -375,6 +378,27 @@ export class ExtensionHostRenderer {
       },
       commands: {
         add: (command) => track(toDisposable(registerCommand(command))),
+      },
+      projectTypes: {
+        register: (definition, ui) => {
+          // Both or neither: a type without its UI is not left behind.
+          const removeDefinition = registerProjectType(definition);
+          try {
+            const removeUi = registerProjectTypeUi(definition.id, ui);
+            return track(
+              toDisposable(() => {
+                removeUi();
+                removeDefinition();
+              }),
+            );
+          } catch (error) {
+            removeDefinition();
+            throw error;
+          }
+        },
+      },
+      setup: {
+        addItem: (item) => track(setupItems.add(item)),
       },
       statusBar: {
         addItem: (item) => track(statusBarItems.add(item)),

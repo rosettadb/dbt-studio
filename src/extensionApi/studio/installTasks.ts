@@ -1,1 +1,6 @@
-export { isInstallCancelledError } from '../../shared/installTasks';
+export {
+  isDbtRuntimeSubject,
+  isDbtV2SwitchSubject,
+  isInstallCancelledError,
+  isSubjectForPackage,
+} from '../../shared/installTasks';

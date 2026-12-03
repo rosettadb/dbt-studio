@@ -11,6 +11,8 @@ import SettingsService from '../../../extensionApi/studioMain/settingsService';
 import { runtimeFromSettings } from '../shared/dbtRuntime';
 import { createDbtTools } from './agent/dbt.tools';
 import { dbtAgentProfile } from './agent/dbtAgentProfile';
+import { dbtProjectType } from '../shared/dbtProjectType';
+import { dbtProjectTypeMain } from './dbtProjectTypeMain';
 import { registerLineageHandlers } from './lineageHandlers';
 import { DbtCoreVersionService } from './runtime/dbtCoreVersion.service';
 import { registerDbtRuntimeHandlers } from './runtime/dbtRuntimeHandlers';
@@ -29,6 +31,10 @@ const toAdapterSupport = (
 
 /** Main-process half of the dbt extension. */
 const activate = (api: ExtensionMainApi): DbtMainExports => {
+  // dbt projects: creating one, its profiles.yml when the connection
+  // changes, and recognizing a cloned or imported folder as one.
+  api.projectTypes.register(dbtProjectType, dbtProjectTypeMain);
+
   // Lineage and the dbt autocomplete, read from the project's manifest.
   registerLineageHandlers(api);
 

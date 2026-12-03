@@ -6,9 +6,14 @@ import type { DbtRendererExports } from '../../../extensionApi/dbt';
 import { useGetSettings } from '../../../extensionApi/studio/controllers';
 import { registerPythonCompletionContributor } from '../../../extensionApi/studio/pythonCompletions';
 import { dbtStatusBarItem } from './DbtStatusBarItem';
+import { dbtProjectTypeUi } from './dbtProjectTypeUi';
+import { dbtProjectType } from '../shared/dbtProjectType';
 import { registerJinjaSqlCompletions } from './languageIntelligence/jinjaSqlCompletions';
 import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtCompletions';
 import { lineagePanel } from './lineage/LineagePanel';
+import { DbtSettingsPage } from './settings/DbtSettingsPage';
+import { dbtSetupItem } from './setup/dbtSetupItem';
+import { DbtMonoIcon } from '../../../extensionApi/studio/dbtMonoIcon';
 import { runtimeFromSettings } from '../shared/dbtRuntime';
 
 const useRuntime: DbtRendererExports['useRuntime'] = () => {
@@ -18,7 +23,25 @@ const useRuntime: DbtRendererExports['useRuntime'] = () => {
 
 /** UI half of the dbt extension. */
 const activate = (api: ExtensionRendererApi): DbtRendererExports => {
+  // dbt projects: their logo and the dbt run menu of the top bar.
+  api.projectTypes.register(dbtProjectType, dbtProjectTypeUi);
+
   api.statusBar.addItem(dbtStatusBarItem);
+
+  // First in the Plugins group, before Python (200).
+  api.settings.addPage({
+    id: 'dbt',
+    label: 'dbt™ Core',
+    description:
+      'dbt runtimes, adapters and packages used to build your projects.',
+    icon: DbtMonoIcon,
+    category: 'Plugins',
+    order: 100,
+    Component: DbtSettingsPage,
+  });
+
+  // The first questions of the setup wizard: which dbt to install.
+  api.setup.addItem(dbtSetupItem);
 
   // Between the shell (200) and the process panel (400).
   api.panels.add({ ...lineagePanel, order: 300 });

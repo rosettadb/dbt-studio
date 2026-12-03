@@ -45,11 +45,19 @@ import ProjectTypesService from '../../../../src/main/services/projectTypes.serv
 // eslint-disable-next-line import/first
 import {
   ANALYTICS_ITEMS,
-  DBT_TEMPLATE_FOLDERS_ITEM,
   defaultTemplateItems,
   getProjectType,
   projectTypeOf,
 } from '../../../../src/shared/projectTypes';
+// eslint-disable-next-line import/first
+import { DBT_TEMPLATE_FOLDERS_ITEM } from '../../../../src/extensions/dbt/shared/dbtProjectType';
+// eslint-disable-next-line import/first
+import { dbtProjectTypeMain } from '../../../../src/extensions/dbt/main/dbtProjectTypeMain';
+// eslint-disable-next-line import/first
+import { registerProjectTypeMain } from '../../../../src/main/services/projectTypeMains';
+
+// What a dbt project does reaches Studio the way the dbt extension adds it.
+registerProjectTypeMain('dbt', dbtProjectTypeMain);
 // eslint-disable-next-line import/first
 import {
   duckLakeInstanceConnectionId,

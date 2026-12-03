@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import { toast } from 'react-toastify';
-import { DbtSettings } from '../../../src/renderer/components/settings/DbtSettings';
+import { DbtSettings } from '../../../src/extensions/dbt/renderer/settings/DbtSettings';
 import type { TaskRecord } from '../../../src/types/ipc';
 
 // Each test renders the whole dbt settings page, which can take several

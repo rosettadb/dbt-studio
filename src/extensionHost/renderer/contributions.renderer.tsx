@@ -10,6 +10,7 @@ import type {
   ProjectMenuItem,
   ScreenDefinition,
   SettingsPage,
+  SetupItem,
   SlotContribution,
   StatusBarItem,
   WorkspaceTab,
@@ -46,6 +47,7 @@ export const projectMenuItems = createRegistry<ProjectMenuItem>({
   compare: byOrder,
 });
 
+export const setupItems = createRegistry<SetupItem>({ compare: byOrder });
 export const statusBarItems = createRegistry<StatusBarItem>({
   compare: byOrder,
 });

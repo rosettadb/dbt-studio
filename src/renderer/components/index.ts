@@ -18,7 +18,6 @@ export * from './icon';
 export * from './letterAvatar';
 export * from './errorMessage';
 export * from './settings';
-export * from './dbtSetup';
 export * from './flowfileSetup';
 export * from './setupInstallProgress';
 export * from './GetStartedModal';

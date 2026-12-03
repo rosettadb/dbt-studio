@@ -12,7 +12,6 @@ import { SvgIconComponent } from '@mui/icons-material';
 import React from 'react';
 import { Icon } from '../../components/icon';
 import { PythonMonoIcon } from '../../components/icon/PythonMonoIcon';
-import { DbtMonoIcon } from '../../components/icon/DbtMonoIcon';
 import { icons } from '../../../../assets';
 import { ExtensionsSettings } from '../../components/settings/ExtensionsSettings';
 import type { SettingsPage } from '../../../extensionApi/renderer';
@@ -87,12 +86,6 @@ export const settingsSidebarCategories: SettingsSidebarCategory[] = [
   {
     label: 'Plugins',
     items: [
-      {
-        icon: DbtMonoIcon as any,
-        text: 'dbt™ Core',
-        path: '/app/settings/dbt',
-        order: 100,
-      },
       {
         icon: PythonMonoIcon as any,
         text: 'Python',

@@ -28,6 +28,8 @@ export * from './controllers';
 export * from './customTable';
 export * from './customTablePagination';
 export * from './dbtMonoIcon';
+export * from './dbtRunMenu';
+export * from './dbtTypes';
 export * from './duckLakeCompletions';
 export * from './ducklakeShared';
 export * from './editor';
