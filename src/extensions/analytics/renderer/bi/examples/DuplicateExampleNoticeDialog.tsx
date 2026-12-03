@@ -98,7 +98,7 @@ export const DuplicateExampleNoticeDialog: React.FC<
       <Stack
         direction="row"
         spacing={1.25}
-        alignItems="flex-start"
+        alignItems="center"
         sx={{
           px: 1.75,
           py: 1.25,
@@ -112,7 +112,6 @@ export const DuplicateExampleNoticeDialog: React.FC<
           sx={{
             fontSize: 16,
             color: 'text.secondary',
-            mt: 0.25,
             flexShrink: 0,
           }}
         />
