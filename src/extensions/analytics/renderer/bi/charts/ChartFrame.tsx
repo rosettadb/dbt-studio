@@ -55,6 +55,13 @@ export const ChartFrame: React.FC<{
           position: 'relative',
           overflow: 'hidden',
           contain: 'layout size',
+          // Suppress browser focus rings on pointer clicks (e.g. clicking a pie
+          // slice draws a rectangular bbox outline) while preserving
+          // :focus-visible for keyboard navigation.
+          '& .recharts-wrapper:focus:not(:focus-visible), & .recharts-wrapper *:focus:not(:focus-visible)':
+            {
+              outline: 'none',
+            },
         }}
       >
         <Box sx={{ position: 'absolute', inset: 0, minWidth: 0, minHeight: 0 }}>

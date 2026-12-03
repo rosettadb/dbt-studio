@@ -61,6 +61,7 @@ import {
   getExamplePage,
   requestOpenAnalyticsPage,
 } from './bi/examples';
+import { DuplicateExampleNoticeDialog } from './bi/examples/DuplicateExampleNoticeDialog';
 import { AnalyticsPreviewErrorBoundary } from './AnalyticsPreviewErrorBoundary';
 import {
   AnalyticsEditorResultsSummary,
@@ -169,6 +170,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     [number | string, number | string]
   >(['50%', '50%']);
   const [editorCollapsed, setEditorCollapsed] = useState(false);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
 
   // ── Query execution + inputs (Plan 97 page runtime) ────────────────────
   const executeQuery = useCallback<QueryExecutor>(
@@ -375,6 +377,11 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // ── Examples: copy into the user's pages ─────────────────────────────
   const handleDuplicateExample = useCallback(() => {
     if (!example || !connectionId) return;
+    setDuplicateConfirmOpen(true);
+  }, [example, connectionId]);
+
+  const handleConfirmDuplicateExample = useCallback(() => {
+    if (!example || !connectionId) return;
     const slug = example.routePath.split('/').pop() ?? 'example';
     const existing = new Set(pages.map((p) => p.routePath));
     let routePath = `/${slug}`;
@@ -394,8 +401,10 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
         },
       },
       {
-        onSuccess: (newPage: { id: string }) =>
-          requestOpenAnalyticsPage(newPage.id),
+        onSuccess: (newPage: { id: string }) => {
+          setDuplicateConfirmOpen(false);
+          requestOpenAnalyticsPage(newPage.id);
+        },
       },
     );
   }, [example, connectionId, pages, createAnalyticsPage]);
@@ -815,6 +824,14 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           </SplitPane>
         )}
       </Box>
+
+      <DuplicateExampleNoticeDialog
+        open={duplicateConfirmOpen && Boolean(example)}
+        exampleTitle={example?.title ?? ''}
+        isSubmitting={createAnalyticsPage.isLoading}
+        onCancel={() => setDuplicateConfirmOpen(false)}
+        onConfirm={handleConfirmDuplicateExample}
+      />
     </Box>
   );
 };
