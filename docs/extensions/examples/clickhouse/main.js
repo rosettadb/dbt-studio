@@ -11,7 +11,43 @@ const SYSTEM_DATABASES = ['system', 'INFORMATION_SCHEMA', 'information_schema'];
 const descriptor = {
   type: 'clickhouse',
   displayName: 'ClickHouse',
+  // dbt projects can use it: backed by `dbtSupport` below.
+  capabilities: { dbt: true },
   sql: { rules: { quote: 'backtick', folding: 'none', limit: 'limit' } },
+};
+
+// How a dbt project uses a ClickHouse connection. This is only a
+// declaration, read by Studio's dbt extension: the driver does not call dbt
+// and works the same without it.
+const dbtSupport = {
+  // `type:` in profiles.yml, and the adapter's Python package for dbt on
+  // Python. The Rust engine has no ClickHouse adapter, so there Studio
+  // reports the connection as not usable.
+  adapterType: 'clickhouse',
+  adapterPackage: 'dbt-clickhouse',
+  // The `outputs.dev` object of the project's profiles.yml. The user name
+  // and the password are never written into the file: `refs.env('password')`
+  // writes `{{ env_var("db-password-<connection name>") }}`, which Studio
+  // sets from its keystore before a dbt command runs.
+  toProfileOutput: (conn, refs) => ({
+    type: 'clickhouse',
+    driver: 'http',
+    host: conn.host,
+    port: Number(conn.port) || (conn.secure ? 8443 : 8123),
+    secure: conn.secure === true,
+    user: refs.env('user'),
+    password: refs.env('password'),
+    schema: conn.database || 'default',
+    threads: 4,
+  }),
+  // For a dbt project that is cloned or imported: the connection settings
+  // of its profiles.yml (the user name and password are asked for).
+  fromProfileOutput: (output) => ({
+    host: output.host,
+    port: Number(output.port) || 8123,
+    secure: output.secure === true,
+    database: output.schema || 'default',
+  }),
 };
 
 const endpoint = (conn) => {
@@ -156,10 +192,20 @@ exports.activate = (api) => {
     nameHint: (conn) => conn.database || conn.host || conn.name,
     agentHint: () =>
       '\n\n## Dialect Specifics\nYou are connected to a ClickHouse database. Use ClickHouse SQL: backticks for identifiers, `LIMIT n`, and ClickHouse functions (toDate, toStartOfMonth, uniq, arrayJoin).',
+    // What the database declares for other extensions, by extension id.
+    integrations: { 'rosetta.dbt': dbtSupport },
   });
 
   api.log.info('ClickHouse connections are available');
 };
 
 // For the example's own test.
-exports.internals = { descriptor, endpoint, validate, test, query, extractSchema };
+exports.internals = {
+  descriptor,
+  dbtSupport,
+  endpoint,
+  validate,
+  test,
+  query,
+  extractSchema,
+};

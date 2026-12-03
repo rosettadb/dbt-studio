@@ -27,3 +27,33 @@ export interface RosettaCliMainExports {
   apiVersion: 1;
   getRuntime: () => Promise<RosettaCliRuntime>;
 }
+
+/** Writes references to values Studio provides when the CLI runs. */
+export interface RosettaConfRefs {
+  /** `${db-<field>-<connection name>}` */
+  ref: (field: string) => string;
+}
+
+/**
+ * What a database connection declares so the Rosetta CLI can reach it. A
+ * driver puts it on its own `api.connections.register` call, next to its
+ * dbt support:
+ *
+ * ```ts
+ * integrations: {
+ *   [DBT_EXTENSION_ID]: dbtSupport,
+ *   [ROSETTA_CLI_EXTENSION_ID]: rosettaSupport,
+ * }
+ * ```
+ *
+ * It is used for the `rosetta/main.conf` of a dbt project. Without it the
+ * project's main.conf gets an entry with an empty URL, and the Rosetta
+ * layers cannot be generated for that database.
+ */
+export interface RosettaConnectionSupport<Conn = any> {
+  /**
+   * The JDBC URL of the connection. A secret is never written as a value:
+   * use `refs.ref(field)`, which writes `${db-<field>-<connection name>}`.
+   */
+  toJdbcUrl: (conn: Conn, refs: RosettaConfRefs) => string;
+}

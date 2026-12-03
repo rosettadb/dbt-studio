@@ -188,7 +188,9 @@ export interface ExtensionMainApi {
      * Adds a database Studio can connect to: it can be saved, tested,
      * queried from the SQL Editor and Notebooks, and its tables show in the
      * Data tree. Studio's own databases register the same way. A type that
-     * is already taken is refused. dbt projects cannot use it yet.
+     * is already taken is refused. With dbt support in `integrations` (see
+     * `DbtConnectionSupport` in `extensionApi/dbt.ts`) dbt projects can use
+     * it too.
      */
     register: (connection: ExtensionConnection | Connection<any>) => Disposable;
     /**

@@ -157,6 +157,7 @@ describe('dbt extension, main half', () => {
       'language-intel:variables:list',
       'language-intel:env-vars:list',
       'settings:getDbtPath',
+      'dbt:adapters:declared',
       'dbt:versions:list',
       'dbt:installed:get',
       'dbt:versionChange:plan',

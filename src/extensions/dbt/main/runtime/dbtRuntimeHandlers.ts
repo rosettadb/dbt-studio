@@ -8,10 +8,16 @@ import { DBT_ADAPTER_PACKAGES } from '../../shared/dbtAdapterPackages';
 import { DbtCoreVersionService } from './dbtCoreVersion.service';
 import { getDbtExecutablePath } from './dbtExecutable';
 import { isDbtV2SwitchQueued } from './dbtInstallQueue';
+import { listDeclaredAdapterPackages } from './declaredAdapters';
+
+const isAdapterPackage = (packageName: string) =>
+  (DBT_ADAPTER_PACKAGES as readonly string[]).includes(packageName) ||
+  listDeclaredAdapterPackages().some(
+    (declared) => declared.packageName === packageName,
+  );
 
 const isAdapterBlockedByV2Switch = (packageName: string) =>
-  (DBT_ADAPTER_PACKAGES as readonly string[]).includes(packageName) &&
-  isDbtV2SwitchQueued();
+  isAdapterPackage(packageName) && isDbtV2SwitchQueued();
 
 /**
  * The channels of the dbt settings page and of the checks before a dbt
@@ -20,6 +26,11 @@ const isAdapterBlockedByV2Switch = (packageName: string) =>
  */
 export const registerDbtRuntimeHandlers = (api: ExtensionMainApi): void => {
   api.ipc.handle('settings:getDbtPath', async () => getDbtExecutablePath());
+
+  // The adapter packages databases of extensions declared, for the page.
+  api.ipc.handle('dbt:adapters:declared', async () =>
+    listDeclaredAdapterPackages(),
+  );
 
   api.ipc.handle('dbt:versions:list', async (_event, request) =>
     DbtCoreVersionService.listDbtCoreVersions(request),

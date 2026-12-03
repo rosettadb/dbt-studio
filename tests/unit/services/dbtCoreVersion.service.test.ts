@@ -16,6 +16,10 @@ jest.mock('fs-extra', () => ({
     remove: jest.fn(),
   },
 }));
+// No database of an extension declares an adapter package here.
+jest.mock('../../../src/extensions/dbt/main/runtime/declaredAdapters', () => ({
+  listDeclaredAdapterPackages: () => [],
+}));
 jest.mock('../../../src/main/services/projects.service', () => ({
   __esModule: true,
   default: { getSelectedProject: jest.fn() },

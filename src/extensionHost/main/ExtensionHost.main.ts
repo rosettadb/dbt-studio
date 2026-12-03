@@ -39,6 +39,7 @@ import {
   registerConnector,
 } from '../../connections/core/connectorRegistry.main';
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
+import { ConnectionDbt } from '../../connections/core/ConnectionDbt.main';
 import { registerScreenAgent } from '../../main/services/ai/agents/screenAgents';
 import { registerProjectToolset } from '../../main/services/ai/agents/projectToolsets';
 import { registerProjectAgentProfile } from '../../main/services/ai/agents/projectAgentProfiles';
@@ -653,21 +654,31 @@ export class ExtensionHostMain {
       connections: {
         onWillDelete: (listener) =>
           track(toDisposable(onWillDeleteConnection(listener))),
-        register: (connection) =>
-          track(
-            toDisposable(
-              registerConnector(
-                connection instanceof Connection
-                  ? connection
-                  : connectorFromDefinition({
-                      ...connection,
-                      descriptor: completeExtensionDescriptor(
-                        connection?.descriptor,
-                      ),
-                    }),
-              ),
-            ),
-          ),
+        register: (connection) => {
+          if (connection instanceof Connection) {
+            return track(toDisposable(registerConnector(connection)));
+          }
+          const descriptor = completeExtensionDescriptor(
+            connection?.descriptor,
+          );
+          const connector = connectorFromDefinition({
+            ...connection,
+            descriptor,
+          });
+          // The descriptor (which the UI half states too) and the dbt
+          // support of this half must say the same.
+          if (
+            descriptor.capabilities.dbt !==
+            connector instanceof ConnectionDbt
+          ) {
+            throw new Error(
+              descriptor.capabilities.dbt
+                ? `Connection "${descriptor.type}" says dbt projects can use it (capabilities.dbt), but declares no dbt support in \`integrations\``
+                : `Connection "${descriptor.type}" declares dbt support in \`integrations\`, so its descriptor must say \`capabilities: { dbt: true }\``,
+            );
+          }
+          return track(toDisposable(registerConnector(connector)));
+        },
       },
       projectTypes: {
         register: (definition, main) => {

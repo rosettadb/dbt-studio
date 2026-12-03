@@ -70,6 +70,16 @@ export const getActiveAdapterCapabilities = async (
   return data;
 };
 
+/** The adapter packages databases of extensions declared. */
+export const listDeclaredAdapterPackages = async (): Promise<
+  Array<{ packageName: string; displayName: string; connectionType: string }>
+> => {
+  const { data } = await client.get<
+    Array<{ packageName: string; displayName: string; connectionType: string }>
+  >('dbt:adapters:declared');
+  return data;
+};
+
 export const checkProjectAdapterCompatibility = async (
   projectPath?: string,
 ): Promise<DbtProjectAdapterCheck> => {

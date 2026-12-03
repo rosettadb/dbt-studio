@@ -32,6 +32,7 @@ import {
   getPipInstallRequirement,
   isSourceInstalledPackage,
 } from '../../shared/dbtAdapterPackages';
+import { listDeclaredAdapterPackages } from './declaredAdapters';
 import { INSTALL_CANCELLED_MESSAGE } from '../../../../extensionApi/studioMain/installTasksShared';
 import {
   INSTALL_TIMEOUT_MS,
@@ -146,11 +147,21 @@ const DBT_V2_PACKAGE = 'dbt-oss';
 const DBT_RUNTIME_PACKAGES = [DBT_V1_PACKAGE, DBT_V2_PACKAGE] as const;
 const MIN_PYTHON_MINOR_FOR_V2 = 11;
 
-const ALLOWED_PYTHON_PACKAGES = new Set([
+const STUDIO_PYTHON_PACKAGES = [
   ...DBT_RUNTIME_PACKAGES,
   ...ADAPTER_PACKAGES,
   'sqlglot',
-]);
+] as const;
+
+/**
+ * The packages this service installs, removes and looks up: Studio's own
+ * and the adapter packages the databases of extensions declared.
+ */
+const allowedPythonPackages = (): Set<string> =>
+  new Set<string>([
+    ...STUDIO_PYTHON_PACKAGES,
+    ...listDeclaredAdapterPackages().map((declared) => declared.packageName),
+  ]);
 
 const VERSION_PATTERN =
   /^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$/i;
@@ -468,7 +479,7 @@ export class DbtCoreVersionService {
     packageName: string | undefined,
   ): Promise<PythonPackageVersionListResponse> {
     const safeName = String(packageName ?? '').trim();
-    if (!ALLOWED_PYTHON_PACKAGES.has(safeName)) {
+    if (!allowedPythonPackages().has(safeName)) {
       return {
         packageName: safeName,
         versions: [],
@@ -533,7 +544,7 @@ export class DbtCoreVersionService {
   static async getInstalledPackages(): Promise<InstalledPythonPackagesResponse> {
     const python = await getPythonExecutable();
     const entries = await Promise.all(
-      [...ALLOWED_PYTHON_PACKAGES].map(async (packageName) => {
+      [...allowedPythonPackages()].map(async (packageName) => {
         const result = await runProcess(python, [
           '-m',
           'pip',
@@ -558,7 +569,7 @@ export class DbtCoreVersionService {
   ): Promise<PythonPackageInstallVersionResponse> {
     const packageName = String(req.packageName ?? '').trim();
     if (
-      !ALLOWED_PYTHON_PACKAGES.has(packageName) ||
+      !allowedPythonPackages().has(packageName) ||
       (DBT_RUNTIME_PACKAGES as readonly string[]).includes(packageName)
     ) {
       return { ok: false, error: `Package not allowed: ${packageName}` };
@@ -608,7 +619,7 @@ export class DbtCoreVersionService {
     control?: InstallTaskControl,
   ): Promise<PythonPackageInstallVersionResponse> {
     const packageName = String(req.packageName ?? '').trim();
-    if (!ALLOWED_PYTHON_PACKAGES.has(packageName)) {
+    if (!allowedPythonPackages().has(packageName)) {
       return { ok: false, error: `Package not allowed: ${packageName}` };
     }
 
@@ -1054,7 +1065,7 @@ export class DbtCoreVersionService {
     const safeName = String(req.packageName ?? '').trim();
     const safeVersion = String(req.version ?? '').trim();
 
-    if (!ALLOWED_PYTHON_PACKAGES.has(safeName)) {
+    if (!allowedPythonPackages().has(safeName)) {
       return {
         ok: false,
         error: `Package not allowed: ${safeName || '(empty)'}`,

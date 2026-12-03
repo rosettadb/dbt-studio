@@ -67,6 +67,7 @@ import {
   DBT_ADAPTER_PACKAGE_DESCRIPTIONS,
   getPackageInstallSource,
 } from '../../shared/dbtAdapterPackages';
+import { listDeclaredAdapterPackages } from '../runtime/dbtVersions.service';
 import { useInstallPython } from '../../../../extensionApi/studio/controllers';
 import { ConfirmationModal } from '../../../../extensionApi/studio/modals';
 import {
@@ -279,6 +280,27 @@ export const DbtSettings: React.FC<DbtSettingsProps> = ({
     if (isPageOpenRef.current) await onInstallDbtSave(name, value);
   };
 
+  // Adapter packages that databases of extensions declared; listed after
+  // Studio's own.
+  const [declaredAdapters, setDeclaredAdapters] = React.useState<
+    Array<{ packageName: string; displayName: string }>
+  >([]);
+  React.useEffect(() => {
+    let isCurrent = true;
+    const loadDeclaredAdapters = async () => {
+      try {
+        const declared = await listDeclaredAdapterPackages();
+        if (isCurrent && Array.isArray(declared)) setDeclaredAdapters(declared);
+      } catch {
+        // The page still lists Studio's own adapters.
+      }
+    };
+    loadDeclaredAdapters();
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
   const [selectedPackages, setSelectedPackages] = React.useState<
     Record<string, boolean>
   >({
@@ -356,6 +378,12 @@ export const DbtSettings: React.FC<DbtSettingsProps> = ({
   const packageDescriptions: Record<string, string> = {
     'dbt-core': 'The core dbt™ package (required)',
     ...DBT_ADAPTER_PACKAGE_DESCRIPTIONS,
+    ...Object.fromEntries(
+      declaredAdapters.map((declared) => [
+        declared.packageName,
+        `Adapter for ${declared.displayName}`,
+      ]),
+    ),
     sqlglot: 'SQL Parser and Transpiler (Required for Lineage)',
   };
 
@@ -750,7 +778,10 @@ export const DbtSettings: React.FC<DbtSettingsProps> = ({
     }
   };
 
-  const ADAPTER_PACKAGES = DBT_ADAPTER_PACKAGES;
+  const ADAPTER_PACKAGES: readonly string[] = [
+    ...DBT_ADAPTER_PACKAGES,
+    ...declaredAdapters.map((declared) => declared.packageName),
+  ];
 
   const handleInstallAllAdapters = async () => {
     if (!settings.pythonPath) {

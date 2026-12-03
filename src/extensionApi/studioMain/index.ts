@@ -32,6 +32,7 @@ export * from './sqlTools';
 export * from './connectionEvents';
 export * from './connectionsRegistry';
 export * from './connectionsRegistryShared';
+export * from './connectorRegistry';
 export { default as ConnectorsService } from './connectorsService';
 export { default as databaseStore } from './database';
 export { default as DuckLakeService } from './duckLakeService';

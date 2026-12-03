@@ -59,6 +59,25 @@ export interface DbtAdapterSupport {
   notes: string;
 }
 
+/** What a kind of connection means for dbt, with the installed dbt. */
+export interface DbtConnectionSupportStatus {
+  /** Whether dbt projects can use this kind of connection at all. */
+  declared: boolean;
+  /** Whether a dbt project on it can run commands right now. */
+  usable: boolean;
+  /** Its dbt adapter; null when `declared` is false. */
+  adapterType: string | null;
+  /** The adapter's Python package on the `v1` engine, when it has one. */
+  adapterPackage: string | null;
+  /**
+   * The installed version of that package. Null when it is not installed,
+   * and always null on the `v2` engine, whose adapters are built in.
+   */
+  installedPackageVersion: string | null;
+  /** One or two sentences for the user: why, and what to do about it. */
+  notes: string;
+}
+
 /** `api.extensions.getExports(DBT_EXTENSION_ID)` in the main process. */
 export interface DbtMainExports {
   /** Version of this contract; raised when something is removed or changes. */
@@ -78,6 +97,16 @@ export interface DbtMainExports {
    * only the built-in ones.
    */
   getAdapterSupport: (adapterType: string) => Promise<DbtAdapterSupport>;
+  /**
+   * What a kind of connection (`postgres`, or the type an extension
+   * registered) means for dbt right now. `usable` is false with the reason
+   * in `notes` when dbt projects cannot use it at all, when the installed
+   * dbt has no adapter for it, or when its adapter package is not
+   * installed.
+   */
+  getConnectionSupport: (
+    connectionType: string,
+  ) => Promise<DbtConnectionSupportStatus>;
   /**
    * The same for the adapter of a dbt project, which is taken from the
    * project's connection or its profiles.yml.
@@ -106,4 +135,71 @@ export interface DbtRendererExports {
    * switched or removed. Call it like any hook, in a component.
    */
   useRuntime: () => DbtRuntime;
+}
+
+/** Writes references to values Studio provides when a dbt command runs. */
+export interface DbtProfileRefs {
+  /** `{{ env_var("db-<field>-<connection name>") }}` */
+  env: (field: string) => string;
+  /** The same, cast to an integer (a port). */
+  envInt: (field: string) => string;
+}
+
+/**
+ * What a database connection declares so dbt projects can use it. A driver
+ * puts it on its own `api.connections.register` call, under the dbt
+ * extension's id:
+ *
+ * ```ts
+ * api.connections.register({
+ *   descriptor: { type: 'clickhouse', displayName: 'ClickHouse', capabilities: { dbt: true } },
+ *   validate, test, query, extractSchema,
+ *   integrations: { [DBT_EXTENSION_ID]: dbtSupport },
+ * });
+ * ```
+ *
+ * It is a declaration only: the driver does not call the dbt extension and
+ * works the same whether or not dbt is running. With it the database can be
+ * the connection of a dbt project: Studio writes the project's profiles.yml
+ * from it, keeps it up to date when the connection is edited, and
+ * recognizes it when a dbt project is cloned or imported.
+ */
+export interface DbtConnectionSupport<Conn = any> {
+  /**
+   * The dbt adapter, as `type:` in profiles.yml names it (`clickhouse`).
+   * On the `v2` engine the database can be used only if that engine has an
+   * adapter of this name built in.
+   */
+  adapterType: string;
+  /**
+   * The Python package of the adapter for the `v1` engine
+   * (`dbt-clickhouse`). The dbt extension installs it from PyPI on request.
+   */
+  adapterPackage?: string;
+  /**
+   * The `outputs.dev` object of the project's profiles.yml for this
+   * connection. A secret is never written as a value: use `refs.env(field)`,
+   * which writes `{{ env_var("db-<field>-<connection name>") }}`, and list
+   * the field in the `envFields` of the connection's UI (or its `secrets`)
+   * so Studio sets that variable before a dbt command runs.
+   */
+  toProfileOutput: (
+    conn: Conn,
+    refs: DbtProfileRefs,
+  ) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  /**
+   * The other way round, for a dbt project that is cloned or imported: the
+   * connection settings (without the name) for a profiles.yml output of
+   * this adapter, or null when it cannot be read. Without this function a
+   * cloned project gets no connection and the user picks one.
+   */
+  fromProfileOutput?: (
+    output: Record<string, any>,
+    context: {
+      /** The profiles.yml being read. */
+      profilesPath: string;
+      /** The value of `{{ env_var("X") }}` when it is set, else the text as is. */
+      resolveEnvVar: (value: unknown) => unknown;
+    },
+  ) => Partial<Conn> | null;
 }

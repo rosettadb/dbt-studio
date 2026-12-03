@@ -15,6 +15,7 @@ import { dbtProjectType } from '../shared/dbtProjectType';
 import { dbtProjectTypeMain } from './dbtProjectTypeMain';
 import { registerLineageHandlers } from './lineageHandlers';
 import { DbtCoreVersionService } from './runtime/dbtCoreVersion.service';
+import { getConnectionSupport } from './runtime/connectionSupport';
 import { registerDbtRuntimeHandlers } from './runtime/dbtRuntimeHandlers';
 import { registerDbtRuntimeEvidenceProvider } from '../../../extensionApi/studioMain/secondBrainEvidence';
 import { enhanceSelectedFile } from './selectedFileContext';
@@ -66,6 +67,11 @@ const activate = (api: ExtensionMainApi): DbtMainExports => {
     getAdapterSupport: async (adapterType) =>
       toAdapterSupport(
         await DbtCoreVersionService.getAdapterCapability(adapterType),
+      ),
+    getConnectionSupport: async (connectionType) =>
+      getConnectionSupport(
+        connectionType,
+        runtimeFromSettings(await SettingsService.loadSettings()),
       ),
     getProjectAdapterSupport: async (projectPath) =>
       toAdapterSupport(

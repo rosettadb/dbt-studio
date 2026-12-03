@@ -433,17 +433,55 @@ api.connections.register({
 
 The form saves with Studio's own hooks from `@rosetta/studio-api`: `useConfigureConnection` (new), `useUpdateConnection` (edit), `useTestConnection`, `useGetConnections` and `useConnectionNameValidation` for the name, and `ConnectionHeader` for the title bar with Save and Close. The saved object must have `type` (your descriptor's type) and `name`.
 
-In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `capabilities.nativeExport`.
+In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `capabilities.nativeExport`, `capabilities.dbt` (below).
 
 From then on the database has a tile on the add-connection screen, can be saved, tested and edited, is listed with its icon, runs statements in the SQL Editor and Notebooks, and shows its tables in the Data tree. Studio's own twelve databases are registered through the same call.
+
+**dbt projects on your database.** A database works for the SQL Editor, Notebooks and Analytics without anything more. To also let dbt projects use it, the main half declares how, as a block under the dbt extension's id, and both halves say so in the descriptor:
+
+```js
+const descriptor = { type: 'clickhouse', displayName: 'ClickHouse', capabilities: { dbt: true } };
+
+api.connections.register({
+  descriptor, validate, test, query, extractSchema,
+  integrations: {
+    'rosetta.dbt': {
+      adapterType: 'clickhouse',            // `type:` in profiles.yml
+      adapterPackage: 'dbt-clickhouse',     // the adapter's Python package, for dbt on Python
+      toProfileOutput: (conn, refs) => ({   // the `outputs.dev` object of profiles.yml
+        type: 'clickhouse',
+        host: conn.host,
+        port: Number(conn.port),
+        user: refs.env('user'),             // {{ env_var("db-user-<connection name>") }}
+        password: refs.env('password'),     // never the value itself
+        schema: conn.database,
+        threads: 4,
+      }),
+      fromProfileOutput: (output) => ({ host: output.host, database: output.schema }),   // optional
+    },
+    'rosetta.rosetta-cli': {                // optional: the JDBC URL for the Rosetta CLI
+      toJdbcUrl: (conn, refs) => `jdbc:clickhouse://${conn.host}:${conn.port}/${conn.database}`,
+    },
+  },
+});
+```
+
+- The block is a declaration. The driver does not call the dbt extension, has no dependency on it, and works the same when dbt is not running: then only the dbt features are missing.
+- With it the database has the "dbt" mark on the add-connection screen, dbt projects accept it, Studio writes the project's `profiles.yml` from `toProfileOutput`, updates it when the connection is edited (leaving the user's `threads`), and reads it back with `fromProfileOutput` when a dbt project is cloned or imported.
+- Secrets never go into the file. `refs.env(field)` writes a reference to the environment variable `db-<field>-<connection name>`, which Studio sets before a dbt command runs: `user`, `password` and `token` from the keystore (the descriptor's `secrets`), and every field the UI half lists in `ui.envFields` (with `ui.envFieldValue(conn, field)` for a derived value). `refs.envInt(field)` is the same cast to an integer.
+- `adapterPackage` is listed with Studio's own adapters in Settings → dbt™ Core, where the user installs it. It must be a plain PyPI project name.
+- The two dbt engines differ here. On Python (`v1`) the database can be used once that package is installed. The Rust engine (`v2`) has a fixed set of built-in adapters, so the database can be used there only if `adapterType` is one of them; otherwise Studio says so before a command runs. An extension, or the driver itself, asks with `getExports('rosetta.dbt')?.getConnectionSupport('clickhouse')`: `{ declared, usable, adapterType, adapterPackage, installedPackageVersion, notes }` (section 6.4).
+- The descriptor and the block must agree: `capabilities.dbt: true` without a block, or a block without it, is refused when the extension starts, with the reason. The UI half has no access to the block, so it relies on the descriptor.
+- Without `rosetta.rosetta-cli` the project's `rosetta/main.conf` gets an entry with an empty URL, and the Rosetta layers cannot be generated for that database.
+
+The types are `DbtConnectionSupport` in `src/extensionApi/dbt.ts` and `RosettaConnectionSupport` in `src/extensionApi/rosettaCli.ts`.
 
 Limits today:
 
 - A type that already exists (a built-in one, or another extension's) is refused, and the extension fails to start with that message.
-- dbt projects cannot use a database added by an extension.
 - Connections saved for it stay in the list when the extension is disabled or removed; they cannot be used until it is back.
 
-`examples/clickhouse` is a complete adapter in two plain files, with no dependencies (it talks to ClickHouse over HTTP).
+`examples/clickhouse` is a complete adapter in two plain files, with no dependencies (it talks to ClickHouse over HTTP). It declares dbt support, so dbt projects can use a ClickHouse connection.
 
 ## 5. Libraries Studio shares with the UI half
 
@@ -668,6 +706,8 @@ const runtime = await dbt?.getRuntime();
 
 await dbt?.getInstalledPackages();          // { 'dbt-core': '1.10.4', 'dbt-postgres': '1.9.0' }
 await dbt?.getAdapterSupport('postgres');   // { adapter, displayName, status, canExecute, notes }
+await dbt?.getConnectionSupport('clickhouse');
+// { declared, usable, adapterType, adapterPackage, installedPackageVersion, notes }
 await dbt?.getProjectAdapterSupport(projectPath);
 dbt?.createAgentTools(projectPath);         // the dbt tools of a project, for an agent
 
@@ -783,6 +823,7 @@ Where to look for a real example of each injection point:
 | Adding to the Python autocomplete | `src/extensions/dbt/renderer/languageIntelligence/pythonDbtCompletions.ts` |
 | Before a connection is deleted | `src/extensions/notebooks/main/index.ts` (`onWillDelete`) |
 | A database connection | `docs/extensions/examples/clickhouse/` |
+| A database dbt projects can use | `docs/extensions/examples/clickhouse/main.js` (`dbtSupport`) |
 
 ## 8. Testing an extension
 

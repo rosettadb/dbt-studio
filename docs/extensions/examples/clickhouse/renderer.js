@@ -13,6 +13,8 @@ window.rosettaStudio.define(
     const descriptor = {
       type: 'clickhouse',
       displayName: 'ClickHouse',
+      // dbt projects can use it (main.js declares how).
+      capabilities: { dbt: true },
       sql: { rules: { quote: 'backtick', folding: 'none', limit: 'limit' } },
     };
 
