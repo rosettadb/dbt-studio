@@ -14,6 +14,15 @@ import { rosettaStatusBarItem } from './RosettaStatusBarItem';
 const activate = (api: ExtensionRendererApi): void => {
   api.statusBar.addItem(rosettaStatusBarItem);
 
+  // `rosetta ...` typed into the CONSOLE panel runs the installed CLI in
+  // the project's rosetta folder.
+  api.console.addCommand({
+    id: 'rosetta',
+    order: 100,
+    resolve: (typed, { project, settings }) =>
+      `cd "${project.path}/rosetta" && ${typed.replace('rosetta', `"${settings?.rosettaPath}"`)}`,
+  });
+
   // Raw, Staging and Incremental layer at the top of the project run menu,
   // and their dialogs.
   rosettaLayerMenuItems.forEach((item) => api.projectMenu.addItem(item));

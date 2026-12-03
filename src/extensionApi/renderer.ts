@@ -418,6 +418,25 @@ export interface AppProvider {
   Component: React.ComponentType<{ children: React.ReactNode }>;
 }
 
+/**
+ * A command the user can type into the CONSOLE panel of the project screen
+ * (next to `git` and `python`, which are Studio's own).
+ */
+export interface ConsoleCommand {
+  /** What the typed line starts with, for example `dbt`. Also the id. */
+  id: string;
+  /** Position in the list of allowed commands, lowest first. */
+  order?: number;
+  /**
+   * The command line that is actually run for what the user typed: the
+   * tool's real path in place of its name, in the folder it must run in.
+   */
+  resolve: (
+    typed: string,
+    context: { project: Project; settings?: SettingsType },
+  ) => string;
+}
+
 export interface CommandDefinition {
   id: string;
   label: string;
@@ -525,6 +544,10 @@ export interface ExtensionRendererApi {
   readonly setup: {
     /** Adds questions and an install row to the first-run setup wizard. */
     addItem: (item: SetupItem) => Disposable;
+  };
+  readonly console: {
+    /** Lets the user run a tool from the CONSOLE panel by its name. */
+    addCommand: (command: ConsoleCommand) => Disposable;
   };
   readonly statusBar: {
     /** An entry at the right end of the status bar. */

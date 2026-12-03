@@ -61,6 +61,15 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
     registerPythonCompletionContributor(createDbtPythonCompletions(api.monaco)),
   );
 
+  // `dbt ...` typed into the CONSOLE panel runs the installed dbt in the
+  // project folder. After `rosetta` (100) in the list of commands.
+  api.console.addCommand({
+    id: 'dbt',
+    order: 200,
+    resolve: (typed, { project, settings }) =>
+      `cd "${project.path}" && ${typed.replace('dbt', `"${settings?.dbtPath}"`)}`,
+  });
+
   // What other extensions ask the dbt extension (src/extensionApi/dbt.ts).
   return { apiVersion: 1, useRuntime };
 };

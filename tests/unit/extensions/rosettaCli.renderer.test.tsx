@@ -1,5 +1,6 @@
 import { ExtensionHostRenderer } from '../../../src/extensionHost/renderer/ExtensionHost.renderer';
 import {
+  consoleCommands,
   projectMenuItems,
   settingsPages,
   slotRegistry,
@@ -65,6 +66,16 @@ describe('Rosetta CLI extension, UI half', () => {
         .map((contribution) => contribution.id),
     ).toEqual(['rosetta-cli.layer-dialogs']);
 
+    // `rosetta ...` typed into the CONSOLE panel: the installed CLI, in the
+    // project's rosetta folder. Listed before dbt.
+    expect(consoleCommands.get('rosetta')).toMatchObject({ order: 100 });
+    expect(
+      consoleCommands.get('rosetta')?.resolve('rosetta extract -s shop', {
+        project: { path: '/projects/shop' } as any,
+        settings: { rosettaPath: '/bin/rosetta' } as any,
+      }),
+    ).toBe('cd "/projects/shop/rosetta" && "/bin/rosetta" extract -s shop');
+
     // Before the dbt commands (order below 0), local only, and offered in
     // the command palette under the ids and labels they always had.
     expect(
@@ -116,6 +127,7 @@ describe('Rosetta CLI extension, UI half', () => {
 
     await host.apply([description('disabled')]);
     expect(projectMenuItems.list()).toEqual([]);
+    expect(consoleCommands.get('rosetta')).toBeUndefined();
     expect(settingsPages.get('rosetta')).toBeUndefined();
     expect(statusBarItems.get('rosetta')).toBeUndefined();
     expect(slotRegistry(STUDIO_SLOTS.projectOverlays).list()).toEqual([]);

@@ -7,6 +7,7 @@ import {
   SettingsService,
 } from '../../../extensionApi/studioMain/services';
 import { getRunnerToolEnvironment } from './runnerEnvironment';
+import { getDbtAndRosettaTools } from './studioTools';
 import { discoverSparkHome } from './sparkEnvironment';
 import type { ExtensionMainApi } from '../../../extensionApi/main';
 
@@ -64,7 +65,13 @@ export const registerRunnerHandlers = (api: ExtensionMainApi): void => {
         return { success: false, error: 'The Studio window is not open.' };
       }
 
-      const toolEnv = await getRunnerToolEnvironment(settings);
+      // dbt and the Rosetta CLI are where their extensions say they are.
+      const tools = await getDbtAndRosettaTools();
+      const toolEnv = await getRunnerToolEnvironment({
+        ...settings,
+        dbtPath: tools.dbt.path,
+        rosettaPath: tools.rosetta.path,
+      });
       const logDir = path.join(app.getPath('userData'), 'runner-logs');
       await fs.mkdirp(logDir);
       // taskId is a deterministic id built from a filesystem path and may

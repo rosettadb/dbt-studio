@@ -16,6 +16,7 @@ import {
 } from './pipelineShared';
 import SettingsService from '../../../extensionApi/studioMain/settingsService';
 import { getRunnerToolEnvironment } from './runnerEnvironment';
+import { getDbtAndRosettaTools, type StudioToolFacts } from './studioTools';
 import {
   collectRequirements,
   type RequirementWithPlugins,
@@ -74,26 +75,19 @@ function getRunnerRoot(): string {
 }
 
 // Tools Studio installs itself (Settings has their own pages or buttons):
-// where each one's path and version are kept. Which plugins need a tool, how
+// where each one is and which version it is. Which plugins need a tool, how
 // it is checked and how it is installed all come from the runner's plugin
 // manifest (`requires`); this only says where Studio's own installs are.
-const STUDIO_INSTALLED_TOOLS: Record<
-  string,
-  (settings: SettingsType) => { path?: string; version?: string }
-> = {
-  dbt: (settings) => ({
-    path: settings.dbtPath,
-    version: settings.dbtVersion,
-  }),
-  rosetta: (settings) => ({
-    path: settings.rosettaPath,
-    version: settings.rosettaVersion,
-  }),
-  kisql: (settings) => ({
+// dbt and the Rosetta CLI are asked from their extensions.
+const getStudioInstalledTools = async (
+  settings: SettingsType,
+): Promise<Record<string, StudioToolFacts>> => ({
+  ...(await getDbtAndRosettaTools()),
+  kisql: {
     path: settings.kisqlPath,
     version: settings.kisqlVersion,
-  }),
-};
+  },
+});
 
 function runTool(
   command: string,
@@ -232,10 +226,15 @@ export default class RunnerService {
     const settings = await SettingsService.loadSettings();
     // The environment the runner itself is started with, so a tool counts
     // as installed exactly when a pipeline step would find it.
-    const env = await getRunnerToolEnvironment(settings);
+    const tools = await getStudioInstalledTools(settings);
+    const env = await getRunnerToolEnvironment({
+      ...settings,
+      dbtPath: tools.dbt.path,
+      rosettaPath: tools.rosetta.path,
+    });
     return Promise.all(
       requirements.map((requirement) =>
-        this.checkRequirement(requirement, settings, env),
+        this.checkRequirement(requirement, settings, env, tools),
       ),
     );
   }
@@ -244,11 +243,12 @@ export default class RunnerService {
     requirement: RequirementWithPlugins,
     settings: SettingsType,
     env: Record<string, string>,
+    tools: Record<string, StudioToolFacts>,
   ): Promise<RunnerRequirementStatus> {
     const { check, install } = requirement;
 
     if (install.type === 'auto') {
-      const installed = STUDIO_INSTALLED_TOOLS[requirement.id]?.(settings);
+      const installed = tools[requirement.id];
       if (installed?.path && installed.version) {
         return {
           ...requirement,

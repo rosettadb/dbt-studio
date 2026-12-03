@@ -91,6 +91,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.fileTree.addRowAction(action)` / `api.fileTree.addHoverPreview(preview)` | A button on matching rows of the project file tree, and what shows when the pointer rests on a row |
 | `api.fileTree.addIcon(icon)` | The icon of matching files in the project file tree |
 | `api.statusBar.addItem(item)` | An entry at the right end of the status bar |
+| `api.console.addCommand(command)` | A tool the user can run by name from the CONSOLE panel of the project screen |
 | `api.projectTypes.register(definition, ui)` | A kind of project: its icon and top bar actions (section 6.5) |
 | `api.setup.addItem(item)` | Questions and an install row in the first-run setup wizard |
 | `api.projectMenu.addItem(item)` | An entry in the run menu of the project screen's top bar |
@@ -367,6 +368,19 @@ api.statusBar.addItem({
 ```
 
 `StatusBarValue` and `STATUS_BAR_FONT_SIZE` come from `@rosetta/studio-api`. An entry that renders nothing leaves no separator behind.
+
+**A command in the CONSOLE panel.** The panel runs only the commands it knows: `git` and `python` (Studio's own) and those extensions add.
+
+```js
+api.console.addCommand({
+  id: 'mytool',                // what the typed line starts with
+  order: 300,                  // rosetta 100, dbt 200
+  resolve: (typed, { project, settings }) =>
+    `cd "${project.path}" && ${typed.replace('mytool', '"/path/to/mytool"')}`,
+});
+```
+
+`resolve` returns the command line that is actually run: the tool's real path in place of its name, in the folder it must run in.
 
 **A settings page in an existing group.** `order` places a page among the built-in pages of its `category` (in "Plugins": dbt 100, Python 200, Rosetta CLI 300, DuckDB 400, Flowfile 500). A page without an order comes after them.
 
@@ -725,7 +739,7 @@ The two dbt engines take the same commands but differ in what they can connect t
 - `apiVersion` is raised when something is removed or changes meaning. Additions keep the number.
 - An extension reads these through `getExports` only; it does not import the files of another extension (lint enforces it for the ones that ship with Studio).
 
-`src/extensions/dbt-charts/main/dbtApi.ts` (which dbt to run `dbt parse` with) and `src/extensions/sql/main/dbtTools.ts` (the dbt tools of a linked project) are the examples.
+`src/extensions/dbt-charts/main/dbtApi.ts` (which dbt to run `dbt parse` with), `src/extensions/sql/main/dbtTools.ts` (the dbt tools of a linked project) and `src/extensions/pipeline/main/studioTools.ts` (where dbt and the Rosetta CLI are, for the local runner) are the examples.
 
 ### 6.5 A kind of project
 

@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import RunnerService from '../../../../src/extensions/pipeline/main/runner.service';
 import SettingsService from '../../../../src/main/services/settings.service';
+import { bindStudioTools } from '../../../../src/extensions/pipeline/main/studioTools';
 import {
   loadPluginDefinitions,
   resolveProjectMacroDirs,
@@ -107,10 +108,33 @@ describe('runner plugin requirements', () => {
     await fs.outputFile(path.join(pythonDir, managedTool), '');
     loadSettings.mockResolvedValue({
       runnerHome,
-      dbtPath: '/studio/venv/bin/dbt',
-      dbtVersion: '1.9.0',
       pythonPath: path.join(pythonDir, 'python'),
     });
+    // dbt is where the dbt extension says it is; the Rosetta CLI is not
+    // installed.
+    bindStudioTools({
+      extensions: {
+        getExports: (id: string) =>
+          id === 'rosetta.dbt'
+            ? {
+                apiVersion: 1,
+                getRuntime: async () => ({
+                  installed: true,
+                  engine: 'v1',
+                  version: '1.9.0',
+                  executablePath: '/studio/venv/bin/dbt',
+                }),
+              }
+            : {
+                apiVersion: 1,
+                getRuntime: async () => ({
+                  installed: false,
+                  version: null,
+                  executablePath: null,
+                }),
+              },
+      },
+    } as any);
     await writeManifest([
       {
         name: 'a@v1',

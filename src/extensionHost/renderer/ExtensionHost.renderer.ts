@@ -18,6 +18,7 @@ import {
 } from '../shared/protocol.shared';
 import {
   appProviders,
+  consoleCommands,
   dashboardCards,
   editorActions,
   fileTreeHoverPreviews,
@@ -399,6 +400,9 @@ export class ExtensionHostRenderer {
       },
       setup: {
         addItem: (item) => track(setupItems.add(item)),
+      },
+      console: {
+        addCommand: (command) => track(consoleCommands.add(command)),
       },
       statusBar: {
         addItem: (item) => track(statusBarItems.add(item)),

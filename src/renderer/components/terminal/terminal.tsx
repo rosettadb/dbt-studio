@@ -22,6 +22,18 @@ import { OutputBox, StyledInput, TerminalContainer, InputLine } from './styles';
 import { useGetSettings } from '../../controllers';
 import { Project } from '../../../types/backend';
 import { buildTerminalAiPrompt } from './aiAssist';
+import { consoleCommands } from '../../../extensionHost/renderer/contributions.renderer';
+import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
+
+// Studio's own console commands. The tools of extensions (rosetta, dbt) are
+// added by their extensions.
+const OWN_COMMANDS = ['git', 'python'];
+
+// "a", "a and b", "a, b, and c"
+const listInWords = (names: string[]): string => {
+  if (names.length <= 2) return names.join(' and ');
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+};
 
 type Props = {
   project: Project;
@@ -35,6 +47,17 @@ export const Terminal: React.FC<Props> = ({ project }) => {
   const outputRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const { data: settings } = useGetSettings();
+  const contributedCommands = useRegistry(consoleCommands);
+  const allowedNames = [
+    ...contributedCommands.map((candidate) => candidate.id),
+    ...OWN_COMMANDS,
+  ];
+  // Names the tools of extensions when there are any ("a rosetta or dbt
+  // command"), else Studio's own.
+  const placeholder = `Type a ${(contributedCommands.length > 0
+    ? contributedCommands.map((candidate) => candidate.id)
+    : OWN_COMMANDS
+  ).join(' or ')} command...`;
   const { record, getPrev, getNext, resetPointer } = useCommandHistory();
   const { openChatWithMessage } = useAppContext();
 
@@ -196,13 +219,15 @@ export const Terminal: React.FC<Props> = ({ project }) => {
     if (originalCommand) {
       let newCommand = originalCommand;
 
-      const allowedCommands = ['rosetta', 'dbt', 'git', 'python'];
-      const isAllowed = allowedCommands.some((cmd) =>
-        newCommand.startsWith(cmd),
+      // The tools of extensions (rosetta, dbt) and Studio's own two.
+      const contributed = contributedCommands.find((candidate) =>
+        newCommand.startsWith(candidate.id),
       );
+      const isAllowed =
+        !!contributed || OWN_COMMANDS.some((cmd) => newCommand.startsWith(cmd));
 
       if (!isAllowed) {
-        toast.error('Only rosetta, dbt, git, and python commands are allowed!');
+        toast.error(`Only ${listInWords(allowedNames)} commands are allowed!`);
         return;
       }
 
@@ -214,28 +239,13 @@ export const Terminal: React.FC<Props> = ({ project }) => {
         return;
       }
 
-      if (newCommand.startsWith('git')) {
+      if (contributed) {
+        newCommand = contributed.resolve(newCommand, { project, settings });
+      } else if (newCommand.startsWith('git')) {
         const navigateCommand = `cd "${project.path}"`;
         newCommand = `${navigateCommand} && ${newCommand}`;
-      }
-
-      if (newCommand.startsWith('rosetta')) {
-        const tmpCommand = newCommand.replace(
-          'rosetta',
-          `"${settings?.rosettaPath}"`,
-        );
-        const navigateCommand = `cd "${project.path}/rosetta"`;
-        newCommand = `${navigateCommand} && ${tmpCommand}`;
-      }
-
-      if (newCommand.startsWith('python')) {
+      } else if (newCommand.startsWith('python')) {
         newCommand = newCommand.replace('python', `"${settings?.pythonPath}"`);
-      }
-
-      if (newCommand.startsWith('dbt')) {
-        const tmpCommand = newCommand.replace('dbt', `"${settings?.dbtPath}"`);
-        const navigateCommand = `cd "${project.path}"`;
-        newCommand = `${navigateCommand} && ${tmpCommand}`;
       }
 
       record(originalCommand);
@@ -355,7 +365,7 @@ export const Terminal: React.FC<Props> = ({ project }) => {
         </Typography>
         <StyledInput
           fullWidth
-          placeholder="Type a rosetta or dbt command..."
+          placeholder={placeholder}
           value={command}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={handleKeyDown}

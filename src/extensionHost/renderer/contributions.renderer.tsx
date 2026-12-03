@@ -1,6 +1,7 @@
 import React from 'react';
 import type {
   AppProvider,
+  ConsoleCommand,
   DashboardCard,
   EditorAction,
   FileTreeHoverPreview,
@@ -48,6 +49,9 @@ export const projectMenuItems = createRegistry<ProjectMenuItem>({
 });
 
 export const setupItems = createRegistry<SetupItem>({ compare: byOrder });
+export const consoleCommands = createRegistry<ConsoleCommand>({
+  compare: byOrder,
+});
 export const statusBarItems = createRegistry<StatusBarItem>({
   compare: byOrder,
 });

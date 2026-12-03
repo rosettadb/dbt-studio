@@ -14,6 +14,7 @@ import {
   pipelineLocalRunRowAction,
 } from '../../../../src/extensions/pipeline/renderer/PipelineTreeContributions';
 import { pipelineRunStore } from '../../../../src/extensions/pipeline/renderer/pipelineRunStore';
+import { bindDbtApi } from '../../../../src/extensions/pipeline/renderer/dbtApi';
 import {
   pipelineRunLocallyItem,
   pipelineRunOnCloudItem,
@@ -77,6 +78,25 @@ const renderRow = (filePath: string, gitStatus?: string) =>
 
 const withSettings = (settings: Record<string, unknown>) =>
   (useGetSettings as jest.Mock).mockReturnValue({ data: settings });
+
+// Which dbt engine is installed is asked from the dbt extension. Here it
+// answers from the same settings a test sets: 2.x is the Rust engine.
+bindDbtApi({
+  extensions: {
+    getExports: () => ({
+      apiVersion: 1,
+      useRuntime: () => {
+        const version = (useGetSettings as jest.Mock)()?.data?.dbtVersion;
+        return {
+          installed: !!version,
+          engine: String(version ?? '').startsWith('2.') ? 'v2' : 'v1',
+          version: version ?? null,
+          executablePath: null,
+        };
+      },
+    }),
+  },
+} as any);
 
 describe('file tree row contributions', () => {
   it('shows a contributed action and preview only on the rows they match', () => {

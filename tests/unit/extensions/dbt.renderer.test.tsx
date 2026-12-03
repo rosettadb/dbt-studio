@@ -1,5 +1,6 @@
 import { ExtensionHostRenderer } from '../../../src/extensionHost/renderer/ExtensionHost.renderer';
 import {
+  consoleCommands,
   settingsPages,
   setupItems,
   statusBarItems,
@@ -171,6 +172,15 @@ describe('dbt extension, UI half', () => {
         .id,
     ).toBe('plain');
 
+    // `dbt ...` typed into the CONSOLE panel: the installed dbt, in the
+    // project folder.
+    expect(
+      consoleCommands.get('dbt')?.resolve('dbt run --select orders', {
+        project: { path: '/projects/shop' } as any,
+        settings: { dbtPath: '/venv/bin/dbt' } as any,
+      }),
+    ).toBe('cd "/projects/shop" && "/venv/bin/dbt" run --select orders');
+
     // dbt in the Python autocomplete: model names inside dbt.ref(.
     await expect(
       pythonItemsAt({ lineUpToCursor: "df = dbt.ref('stg", range }),
@@ -199,6 +209,7 @@ describe('dbt extension, UI half', () => {
     expect(
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),
     ).toBeUndefined();
+    expect(consoleCommands.get('dbt')).toBeUndefined();
     expect(settingsPages.get('dbt')).toBeUndefined();
     expect(setupItems.get('dbt')).toBeUndefined();
     expect(statusBarItems.get('dbt')).toBeUndefined();
