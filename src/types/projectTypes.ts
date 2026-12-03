@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { Project } from './backend';
+import type { ConnectionInput, Project } from './backend';
 
 /**
  * Project types (plan 95a). A project's type decides what Studio creates in
@@ -80,6 +80,35 @@ export interface ScaffoldInput {
   connectionId?: string;
 }
 
+/** What `readCloned` found in a cloned repository. */
+export interface ClonedProject {
+  /** The project root, which may be below the repository's root. */
+  root: string;
+  /** The connection the project's own files describe. */
+  connectionInput?: ConnectionInput;
+  /** Extra fields for the window (dbt: `dbtConnection`, `rosettaConnection`). */
+  fields?: Record<string, unknown>;
+}
+
+/** A project that came from outside Studio, as its type's hooks see it. */
+export interface ImportedProject {
+  projectPath: string;
+  /** The final, unique project name. */
+  name: string;
+  /** `clone`: from a repository. `folder`: a folder or an archive. */
+  source: 'clone' | 'folder';
+  /** A connection was picked for it already. */
+  hasConnection: boolean;
+}
+
+/** Renderer side of one project type (components/projectTypes). */
+export interface ProjectTypeUi {
+  /** Type icon at `size` px. */
+  Icon: React.ComponentType<{ size?: number }>;
+  /** Actions in the project workspace's top bar; none when absent. */
+  TopMenuActions?: React.ComponentType<{ project: Project }>;
+}
+
 /** Main-process behaviour of one project type (projectTypes.service.ts). */
 export interface ProjectTypeMain {
   /** Write the new project's files. Runs before the project is saved. */
@@ -93,12 +122,49 @@ export interface ProjectTypeMain {
    * this type (clone and import), else null.
    */
   detectRoot(folder: string): Promise<string | null>;
-}
 
-/** Renderer side of one project type (components/projectTypes). */
-export interface ProjectTypeUi {
-  /** Type icon at `size` px. */
-  Icon: React.ComponentType<{ size?: number }>;
-  /** Actions in the project workspace's top bar; none when absent. */
-  TopMenuActions?: React.ComponentType<{ project: Project }>;
+  // The rest is optional: what a type does when one of its projects comes
+  // from outside Studio, or when its connection is edited.
+
+  /**
+   * The saved connection of the project was edited (not replaced): update
+   * what the project's own files say about it, keeping what the user
+   * changed in them. `errors` are shown to the user per project.
+   */
+  onConnectionEdited?(
+    project: Project,
+    connection: ConnectionInput,
+  ): Promise<{ success: boolean; errors: string[] }>;
+  /**
+   * The project root inside an unpacked archive (ZIP, TAR) that is being
+   * imported, else null.
+   */
+  findInArchive?(extractedFolder: string): Promise<string | null>;
+  /**
+   * A repository was cloned to `folder`: where the project is in it, and
+   * the connection its own files describe, if any. Null when the folder
+   * holds no project of this type. `fields` go to the window with the
+   * result of the clone.
+   */
+  readCloned?(folder: string): Promise<ClonedProject | null>;
+  /**
+   * A cloned project is about to be named after its repository. Returns
+   * the name to use (the type may also write it into its own files), or
+   * undefined to use the repository's name as it is.
+   */
+  nameForClone?(
+    projectPath: string,
+    repositoryName: string,
+  ): Promise<string | undefined>;
+  /**
+   * A folder is being imported as a project of this type. `errors` refuse
+   * it; `name` replaces the folder's name as the project name.
+   */
+  inspectImported?(
+    projectPath: string,
+  ): Promise<{ errors: string[]; name?: string }>;
+  /** An imported or cloned project has its final name; before it is saved. */
+  prepareImported?(imported: ImportedProject): Promise<void>;
+  /** The same, after the project was saved. */
+  finishImported?(imported: ImportedProject): Promise<void>;
 }

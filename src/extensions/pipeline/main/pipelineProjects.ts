@@ -2,6 +2,7 @@
 import path from 'path';
 import fs from 'fs';
 import { ProjectsService } from '../../../extensionApi/studioMain/services';
+import { getProfileEnvVars } from './studioTools';
 import {
   extractPipelineRequiredEnvVars,
   RequiredEnvVarSource,
@@ -24,7 +25,8 @@ export async function extractRequiredEnvVars(
   const project = await ProjectsService.getProject(projectId);
   if (!project) throw new Error('Project not found');
 
-  const profileVars = await ProjectsService.extractProfileEnvVars(projectId);
+  // What the project's profiles.yml reads, asked from the dbt extension.
+  const profileVars = await getProfileEnvVars(project.path);
   const combined = new Map<
     string,
     { name: string; value?: string; sources: RequiredEnvVarSource[] }

@@ -5,6 +5,10 @@ import path from 'path';
 import { app } from 'electron';
 import yaml from 'js-yaml';
 import ConnectorsService from '../../../src/main/services/connectors.service';
+import {
+  generateProfilesYml,
+  generateRosettaYml,
+} from '../connections/characterization/dbtFiles';
 import { ExtensionHostMain } from '../../../src/extensionHost/main/ExtensionHost.main';
 import {
   getConnector,
@@ -204,7 +208,7 @@ describe('the ClickHouse example extension', () => {
 
     // The password and the user name are references, never values.
     const profiles = yaml.load(
-      await ConnectorsService.generateProfilesYml('shop', conn),
+      await generateProfilesYml('shop', conn),
     );
     expect(profiles).toEqual({
       shop: {
@@ -228,7 +232,7 @@ describe('the ClickHouse example extension', () => {
 
     // It declares no Rosetta support, so its main.conf entry has no URL.
     const mainConf = yaml.load(
-      await ConnectorsService.generateRosettaYml(conn, 'shop'),
+      await generateRosettaYml(conn, 'shop'),
     ) as any;
     expect(mainConf.connections[0]).toMatchObject({
       name: 'shop',
@@ -239,7 +243,7 @@ describe('the ClickHouse example extension', () => {
     await host.uninstall(ID);
     expect(canUseAsDbtConnection('clickhouse')).toBe(false);
     await expect(
-      ConnectorsService.generateProfilesYml('shop', conn),
+      generateProfilesYml('shop', conn),
     ).rejects.toThrow('Unsupported connection type');
   });
 });

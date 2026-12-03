@@ -1,9 +1,12 @@
 import './mocks';
+import {
+  generateProfilesYml,
+  updateProfilesYml,
+} from './dbtFiles';
 import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
 import ConnectorsService from '../../../../src/main/services/connectors.service';
-import { updateProfilesYml } from '../../../../src/main/utils/yamlPartialUpdate';
 import {
   DBT_TYPES,
   allFixtures,
@@ -26,19 +29,19 @@ describe('generateProfilesYml characterization', () => {
   allFixtures(DBT_TYPES.filter((t) => t !== 'ducklake')).forEach(
     ({ type, label, conn }) => {
       it(`${type} (${label}): full text`, async () => {
-        const text = await ConnectorsService.generateProfilesYml('proj', conn);
+        const text = await generateProfilesYml('proj', conn);
         expect(text).toMatchSnapshot();
         expect(text).not.toContain('FIXTURE-SECRET');
       });
 
       it(`${type} (${label}): partial update vs full`, async () => {
         const dir = makeTempProject();
-        const full = await ConnectorsService.generateProfilesYml('proj', conn);
+        const full = await generateProfilesYml('proj', conn);
         const tag = DIFF_TAGS[`${type}:${label}`];
         // DIFF-1/-2: seed from the ssl-off shape, as when ssl is switched on.
         const seed =
           tag === 'DIFF-1' || tag === 'DIFF-2'
-            ? await ConnectorsService.generateProfilesYml('proj', {
+            ? await generateProfilesYml('proj', {
                 ...conn,
                 ssl: false,
               } as any)

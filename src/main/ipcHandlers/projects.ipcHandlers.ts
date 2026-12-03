@@ -83,23 +83,9 @@ const registerProjectHandlers = () => {
     return ProjectsService.getProjectPath(body.name);
   });
 
-  ipcMain.handle(
-    'project:postRosettaDBTCopy',
-    async (_event, body: Project) => {
-      return ProjectsService.postRosettaDBTCopy(body);
-    },
-  );
-
   ipcMain.handle('project:extractSchema', async (_event, body: Project) => {
     return ProjectsService.extractSchema(body);
   });
-
-  ipcMain.handle(
-    'project:extractSchemaFromModelYaml',
-    async (_event, body: Project) => {
-      return ProjectsService.extractSchemaFromModelYaml(body);
-    },
-  );
 
   ipcMain.handle(
     'project:updateQuery',
@@ -239,13 +225,6 @@ const registerProjectHandlers = () => {
       },
     ) => {
       return ProjectsService.downloadSeed(body);
-    },
-  );
-
-  ipcMain.handle(
-    'project:extractProfileEnvVars',
-    async (_event, body: { projectId: string }) => {
-      return ProjectsService.extractProfileEnvVars(body.projectId);
     },
   );
 };

@@ -1,5 +1,8 @@
 import './mocks';
 import ConnectorsService from '../../../../src/main/services/connectors.service';
+import {
+  mapToDbtConnection,
+} from './dbtFiles';
 import { ConnectionInput } from '../../../../src/types/backend';
 import {
   ALL_TYPES,
@@ -77,7 +80,7 @@ describe('mapToDbtConnection characterization', () => {
   allFixtures(DBT_TYPES.filter((t) => t !== 'ducklake')).forEach(
     ({ type, label, conn }) => {
       it(`${type} (${label})`, () => {
-        expect(svc.mapToDbtConnection(conn as ConnectionInput)).toMatchSnapshot();
+        expect(mapToDbtConnection(conn as ConnectionInput)).toMatchSnapshot();
       });
     },
   );

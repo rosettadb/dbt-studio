@@ -14,6 +14,9 @@ import { dbtAgentProfile } from './agent/dbtAgentProfile';
 import { dbtProjectType } from '../shared/dbtProjectType';
 import { dbtProjectTypeMain } from './dbtProjectTypeMain';
 import { registerLineageHandlers } from './lineageHandlers';
+import { extractProfileEnvVars } from './project/dbtProjectFiles';
+import { addProjectParticipant } from './project/projectParticipants';
+import { ProjectsService } from '../../../extensionApi/studioMain/projectsService';
 import { DbtCoreVersionService } from './runtime/dbtCoreVersion.service';
 import { getConnectionSupport } from './runtime/connectionSupport';
 import { registerDbtRuntimeHandlers } from './runtime/dbtRuntimeHandlers';
@@ -35,6 +38,17 @@ const activate = (api: ExtensionMainApi): DbtMainExports => {
   // dbt projects: creating one, its profiles.yml when the connection
   // changes, and recognizing a cloned or imported folder as one.
   api.projectTypes.register(dbtProjectType, dbtProjectTypeMain);
+
+  // The environment variables a project's profiles.yml reads, for the
+  // "run with these variables" dialogs.
+  api.ipc.handle(
+    'project:extractProfileEnvVars',
+    async (_event, body: { projectId: string }) => {
+      const project = await ProjectsService.getProject(body.projectId);
+      if (!project) throw new Error('Project not found');
+      return extractProfileEnvVars(project.path);
+    },
+  );
 
   // Lineage and the dbt autocomplete, read from the project's manifest.
   registerLineageHandlers(api);
@@ -81,6 +95,8 @@ const activate = (api: ExtensionMainApi): DbtMainExports => {
           )
         ).adapter,
       ),
+    getProfileEnvVars: (projectPath) => extractProfileEnvVars(projectPath),
+    addProjectParticipant,
     createAgentTools: (projectPath, options) =>
       createDbtTools(
         projectPath,

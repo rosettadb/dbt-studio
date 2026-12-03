@@ -583,6 +583,7 @@ exports.deactivate = () => { /* stop what you started outside api */ };
 | `api.projectAgent.addTools(toolset)` | Tools for the project agent (section 6.2) |
 | `api.projectAgent.setProfile(projectType, profile)` | The tools and instructions of the project agent in one kind of project (section 6.2) |
 | `api.projectTypes.register(definition, main)` | A kind of project: what it does in the main process (section 6.5) |
+| `api.mcp.setServerCommand(serverId, resolve)` | Says which program a local (stdio) MCP server is started with, in place of the command in its saved entry. `resolve` runs each time the server starts; undefined leaves the saved command. One extension per server. |
 | `api.factoryReset.addTargets(provider)` | Files and folders outside Studio's own folders that "Reset to factory settings" must delete too |
 | `api.startup.addTask({ id, run })` | Work to do while Studio starts, behind the splash screen. `run({ setMessage })` can change the splash line. A task that throws is logged and Studio still starts. |
 | `api.studio` | Studio's own backend pieces (below) |
@@ -610,6 +611,8 @@ exports.activate = (api) => {
 | Agents | `ToolLoopAgent`, `tool`, `stepCountIs`, `z` (Studio's copies of the AI SDK and zod: use these, not your own bundled copies), `composeAgentRuntime`, `AgentService` (the context of a running chat, the SQL editor bridge), `TerminalConfirmGate`, `truncateToolResult`, `isToolEnabled` |
 | Tool sets for an agent | `createStudioSqlTools`, `createSqlResultInspectorTools`, `createStudioDuckLakeTools`, `createStudioCloudTools`, `createStudioConnectionsTools`, `createFilesystemTools`. The dbt tools of a project come from the dbt extension (section 6.4). |
 | Connections and data | `ConnectorsService`, `DuckLakeService`, `getConnector`, `agentHintFor`, `databaseStore` (database.json), `MainDatabaseService` (SQLite), `onWillDeleteConnection` |
+| Databases as dbt sees them | `getDbtConnector`, `requireDbtConnector`, `dbtConnectorForAdapter`: the part of a connection that writes and reads its entry in a project's profiles.yml and gives its JDBC URL and `main.conf` entry, for Studio's own databases and those an extension declared dbt support for |
+| Project files | `createNewFolder` |
 | Settings, installs, processes | `SettingsService`, `ProjectsService`, `TaskManagerService`, `PythonRuntimesService`, `runInstallTask`, `ProcessAdapter`, `broadcastToRenderers`, `emitFileDidSave` |
 | Helpers | `toDisposable`, `extensionIdOf`, `DEFAULT_SECRETS` |
 
@@ -724,6 +727,8 @@ await dbt?.getConnectionSupport('clickhouse');
 // { declared, usable, adapterType, adapterPackage, installedPackageVersion, notes }
 await dbt?.getProjectAdapterSupport(projectPath);
 dbt?.createAgentTools(projectPath);         // the dbt tools of a project, for an agent
+await dbt?.getProfileEnvVars(projectPath);  // [{ name }]: the env vars the project's profiles.yml reads
+dbt?.addProjectParticipant(participant);    // keep a file of your own in dbt projects (below)
 
 const rosetta = api.extensions.getExports('rosetta.rosetta-cli');
 await rosetta?.getRuntime();                // { installed, version, executablePath }
@@ -738,6 +743,22 @@ The two dbt engines take the same commands but differ in what they can connect t
 - `getExports` returns undefined while the extension is not running (it failed to start). Code that can do without dbt checks for that and carries on. An extension that cannot do without it lists it in `extensionDependencies`; Studio then does not start that extension without dbt.
 - `apiVersion` is raised when something is removed or changes meaning. Additions keep the number.
 - An extension reads these through `getExports` only; it does not import the files of another extension (lint enforces it for the ones that ship with Studio).
+
+**Keeping a file of your own in dbt projects.** The dbt extension writes `profiles.yml`; an extension whose tool needs its own file about the project's connection takes part in the same steps with `addProjectParticipant`. Every step is optional:
+
+```ts
+api.subscriptions.push(
+  dbt.addProjectParticipant({
+    scaffold: async ({ projectPath, name }) => {},            // a new dbt project's files are being written
+    connectionChanged: async (project, connection) => {},     // the project's connection was set or replaced, after profiles.yml was written
+    readProjectFiles: async (projectPath) => ({}),            // extra fields of the project, read from its files
+    connectionEdited: async (project, connection) => [],      // the saved connection was edited; one line per problem, for the user
+    prepareImported: async ({ projectPath, name }) => {},     // a cloned or imported project is about to be saved
+  }),
+);
+```
+
+Participants run one after the other, in the order they were added, after the dbt extension's own step. An extension that does this lists `rosetta.dbt` in `extensionDependencies`. The Rosetta CLI extension keeps `rosetta/main.conf` this way: `src/extensions/rosetta-cli/main/project/mainConfParticipant.ts`.
 
 `src/extensions/dbt-charts/main/dbtApi.ts` (which dbt to run `dbt parse` with), `src/extensions/sql/main/dbtTools.ts` (the dbt tools of a linked project) and `src/extensions/pipeline/main/studioTools.ts` (where dbt and the Rosetta CLI are, for the local runner) are the examples.
 
@@ -763,6 +784,15 @@ api.projectTypes.register(jobsProjectType, {
   onConnectionChanged: async (project) => { /* the project connection was set or changed */ },
   readConnectionFiles: async (project) => ({}),          // extra fields read from the project's own files
   detectRoot: async (folder) => null,                    // the project root when a cloned or imported folder is one of these
+
+  // Optional: a type that keeps files of its own about the project
+  onConnectionEdited: async (project, connection) => ({ success: true, errors: [] }),   // the saved connection was edited
+  findInArchive: async (extractedFolder) => null,        // the project root inside an unpacked ZIP or TAR
+  readCloned: async (folder) => null,                    // { root, connectionInput?, fields? } of a cloned repository
+  nameForClone: async (projectPath, repositoryName) => undefined,   // the name of a cloned project, if not the repository's
+  inspectImported: async (projectPath) => ({ errors: [] }),         // refuse an imported folder, or name it
+  prepareImported: async (imported) => {},               // { projectPath, name, source: 'clone' | 'folder', hasConnection }, before it is saved
+  finishImported: async (imported) => {},                // the same, after it was saved
 });
 
 // UI half
@@ -776,6 +806,8 @@ api.projectTypes.register(jobsProjectType, {
 - On clone and import the types are asked in the order they were added; the first whose `detectRoot` finds a root wins, and Analytics takes whatever is left.
 - A project whose type is not known right now (its extension is switched off or did not start) still opens: it is shown as a plain folder of files, with the Analytics icon and none of what its own type adds, and nothing is read from or written to its config files. Its stored type is kept, so it is itself again once the extension is back.
 - A project saved before project types existed has no type and is a dbt project.
+- Studio keeps nothing about a connection in a project's folder itself. `onConnectionChanged` runs when a project gets a connection or another one; `onConnectionEdited` runs for every project that uses a saved connection when that connection is edited, and its `errors` are shown to the user. A connection is refused for a project when the type's `acceptsConnection` says no.
+- `readCloned` is asked of every type after a clone, in the order they were added; the first that returns something decides where the project is. Its `connectionInput` is saved as a connection, and its `fields` go to the window with the result of the clone.
 
 `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts` and `renderer/dbtProjectTypeUi.tsx` are the example.
 
@@ -796,9 +828,9 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 
 **Notebooks** (`src/extensions/notebooks/`) is the fourth: a sidebar entry, a screen that itself takes tabs from other extensions (`STUDIO_WORKSPACES.notebooks`), a Home card, and a main half with the notebook stores, environments and kernels, the AI agent of the Notebooks screen, and a `deactivate()` that stops every running kernel when Studio quits or the extension is switched off.
 
-**dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type, running dbt commands (the project run menu, the model run menu, the dbt SQL view of `.sql` files with its Execute code lenses, run history), the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
+**dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type (the template files, `profiles.yml` written from the connection and updated when the connection is edited, and how a cloned, imported or unpacked folder becomes a dbt project: `main/project/`), running dbt commands (the project run menu, the model run menu, the dbt SQL view of `.sql` files with its Execute code lenses, run history), the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
 
-**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, and the Raw, Staging and Incremental layer entries of the project run menu with their dialogs.
+**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, the Raw, Staging and Incremental layer entries of the project run menu with their dialogs, `rosetta/main.conf` in dbt projects (as a participant, section 6.4), the models the CLI generated (copied into the project, and kept in step with the project's `models/` folder when the user saves one), and where the `rosetta` MCP server is started from.
 
 **dbt Charts** (`src/extensions/dbt-charts/`) needs the dbt extension and can be switched off. It holds the board view of files under `charts/`, the board server and its panel, the board icon in the file tree, and the chart tools of the project agent (a toolset for dbt projects). Its `deactivate()` stops the board server.
 
@@ -832,7 +864,8 @@ Where to look for a real example of each injection point:
 | File tree icon | `src/extensions/dbt-charts/renderer/index.ts` |
 | A kind of project | `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts`, `renderer/dbtProjectTypeUi.tsx` |
 | Questions and an install row in the setup wizard | `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` |
-| Start-up task, factory reset target, exports for other extensions | `src/extensions/rosetta-cli/main/index.ts` |
+| Start-up task, factory reset target, exports for other extensions, the command of an MCP server, reacting to a saved file | `src/extensions/rosetta-cli/main/index.ts` |
+| Taking part in dbt projects with a file of your own | `src/extensions/rosetta-cli/main/project/mainConfParticipant.ts` |
 | Reading another extension's exports | `src/extensions/dbt-charts/main/dbtApi.ts`, `src/extensions/dbt-charts/renderer/dbtApi.ts` |
 | Adding to the Python autocomplete | `src/extensions/dbt/renderer/languageIntelligence/pythonDbtCompletions.ts` |
 | Before a connection is deleted | `src/extensions/notebooks/main/index.ts` (`onWillDelete`) |

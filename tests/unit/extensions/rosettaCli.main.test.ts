@@ -12,6 +12,9 @@ import type { RosettaCliMainExports } from '../../../src/extensionApi/rosettaCli
 import { collectFactoryResetTargets } from '../../../src/main/services/factoryResetTargets';
 import { SettingsService } from '../../../src/main/services';
 import { runInstallTask } from '../../../src/main/utils/installTask';
+import { emitFileDidSave } from '../../../src/extensionHost/main/fileEvents.main';
+import { resolveMcpServerCommand } from '../../../src/main/services/ai/mcp/mcpServerCommands';
+import { mainConfParticipant } from '../../../src/extensions/rosetta-cli/main/project/mainConfParticipant';
 
 // Studio's side of the API, stubbed: only the extension is under test.
 jest.mock('axios');
@@ -31,6 +34,14 @@ jest.mock('../../../src/main/services', () => {
     ProjectsService: {},
   };
 });
+// The same settings, asked for without Studio's other services.
+jest.mock('../../../src/main/services/settings.service', () => ({
+  __esModule: true,
+  default: jest.requireMock('../../../src/main/services').SettingsService,
+}));
+// The built-in databases are not needed here: what main.conf says about
+// each of them is pinned in tests/unit/connections/characterization.
+jest.mock('../../../src/connections/registry.main', () => ({}));
 jest.mock('../../../src/main/utils/installTask', () => ({
   downloadForInstall: jest.fn(),
   // Runs the install straight away, as the queue does when it is empty.
@@ -48,10 +59,14 @@ const { downloadForInstall } = jest.requireMock(
 
 let home: string;
 const startedHosts: ExtensionHostMain[] = [];
+// What the stand-in dbt extension was asked to add to dbt projects.
+const addProjectParticipant = jest.fn();
+const removeProjectParticipant = jest.fn();
 
 const startHost = async () => {
   const host = new ExtensionHostMain({ studioVersion: '1.8.0' });
-  // Its dependency, the dbt extension, stands in as an empty extension.
+  // Its dependency, the dbt extension, stands in with the one thing asked
+  // of it here.
   host.registerBuiltin(
     {
       name: 'dbt',
@@ -60,7 +75,7 @@ const startHost = async () => {
       engines: { rosettaStudio: '*' },
       main: 'main/index',
     },
-    { activate: jest.fn() },
+    { activate: jest.fn(() => ({ apiVersion: 1, addProjectParticipant })) },
   );
   host.registerBuiltin(rosettaCliManifest, rosettaCliMain, { locked: true });
   await host.start();
@@ -103,6 +118,9 @@ beforeEach(() => {
   (runInstallTask as jest.Mock).mockClear();
   (axios.get as jest.Mock).mockReset();
   downloadForInstall.mockReset();
+  addProjectParticipant.mockReset();
+  addProjectParticipant.mockReturnValue({ dispose: removeProjectParticipant });
+  removeProjectParticipant.mockReset();
   setSettings({ isSetup: 'true' });
 });
 
@@ -130,6 +148,8 @@ describe('Rosetta CLI extension, main half', () => {
       'version:rosetta:check',
       'version:rosetta:install',
       'version:rosetta:uninstall',
+      'project:postRosettaDBTCopy',
+      'project:extractSchemaFromModelYaml',
     ]);
 
     await host.deactivateAll();
@@ -144,6 +164,153 @@ describe('Rosetta CLI extension, main half', () => {
         'version:rosetta:uninstall',
       ]),
     );
+  });
+
+  it('keeps rosetta/main.conf in dbt projects, until it stops', async () => {
+    const host = await startHost();
+
+    expect(addProjectParticipant).toHaveBeenCalledWith(mainConfParticipant);
+    expect(removeProjectParticipant).not.toHaveBeenCalled();
+
+    await host.deactivateAll();
+    expect(removeProjectParticipant).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the rosetta MCP server with the installed CLI, while it runs', async () => {
+    setSettings({ isSetup: 'true', rosettaPath: '/opt/rosetta/bin/rosetta' });
+    const host = await startHost();
+
+    await expect(resolveMcpServerCommand('rosetta')).resolves.toBe(
+      '/opt/rosetta/bin/rosetta',
+    );
+    // Not installed: the server's own saved command is used.
+    setSettings({ isSetup: 'true' });
+    await expect(resolveMcpServerCommand('rosetta')).resolves.toBeUndefined();
+
+    setSettings({ isSetup: 'true', rosettaPath: '/opt/rosetta/bin/rosetta' });
+    await host.deactivateAll();
+    await expect(resolveMcpServerCommand('rosetta')).resolves.toBeUndefined();
+  });
+
+  describe('what the CLI generated into a project', () => {
+    const read = (...parts: string[]) =>
+      fs.readFileSync(path.join(home, ...parts), 'utf8');
+    const write = (content: string, ...parts: string[]) => {
+      const filePath = path.join(home, ...parts);
+      fs.ensureDirSync(path.dirname(filePath));
+      fs.writeFileSync(filePath, content);
+      return filePath;
+    };
+    const waitFor = async (check: () => boolean) => {
+      for (let i = 0; i < 100 && !check(); i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => {
+          setTimeout(resolve, 5);
+        });
+      }
+    };
+    let project: { name: string; path: string };
+
+    beforeEach(() => {
+      project = { name: 'shop', path: path.join(home, 'shop') };
+    });
+
+    it('replaces the models of the project with the generated ones', async () => {
+      write('old', 'shop', 'models', 'old.sql');
+      write('tables: []\n', 'shop', 'rosetta', 'shop', 'model.yaml');
+      write('select 1', 'shop', 'rosetta', 'shop', 'dbt', 'models', 'a.sql');
+      write(
+        'select 2',
+        'shop',
+        'rosetta',
+        'shop',
+        'dbt',
+        'models',
+        'staging',
+        'b.sql',
+      );
+      await startHost();
+
+      await handlerFor('project:postRosettaDBTCopy')({}, project);
+
+      expect(fs.existsSync(path.join(project.path, 'models', 'old.sql'))).toBe(
+        false,
+      );
+      expect(read('shop', 'models', 'model.yaml')).toBe('tables: []\n');
+      expect(read('shop', 'models', 'a.sql')).toBe('select 1');
+      expect(read('shop', 'models', 'staging', 'b.sql')).toBe('select 2');
+    });
+
+    it('reads the tables and views of the extracted schema', async () => {
+      await startHost();
+      const handler = handlerFor('project:extractSchemaFromModelYaml');
+
+      // Nothing extracted yet.
+      await expect(handler({}, project)).resolves.toEqual([]);
+
+      write(
+        'tables:\n  - name: orders\nviews:\n  - name: daily\n',
+        'shop',
+        'rosetta',
+        'shop',
+        'model.yaml',
+      );
+      await expect(handler({}, project)).resolves.toEqual([
+        { name: 'orders' },
+        { name: 'daily' },
+      ]);
+
+      write(': not yaml: [', 'shop', 'rosetta', 'shop', 'model.yaml');
+      await expect(handler({}, project)).resolves.toEqual([]);
+    });
+
+    it('saves a model the user saved in the generated copy too, and the other way round', async () => {
+      const generated = write(
+        'old',
+        'shop',
+        'rosetta',
+        'shop',
+        'dbt',
+        'models',
+        'a.sql',
+      );
+      const model = write('select 1', 'shop', 'models', 'a.sql');
+      const host = await startHost();
+
+      emitFileDidSave(model, 'user');
+      await waitFor(() => fs.readFileSync(generated, 'utf8') === 'select 1');
+      expect(fs.readFileSync(generated, 'utf8')).toBe('select 1');
+
+      fs.writeFileSync(generated, 'select 2');
+      emitFileDidSave(generated, 'user');
+      await waitFor(() => fs.readFileSync(model, 'utf8') === 'select 2');
+      expect(fs.readFileSync(model, 'utf8')).toBe('select 2');
+
+      // What an agent writes goes through its own tools.
+      fs.writeFileSync(model, 'select 3');
+      emitFileDidSave(model, 'agent');
+      // Once the extension has stopped nothing is mirrored.
+      await host.deactivateAll();
+      emitFileDidSave(model, 'user');
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      expect(fs.readFileSync(generated, 'utf8')).toBe('select 2');
+    });
+
+    it('leaves a project without a generated copy alone', async () => {
+      const model = write('select 1', 'shop', 'models', 'a.sql');
+      const other = write('notes', 'shop', 'README.md');
+      await startHost();
+
+      emitFileDidSave(model, 'user');
+      emitFileDidSave(other, 'user');
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+
+      expect(fs.existsSync(path.join(project.path, 'rosetta'))).toBe(false);
+    });
   });
 
   it('lists the releases with what is newer and older than the installed one', async () => {

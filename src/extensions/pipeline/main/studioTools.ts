@@ -47,3 +47,14 @@ export const getDbtAndRosettaTools = async (): Promise<{
     },
   };
 };
+
+/**
+ * The environment variables a project's profiles.yml reads, as the dbt
+ * extension finds them. None while the dbt extension is not running.
+ */
+export const getProfileEnvVars = async (
+  projectPath: string,
+): Promise<Array<{ name: string; value?: string }>> =>
+  (await extensions
+    ?.getExports<DbtMainExports>(DBT_EXTENSION_ID)
+    ?.getProfileEnvVars(projectPath)) ?? [];

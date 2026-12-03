@@ -34,7 +34,7 @@ import yaml from 'js-yaml';
 import {
   updateMainConf,
   updateProfilesYml,
-} from '../../../../src/main/utils/yamlPartialUpdate';
+} from '../../connections/characterization/dbtFiles';
 
 const kineticaConnection = {
   type: 'kinetica',

@@ -59,6 +59,32 @@ export interface DbtAdapterSupport {
   notes: string;
 }
 
+/**
+ * An extension that keeps files of its own in dbt projects. Every function
+ * is optional and runs after the dbt extension's own step.
+ */
+export interface DbtProjectParticipant {
+  /** A new dbt project's files are being written. */
+  scaffold?: (input: { projectPath: string; name: string }) => Promise<void>;
+  /**
+   * The project's connection was set or changed: write what the project's
+   * files say about it. `connection` is the saved connection's settings.
+   */
+  connectionChanged?: (project: any, connection: any) => Promise<void>;
+  /** Extra fields of the project, read from its own files on every read. */
+  readProjectFiles?: (projectPath: string) => Promise<Record<string, unknown>>;
+  /**
+   * The saved connection was edited: update the files, keeping what the
+   * user changed in them. Returns one line per problem, for the user.
+   */
+  connectionEdited?: (project: any, connection: any) => Promise<string[]>;
+  /** A project that came from outside Studio is about to be saved. */
+  prepareImported?: (imported: {
+    projectPath: string;
+    name: string;
+  }) => Promise<void>;
+}
+
 /** What a kind of connection means for dbt, with the installed dbt. */
 export interface DbtConnectionSupportStatus {
   /** Whether dbt projects can use this kind of connection at all. */
@@ -112,6 +138,23 @@ export interface DbtMainExports {
    * project's connection or its profiles.yml.
    */
   getProjectAdapterSupport: (projectPath: string) => Promise<DbtAdapterSupport>;
+  /**
+   * The names of the environment variables a dbt project's profiles.yml
+   * reads (`env_var("...")`), sorted. Empty when it has no profiles.yml.
+   */
+  getProfileEnvVars: (
+    projectPath: string,
+  ) => Promise<Array<{ name: string; value?: string }>>;
+  /**
+   * Takes part in what happens to a dbt project's files: when it is
+   * created, when its connection is set or edited, when it is cloned or
+   * imported. The Rosetta CLI extension keeps the project's
+   * `rosetta/main.conf` this way. Returns the disposable that takes the
+   * participant out again.
+   */
+  addProjectParticipant: (participant: DbtProjectParticipant) => {
+    dispose: () => void;
+  };
   /**
    * The dbt tools of a dbt project for an AI agent, keyed by tool name:
    * `readDbtModel`, `writeDbtModel`, `runDbtCommand`, `listDbtModels`,

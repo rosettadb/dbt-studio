@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import type { Project } from '../../types/backend';
+import type { ConnectionInput, Project } from '../../types/backend';
 import type {
+  ClonedProject,
+  ImportedProject,
   ProjectType,
   ProjectTypeMain,
   ScaffoldInput,
@@ -299,5 +301,78 @@ export default class ProjectTypesService {
     return index === -1
       ? { type: order[order.length - 1], root: folder }
       : { type: order[index], root: roots[index] as string };
+  }
+
+  /**
+   * The saved connection of a project was edited: its type updates what
+   * the project's own files say about it (dbt: profiles.yml). A type that
+   * keeps nothing about the connection in the project has nothing to do.
+   */
+  static async onConnectionEdited(
+    project: Project,
+    connection: ConnectionInput,
+  ): Promise<{ success: boolean; errors: string[] }> {
+    return (
+      (await mainOf(getProjectType(project)).onConnectionEdited?.(
+        project,
+        connection,
+      )) ?? { success: true, errors: [] }
+    );
+  }
+
+  /**
+   * The project root inside an unpacked archive: the first type that finds
+   * one of its projects there, else null.
+   */
+  static async findInArchive(extractedFolder: string): Promise<string | null> {
+    const roots = await Promise.all(
+      detectOrder().map(
+        async (type) =>
+          (await mainOf(type).findInArchive?.(extractedFolder)) ?? null,
+      ),
+    );
+    return roots.find((root) => !!root) ?? null;
+  }
+
+  /**
+   * What a cloned repository holds: the first type that recognizes it says
+   * where the project is and which connection its files describe.
+   */
+  static async readCloned(folder: string): Promise<ClonedProject | null> {
+    const found = await Promise.all(
+      detectOrder().map(
+        async (type) => (await mainOf(type).readCloned?.(folder)) ?? null,
+      ),
+    );
+    return found.find((cloned) => !!cloned) ?? null;
+  }
+
+  /** The name a cloned project of `type` gets, or undefined for the repository's. */
+  static async nameForClone(
+    type: ProjectType,
+    projectPath: string,
+    repositoryName: string,
+  ): Promise<string | undefined> {
+    return mainOf(type).nameForClone?.(projectPath, repositoryName);
+  }
+
+  /** Whether a folder can be imported as a project of `type`, and under which name. */
+  static async inspectImported(
+    type: ProjectType,
+    projectPath: string,
+  ): Promise<{ errors: string[]; name?: string }> {
+    return (
+      (await mainOf(type).inspectImported?.(projectPath)) ?? { errors: [] }
+    );
+  }
+
+  /** An imported or cloned project has its final name; before it is saved. */
+  static async prepareImported(type: ProjectType, imported: ImportedProject) {
+    await mainOf(type).prepareImported?.(imported);
+  }
+
+  /** The same, after the project was saved. */
+  static async finishImported(type: ProjectType, imported: ImportedProject) {
+    await mainOf(type).finishImported?.(imported);
   }
 }

@@ -17,6 +17,7 @@ import {
   listProjectTypeMains,
 } from '../../../src/main/services/projectTypeMains';
 import { isProjectType, projectTypeOf } from '../../../src/shared/projectTypes';
+import { listProjectParticipants } from '../../../src/extensions/dbt/main/project/projectParticipants';
 import { collectDbtRuntimeEvidence } from '../../../src/main/services/ai/secondBrain/dbtRuntimeEvidence';
 
 // The extension under test adds the dbt project type itself.
@@ -28,8 +29,16 @@ jest.mock('../../../src/main/services', () => ({
   TaskManagerService: {},
   ProjectsService: {
     loadProjects: jest.fn(async () => []),
+    getProject: jest.fn(),
   },
 }));
+// The same projects, asked for without Studio's other services.
+jest.mock('../../../src/main/services/projects.service', () => ({
+  __esModule: true,
+  default: jest.requireMock('../../../src/main/services').ProjectsService,
+}));
+// The built-in databases are not needed to read a project's own files.
+jest.mock('../../../src/connections/registry.main', () => ({}));
 jest.mock('../../../src/main/services/sqlParser.service', () => ({
   __esModule: true,
   default: {},
@@ -98,7 +107,7 @@ jest.mock('../../../src/extensions/dbt/main/agent/cli.tools', () => ({
 }));
 
 const { ProjectsService } = jest.requireMock('../../../src/main/services') as {
-  ProjectsService: { loadProjects: jest.Mock };
+  ProjectsService: { loadProjects: jest.Mock; getProject: jest.Mock };
 };
 
 let projectPath: string;
@@ -143,6 +152,7 @@ describe('dbt extension, main half', () => {
     expect(
       (ipcMain.handle as jest.Mock).mock.calls.map(([channel]) => channel),
     ).toEqual([
+      'project:extractProfileEnvVars',
       'lineage:getUpstream',
       'lineage:getDownstream',
       'lineage:getFullLineage',
@@ -271,6 +281,66 @@ describe('dbt extension, main half', () => {
     // Nothing to ask while the extension is not running.
     await host.deactivateAll();
     expect(host.getExports('rosetta.dbt')).toBeUndefined();
+  });
+
+  describe("the variables a project's profiles.yml reads", () => {
+    const profiles = [
+      'shop:',
+      '  outputs:',
+      '    dev:',
+      '      user: "{{ env_var(\'db-username-shop\') }}"',
+      '      password: "{{ env_var(\'db-password-shop\') }}"',
+      '      port: "{{ env_var(\'db-port-shop\') | int }}"',
+      '      host: "{{ env_var(\'db-username-shop\') }}"',
+      '',
+    ].join('\n');
+    const names = [
+      { name: 'db-password-shop' },
+      { name: 'db-port-shop' },
+      { name: 'db-username-shop' },
+    ];
+
+    it('answers the channel the run dialogs always used', async () => {
+      write('profiles.yml', profiles);
+      ProjectsService.getProject.mockResolvedValue({
+        id: 'p1',
+        path: projectPath,
+      });
+      await startHost();
+      const handler = (ipcMain.handle as jest.Mock).mock.calls.find(
+        ([channel]) => channel === 'project:extractProfileEnvVars',
+      )?.[1];
+
+      await expect(handler({}, { projectId: 'p1' })).resolves.toEqual(names);
+      expect(ProjectsService.getProject).toHaveBeenCalledWith('p1');
+
+      ProjectsService.getProject.mockResolvedValue(undefined);
+      await expect(handler({}, { projectId: 'gone' })).rejects.toThrow(
+        'Project not found',
+      );
+    });
+
+    it('tells other extensions the same, by project folder', async () => {
+      const host = await startHost();
+      const dbt = host.getExports<DbtMainExports>('rosetta.dbt');
+
+      // No profiles.yml yet: nothing to ask the user for.
+      await expect(dbt?.getProfileEnvVars(projectPath)).resolves.toEqual([]);
+      write('profiles.yml', profiles);
+      await expect(dbt?.getProfileEnvVars(projectPath)).resolves.toEqual(names);
+    });
+  });
+
+  it('lets another extension take part in dbt projects, until it stops', async () => {
+    const host = await startHost();
+    const dbt = host.getExports<DbtMainExports>('rosetta.dbt');
+    const participant = { scaffold: jest.fn() };
+
+    const added = dbt?.addProjectParticipant(participant);
+    expect(listProjectParticipants()).toEqual([participant]);
+
+    added?.dispose();
+    expect(listProjectParticipants()).toEqual([]);
   });
 
   describe('the open file as context for the assistant', () => {

@@ -13,6 +13,7 @@ import {
 } from '../../types/backend';
 import SettingsService from './settings.service';
 import ConnectorsService from './connectors.service';
+import ProjectTypesService from './projectTypes.service';
 
 // Convert an absolute or relative file path to a git-friendly relative path.
 // Git's index always stores paths with forward slashes regardless of OS, and
@@ -811,26 +812,25 @@ export default class GitService {
         }
       }
 
-      const dbtProjectPath = await this.findDbtProjectPath(destinationPath);
-      const projectPath = dbtProjectPath || destinationPath;
-
-      const connections =
-        await ConnectorsService.parseProjectConnectionFiles(projectPath);
+      // What the repository holds: the project type that recognizes it says
+      // where the project is in it and which connection its own files name
+      // (for dbt: dbt_project.yml and profiles.yml).
+      const cloned = await ProjectTypesService.readCloned(destinationPath);
+      const projectPath = cloned?.root ?? destinationPath;
 
       let connectionId: string | undefined;
 
       // Only configure connection if connection files were found
-      if (connections.connectionInput) {
+      if (cloned?.connectionInput) {
         connectionId = await ConnectorsService.configureConnection({
-          connection: connections.connectionInput,
+          connection: cloned.connectionInput,
         });
       }
 
       return {
-        path: projectPath, // Use the dbt project path instead of destination path
+        path: projectPath, // The project's own folder, not the repository's
         name: repoName,
-        dbtConnection: connections.dbtConnection,
-        rosettaConnection: connections.rosettaConnection,
+        ...(cloned?.fields ?? {}),
         connectionId,
       };
     } catch (err: any) {
@@ -853,46 +853,6 @@ export default class GitService {
       if (isAuthError(err)) throw new AuthError();
       throw new Error(`Clone failed: ${err.message}`);
     }
-  }
-
-  // Helper function to recursively find dbt_project.yml
-  async findDbtProjectPath(rootPath: string): Promise<string | null> {
-    async function searchRecursively(
-      currentPath: string,
-    ): Promise<string | null> {
-      try {
-        const entries = fs.readdirSync(currentPath, { withFileTypes: true });
-
-        // Check if dbt_project.yml exists in current directory
-        const hasDbtProject = entries.some(
-          (entry) => entry.isFile() && entry.name === 'dbt_project.yml',
-        );
-
-        if (hasDbtProject) {
-          return currentPath;
-        }
-
-        // Search in subdirectories
-        // eslint-disable-next-line no-restricted-syntax
-        for (const entry of entries) {
-          if (entry.isDirectory() && !entry.name.startsWith('.')) {
-            const subdirPath = path.join(currentPath, entry.name);
-            // eslint-disable-next-line no-await-in-loop
-            const result = await searchRecursively(subdirPath);
-            if (result) {
-              return result;
-            }
-          }
-        }
-
-        return null;
-      } catch (error) {
-        // Handle permission errors or other issues
-        return null;
-      }
-    }
-
-    return searchRecursively(rootPath);
   }
 
   async getDiffForFile(repoPath: string, filePath: string) {

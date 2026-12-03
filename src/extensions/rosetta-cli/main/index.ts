@@ -7,6 +7,17 @@ import { runInstallTask } from '../../../extensionApi/studioMain/installTask';
 import { SettingsService } from '../../../extensionApi/studioMain/services';
 import type { RosettaCliMainExports } from '../../../extensionApi/rosettaCli';
 import RosettaCliService from './rosettaCli.service';
+import {
+  DBT_EXTENSION_ID,
+  type DbtMainExports,
+} from '../../../extensionApi/dbt';
+import type { Project } from '../../../extensionApi/studioMain/types';
+import { mainConfParticipant } from './project/mainConfParticipant';
+import {
+  extractSchemaFromModelYaml,
+  mirrorSavedModel,
+  postRosettaDBTCopy,
+} from './project/rosettaModels';
 
 /**
  * Main-process half of the Rosetta CLI extension: the Rosetta CLI Studio
@@ -59,6 +70,26 @@ const activate = (api: ExtensionMainApi): RosettaCliMainExports => {
     'rosetta',
     async () => (await SettingsService.loadSettings()).rosettaPath || undefined,
   );
+
+  // dbt projects have a `rosetta/main.conf` that tells the CLI how to reach
+  // the project's database: kept next to the project's profiles.yml.
+  const dbt = api.extensions.getExports<DbtMainExports>(DBT_EXTENSION_ID);
+  if (dbt)
+    api.subscriptions.push(dbt.addProjectParticipant(mainConfParticipant));
+
+  // What the CLI generated into a project: the schema it extracted and the
+  // dbt models, kept in step with the project's own models.
+  api.ipc.handle('project:postRosettaDBTCopy', async (_event, body: Project) =>
+    postRosettaDBTCopy(body),
+  );
+  api.ipc.handle(
+    'project:extractSchemaFromModelYaml',
+    async (_event, body: Project) => extractSchemaFromModelYaml(body),
+  );
+  api.workspace.onDidSaveFile(({ path: filePath, source }) => {
+    // Models the user saves; an agent writes through its own tools.
+    if (source === 'user') mirrorSavedModel(filePath).catch(() => undefined);
+  });
 
   // The CLI is unpacked in the user's home folder, outside Studio's data.
   api.factoryReset.addTargets(() => RosettaCliService.factoryResetTargets());

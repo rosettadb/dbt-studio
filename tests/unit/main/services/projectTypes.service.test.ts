@@ -17,22 +17,32 @@ const createDbtTemplateFolderStructure = jest.fn();
 const getConnectionById = jest.fn();
 const getInstance = jest.fn();
 
-jest.mock('../../../../src/main/services/projects.service', () => ({
-  __esModule: true,
-  default: {
+// The files of a dbt project are the dbt extension's, and its main.conf the
+// Rosetta CLI extension's; here only which helper runs when is under test.
+jest.mock(
+  '../../../../src/extensions/dbt/main/project/dbtProjectFiles',
+  () => ({
     findDbtProjectRoot: (...args: unknown[]) => findDbtProjectRoot(...args),
     copyDbtTemplateFiles: (...args: unknown[]) => copyDbtTemplateFiles(...args),
-    copyRosettaMainConf: (...args: unknown[]) => copyRosettaMainConf(...args),
     createDbtTemplateFolderStructure: (...args: unknown[]) =>
       createDbtTemplateFolderStructure(...args),
-  },
+  }),
+);
+jest.mock('../../../../src/extensions/dbt/main/project/dbtProfiles', () => ({
+  PartialUpdateError: class extends Error {},
 }));
+jest.mock('../../../../src/connections/registry.main', () => ({}));
+jest.mock(
+  '../../../../src/extensions/rosetta-cli/main/project/mainConf',
+  () => ({
+    MainConfUpdateError: Error,
+    copyRosettaMainConf: (...args: unknown[]) => copyRosettaMainConf(...args),
+  }),
+);
 jest.mock('../../../../src/main/services/connectors.service', () => ({
   __esModule: true,
   default: {
     getConnectionById: (...args: unknown[]) => getConnectionById(...args),
-    loadConfigurations: jest.fn(),
-    parseProjectConnectionFiles: jest.fn(),
   },
 }));
 jest.mock('../../../../src/main/services/duckLake.service', () => ({
@@ -56,8 +66,15 @@ import { dbtProjectTypeMain } from '../../../../src/extensions/dbt/main/dbtProje
 // eslint-disable-next-line import/first
 import { registerProjectTypeMain } from '../../../../src/main/services/projectTypeMains';
 
-// What a dbt project does reaches Studio the way the dbt extension adds it.
+// eslint-disable-next-line import/first
+import { addProjectParticipant } from '../../../../src/extensions/dbt/main/project/projectParticipants';
+// eslint-disable-next-line import/first
+import { mainConfParticipant } from '../../../../src/extensions/rosetta-cli/main/project/mainConfParticipant';
+
+// What a dbt project does reaches Studio the way the dbt extension adds it,
+// with the Rosetta CLI extension taking part in its files.
 registerProjectTypeMain('dbt', dbtProjectTypeMain);
+addProjectParticipant(mainConfParticipant);
 // eslint-disable-next-line import/first
 import {
   duckLakeInstanceConnectionId,
@@ -133,6 +150,39 @@ describe('detectType (clone and import)', () => {
       type: 'analytics',
       root: '/repos/notes',
     });
+  });
+});
+
+describe('a project type with no files of its own (Analytics)', () => {
+  const imported = {
+    projectPath: '/p/notes',
+    name: 'notes',
+    source: 'folder' as const,
+    hasConnection: false,
+  };
+
+  it('has nothing to update when its connection is edited', async () => {
+    await expect(
+      ProjectTypesService.onConnectionEdited(
+        { id: 'p1', name: 'notes', path: '/p/notes', type: 'analytics' } as any,
+        { type: 'postgres', name: 'pg' } as any,
+      ),
+    ).resolves.toEqual({ success: true, errors: [] });
+  });
+
+  it('imports any folder, under the name of the folder or repository', async () => {
+    await expect(
+      ProjectTypesService.inspectImported('analytics', '/p/notes'),
+    ).resolves.toEqual({ errors: [] });
+    await expect(
+      ProjectTypesService.nameForClone('analytics', '/p/notes', 'notes-repo'),
+    ).resolves.toBeUndefined();
+    await expect(
+      ProjectTypesService.prepareImported('analytics', imported),
+    ).resolves.toBeUndefined();
+    await expect(
+      ProjectTypesService.finishImported('analytics', imported),
+    ).resolves.toBeUndefined();
   });
 });
 
