@@ -11,6 +11,8 @@ import { dbtProjectType } from '../shared/dbtProjectType';
 import { registerJinjaSqlCompletions } from './languageIntelligence/jinjaSqlCompletions';
 import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtCompletions';
 import { lineagePanel } from './lineage/LineagePanel';
+import { dbtSqlFileView } from './run/DbtSqlFileView';
+import { runHistoryPanel } from './runHistory/RunHistoryPanel';
 import { DbtSettingsPage } from './settings/DbtSettingsPage';
 import { dbtSetupItem } from './setup/dbtSetupItem';
 import { DbtMonoIcon } from '../../../extensionApi/studio/dbtMonoIcon';
@@ -43,8 +45,14 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
   // The first questions of the setup wizard: which dbt to install.
   api.setup.addItem(dbtSetupItem);
 
+  // A .sql file of a dbt project is dbt SQL: Jinja, the Execute code
+  // lenses, the AI actions on a model and the model's run menu.
+  api.fileViews.add(dbtSqlFileView);
+
   // Between the shell (200) and the process panel (400).
   api.panels.add({ ...lineagePanel, order: 300 });
+  // Between the query results (500) and the cloud logs (700).
+  api.panels.add({ ...runHistoryPanel, order: 600 });
 
   // dbt in the autocomplete: ref(), source(), doc(), var(), env_var() and
   // macros in SQL and YAML, dbt.ref() and dbt.source() in Python models.

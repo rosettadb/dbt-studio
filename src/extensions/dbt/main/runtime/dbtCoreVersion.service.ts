@@ -6,7 +6,7 @@ import os from 'os';
 import yaml from 'js-yaml';
 import SettingsService from '../../../../extensionApi/studioMain/settingsService';
 import { ProjectsService } from '../../../../extensionApi/studioMain/projectsService';
-import {
+import type {
   DbtAdapterCapability,
   DbtAdapterCapabilityResponse,
   DbtAdapterCompatibility,
@@ -25,11 +25,13 @@ import {
   PythonPackageInstallVersionResponse,
   PythonPackageVersionListItem,
   PythonPackageVersionListResponse,
+} from '../../shared/dbtRuntimeTypes';
+import {
   DBT_ADAPTER_PACKAGES,
   getPackageInstallSource,
   getPipInstallRequirement,
   isSourceInstalledPackage,
-} from '../../../../extensionApi/studioMain/dbtTypes';
+} from '../../shared/dbtAdapterPackages';
 import { INSTALL_CANCELLED_MESSAGE } from '../../../../extensionApi/studioMain/installTasksShared';
 import {
   INSTALL_TIMEOUT_MS,

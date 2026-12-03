@@ -39,7 +39,6 @@ export * from './ducklakeShared';
 export { default as MainDatabaseService } from './mainDatabaseService';
 // Settings, installs, processes, windows
 export * from './adapters';
-export * from './dbtTypes';
 export * from './fileEvents';
 export * from './installTask';
 export * from './installTasksShared';

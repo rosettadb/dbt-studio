@@ -45,12 +45,15 @@ jest.mock('../../../src/renderer/services', () => ({
   },
 }));
 
-jest.mock('../../../src/renderer/services/dbtVersions.service', () => ({
-  listDbtCoreVersions: (options: unknown) => listDbtCoreVersions(options),
-  installPackageVersion: (request: unknown) => installPackageVersion(request),
-  installLatestPackage: (request: unknown) => installLatestPackage(request),
-  getInstalledDbtCore: () => getInstalledDbtCore(),
-}));
+jest.mock(
+  '../../../src/extensions/dbt/renderer/runtime/dbtVersions.service',
+  () => ({
+    listDbtCoreVersions: (options: unknown) => listDbtCoreVersions(options),
+    installPackageVersion: (request: unknown) => installPackageVersion(request),
+    installLatestPackage: (request: unknown) => installLatestPackage(request),
+    getInstalledDbtCore: () => getInstalledDbtCore(),
+  }),
+);
 
 jest.mock('../../../src/renderer/services/flowfile.service', () => ({
   flowfileInstall: () => flowfileInstall(),

@@ -13,9 +13,9 @@ import {
 } from '@mui/material';
 import React from 'react';
 import { toast } from 'react-toastify';
-import { projectsServices } from '../../../services';
-import { useUpdateProject } from '../../../controllers';
-import { Project } from '../../../../types/backend';
+import { projectsServices } from '../../../../../extensionApi/studio/services';
+import { useUpdateProject } from '../../../../../extensionApi/studio/controllers';
+import type { Project } from '../../../../../extensionApi/studio/types';
 
 type Props = {
   isOpen: boolean;

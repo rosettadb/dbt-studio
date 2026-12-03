@@ -139,9 +139,17 @@ describe('ChartsFileView', () => {
   });
 
   it('matches YAML in any charts folder', () => {
-    expect(chartsFileView.matches(tabFor('charts/a.yml'))).toBe(true);
-    expect(chartsFileView.matches(tabFor('models/charts/a.yml'))).toBe(true);
-    expect(chartsFileView.matches(tabFor('models/a.yml'))).toBe(false);
+    expect(
+      chartsFileView.matches(tabFor('charts/a.yml'), { project: {} as any }),
+    ).toBe(true);
+    expect(
+      chartsFileView.matches(tabFor('models/charts/a.yml'), {
+        project: {} as any,
+      }),
+    ).toBe(true);
+    expect(
+      chartsFileView.matches(tabFor('models/a.yml'), { project: {} as any }),
+    ).toBe(false);
   });
 
   it('renders the plain code view for a charts folder outside the root', () => {

@@ -3,31 +3,33 @@ import { toast } from 'react-toastify';
 import {
   envFieldValueFor,
   getConnectionUi,
-} from '../../connections/registry.renderer';
-import useCli from './useCli';
-import useSecureStorage from './useSecureStorage';
+} from '../../../../extensionApi/studio/connectionsRegistry';
+import { useCli } from '../../../../extensionApi/studio/cli';
+import {
+  useAppContext,
+  useSecureStorage,
+} from '../../../../extensionApi/studio/hooks';
 import {
   useApiKey,
   useGetConnections,
   useGetSettings,
-  useCheckProjectAdapterCompatibility,
   useSetConnectionEnvVariable,
-} from '../controllers';
-import {
-  Project,
-  DbtCommandType,
+} from '../../../../extensionApi/studio/controllers';
+import { SNOWFLAKE_REAUTH_MESSAGE } from '../../../../extensionApi/studio/types';
+import type {
   ConnectionInput,
-  SNOWFLAKE_REAUTH_MESSAGE,
-} from '../../types/backend';
-import { materializeSnowflakeToken } from '../services/connectors.service';
-import { useAppContext } from './index';
-import { extractCliErrorDetails } from '../utils/dbtCommandResult';
-import { useDbtRunHistory } from './useDbtRunHistory';
+  DbtCommandType,
+  Project,
+} from '../../../../extensionApi/studio/types';
+import { materializeSnowflakeToken } from '../../../../extensionApi/studio/connectorsService';
 import {
   DBT_RUNTIME_CHANGING_MESSAGE,
   isDbtRuntimeChangeTask,
-} from '../../shared/installTasks';
-import { TaskManagerContext } from '../context/TaskManagerProvider';
+} from '../../../../extensionApi/studio/installTasks';
+import { TaskManagerContext } from '../../../../extensionApi/studio/taskManager';
+import { useCheckProjectAdapterCompatibility } from '../runtime/dbtVersions.controller';
+import { useDbtRunHistory } from '../runHistory/useDbtRunHistory';
+import { extractCliErrorDetails } from './dbtCommandResult';
 
 interface UseDbtReturn {
   run: (project: Project, path?: string) => Promise<void>;

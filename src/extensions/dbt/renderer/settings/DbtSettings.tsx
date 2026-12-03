@@ -44,7 +44,7 @@ import type {
   DbtVersionListResponse,
   PythonPackageInstallVersionResponse,
   PythonPackageVersionListResponse,
-} from '../../../../extensionApi/studio/dbtTypes';
+} from '../../shared/dbtRuntimeTypes';
 import type {
   SettingsType,
   TaskRecord,
@@ -61,10 +61,12 @@ import {
   useListPackageVersions,
   usePlanDbtVersionChange,
   useUninstallPackage,
+} from '../runtime/dbtVersions.controller';
+import {
   DBT_ADAPTER_PACKAGES,
   DBT_ADAPTER_PACKAGE_DESCRIPTIONS,
   getPackageInstallSource,
-} from '../../../../extensionApi/studio/dbtTypes';
+} from '../../shared/dbtAdapterPackages';
 import { useInstallPython } from '../../../../extensionApi/studio/controllers';
 import { ConfirmationModal } from '../../../../extensionApi/studio/modals';
 import {

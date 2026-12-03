@@ -2,25 +2,29 @@ import React, { useState } from 'react';
 import { DirectionsRun } from '@mui/icons-material';
 
 import { toast } from 'react-toastify';
-import { SplitButton } from '../splitButton';
-import { Project } from '../../../types/backend';
-import { icons } from '../../../../assets/icons';
-import { Icon } from '../icon';
-import { extractModelNameFromPath } from '../../helpers/utils';
-import { CompileModal } from '../modals/CompileModal';
-import { MiniSqlEditorModal } from '../modals/MiniSqlEditorModal';
-import { PushToCloudModal } from '../modals';
-import useDbt from '../../hooks/useDbt';
-import { useAppContext } from '../../hooks';
-import { useGetSettings } from '../../controllers';
-import { useQueryResults } from '../../context/QueryResultsProvider';
+import { SplitButton } from '../../../../extensionApi/studio/splitButton';
+import { icons } from '../../../../extensionApi/studio/icons';
+import { Icon } from '../../../../extensionApi/studio/icon';
+import { utils } from '../../../../extensionApi/studio/helpers';
+import { PushToCloudModal } from '../../../../extensionApi/studio/modals';
+import { useAppContext } from '../../../../extensionApi/studio/hooks';
+import { useGetSettings } from '../../../../extensionApi/studio/controllers';
+import { useQueryResults } from '../../../../extensionApi/studio/queryResults';
 import {
   queryData,
   getConnectionById,
-} from '../../services/connectors.service';
-import type { PreviewResult } from '../../../types/frontend';
-import type { DbtCommandType } from '../../../types/backend';
-import { usePaletteCommand } from '../commandPalette/commands';
+} from '../../../../extensionApi/studio/connectorsService';
+import type {
+  DbtCommandType,
+  PreviewResult,
+  Project,
+} from '../../../../extensionApi/studio/types';
+import { usePaletteCommand } from '../../../../extensionApi/studio/commands';
+import { CompileModal } from './CompileModal';
+import { MiniSqlEditorModal } from './MiniSqlEditorModal';
+import useDbt from './useDbt';
+
+const { extractModelNameFromPath } = utils;
 
 interface ModelSplitButtonProps {
   modelPath: string;

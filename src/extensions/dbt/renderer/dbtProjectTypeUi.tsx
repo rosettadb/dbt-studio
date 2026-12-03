@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ProjectTypeUi } from '../../../extensionApi/renderer';
-import { ProjectDbtSplitButton } from '../../../extensionApi/studio/dbtRunMenu';
+import { ProjectDbtSplitButton } from './run/ProjectDbtSplitButton';
 import { icons } from '../../../extensionApi/studio/icons';
 import type { Project } from '../../../extensionApi/studio/types';
 

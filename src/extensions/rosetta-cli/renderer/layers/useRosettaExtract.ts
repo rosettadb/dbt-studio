@@ -3,15 +3,16 @@ import { toast } from 'react-toastify';
 import {
   envFieldValueFor,
   getConnectionUi,
-} from '../../connections/registry.renderer';
-import { useCli, useSecureStorage } from './index';
+} from '../../../../extensionApi/studio/connectionsRegistry';
+import { useCli } from '../../../../extensionApi/studio/cli';
+import { useSecureStorage } from '../../../../extensionApi/studio/hooks';
 import {
   useGetSettings,
   useSetConnectionEnvVariable,
   useGetConnections,
-} from '../controllers';
-import { Project } from '../../types/backend';
-import { path } from '../lib/path';
+} from '../../../../extensionApi/studio/controllers';
+import type { Project } from '../../../../extensionApi/studio/types';
+import { path } from '../../../../extensionApi/studio/path';
 
 const useRosettaExtract = () => {
   const {

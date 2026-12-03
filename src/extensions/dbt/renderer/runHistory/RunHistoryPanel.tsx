@@ -1,8 +1,11 @@
 import React from 'react';
-import { DbtRunHistoryPanel } from '../../dbtRunHistory';
-import { useAppContext } from '../../../hooks';
-import type { TerminalPanelContext, TerminalPanelDefinition } from './types';
-import { projectTypeOf } from '../../../../shared/projectTypes';
+import { DbtRunHistoryPanel } from './DbtRunHistoryPanel';
+import { useAppContext } from '../../../../extensionApi/studio/hooks';
+import type {
+  TerminalPanelContext,
+  TerminalPanelDefinition,
+} from '../../../../extensionApi/renderer';
+import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 
 const RunHistoryPanel: React.FC<TerminalPanelContext> = ({ project }) => {
   const { openChatWithMessage } = useAppContext();

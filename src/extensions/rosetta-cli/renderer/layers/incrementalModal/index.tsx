@@ -15,11 +15,17 @@ import {
 } from '@mui/material';
 import React from 'react';
 import { toast } from 'react-toastify';
-import { projectsServices } from '../../../services';
-import { useUpdateProject } from '../../../controllers';
-import { FileNode, Project } from '../../../../types/backend';
-import { SelectableFileTree } from '../../selectableFileTree';
-import { path as nodePath, splitSegments } from '../../../lib/path';
+import { projectsServices } from '../../../../../extensionApi/studio/services';
+import { useUpdateProject } from '../../../../../extensionApi/studio/controllers';
+import type {
+  FileNode,
+  Project,
+} from '../../../../../extensionApi/studio/types';
+import { SelectableFileTree } from '../../../../../extensionApi/studio/selectableFileTree';
+import {
+  path as nodePath,
+  splitSegments,
+} from '../../../../../extensionApi/studio/path';
 
 type Props = {
   isOpen: boolean;
@@ -29,7 +35,7 @@ type Props = {
   project: Project;
 };
 
-export const StagingModal: React.FC<Props> = ({
+export const IncrementalModal: React.FC<Props> = ({
   isOpen,
   onClose,
   processCallback,
@@ -37,7 +43,6 @@ export const StagingModal: React.FC<Props> = ({
   project,
 }) => {
   const [updatedPath, setUpdatedPath] = React.useState<string>(path);
-  const [loading, setLoading] = React.useState(false);
   const [selectAll, setSelectAll] = React.useState(false);
   const [selectedFiles, setSelectedFiles] = React.useState<Set<string>>(
     new Set(),
@@ -50,6 +55,7 @@ export const StagingModal: React.FC<Props> = ({
   const [restrictedDirectory, setRestrictedDirectory] = React.useState<
     string | null
   >(null);
+  const [loading, setLoading] = React.useState(false);
 
   const updateProject = useUpdateProject();
 
@@ -89,12 +95,14 @@ export const StagingModal: React.FC<Props> = ({
 
         const folderNode = findFolderNode(files);
         if (folderNode) {
-          // Get all YAML files in folder (only direct children)
+          // Get all SQL and YAML files in folder (only direct children)
           if (folderNode.children) {
             folderNode.children.forEach((child) => {
               if (
                 child.type === 'file' &&
-                (child.name.endsWith('.yaml') || child.name.endsWith('.yml'))
+                (child.name.endsWith('.sql') ||
+                  child.name.endsWith('.yaml') ||
+                  child.name.endsWith('.yml'))
               ) {
                 allFiles.push(child.path);
               }
@@ -107,8 +115,8 @@ export const StagingModal: React.FC<Props> = ({
     return allFiles;
   };
 
-  // Recursive function to get all YAML file paths from models directory only
-  const getAllYamlFilePaths = (
+  // Recursive function to get all SQL and YAML file paths from models directory only
+  const getAllTargetFilePaths = (
     node: FileNode,
     isInModelsDir: boolean = false,
   ): string[] => {
@@ -121,14 +129,16 @@ export const StagingModal: React.FC<Props> = ({
     if (
       node.type === 'file' &&
       shouldIncludeFiles &&
-      (node.name.endsWith('.yaml') || node.name.endsWith('.yml'))
+      (node.name.endsWith('.sql') ||
+        node.name.endsWith('.yaml') ||
+        node.name.endsWith('.yml'))
     ) {
       paths.push(node.path);
     }
 
     if (node.children) {
       node.children.forEach((child) => {
-        paths.push(...getAllYamlFilePaths(child, shouldIncludeFiles));
+        paths.push(...getAllTargetFilePaths(child, shouldIncludeFiles));
       });
     }
 
@@ -142,13 +152,13 @@ export const StagingModal: React.FC<Props> = ({
     setSelectAll(newSelectAll);
 
     if (newSelectAll) {
-      const allYamlFilePaths = getAllYamlFilePaths(files);
-      setSelectedFiles(new Set(allYamlFilePaths));
+      const allTargetFilePaths = getAllTargetFilePaths(files);
+      setSelectedFiles(new Set(allTargetFilePaths));
       // Clear folder selections when selecting all files
       setSelectedFolders(new Set());
       // Set restricted directory based on first file
-      if (allYamlFilePaths.length > 0) {
-        setRestrictedDirectory(getModelsSubdirectory(allYamlFilePaths[0]));
+      if (allTargetFilePaths.length > 0) {
+        setRestrictedDirectory(getModelsSubdirectory(allTargetFilePaths[0]));
       }
     } else {
       setSelectedFiles(new Set());
@@ -187,10 +197,10 @@ export const StagingModal: React.FC<Props> = ({
 
     setSelectedFiles(newSelectedFiles);
 
-    // Update selectAll state based on whether all YAML files are selected
+    // Update selectAll state based on whether all target files are selected
     if (files) {
-      const allYamlFilePaths = getAllYamlFilePaths(files);
-      const allSelected = allYamlFilePaths.every((_path) =>
+      const allTargetFilePaths = getAllTargetFilePaths(files);
+      const allSelected = allTargetFilePaths.every((_path) =>
         newSelectedFiles.has(_path),
       );
       setSelectAll(allSelected);
@@ -308,7 +318,7 @@ export const StagingModal: React.FC<Props> = ({
           }}
         >
           <Typography variant="h6" sx={{ fontWeight: 600 }}>
-            Rosetta DBT Staging
+            Rosetta DBT Incremental
           </Typography>
           <IconButton onClick={onClose} size="small">
             <CloseIcon />
@@ -320,7 +330,7 @@ export const StagingModal: React.FC<Props> = ({
         {/* File Selection Section */}
         <SelectableFileTree
           files={files}
-          mode="staging"
+          mode="incremental"
           selectAll={selectAll}
           selectedFiles={selectedFiles}
           selectedFolders={selectedFolders}
@@ -412,13 +422,13 @@ export const StagingModal: React.FC<Props> = ({
             try {
               await updateProject.mutateAsync({
                 ...project,
-                stagingDir: updatedPath,
+                incrementalDir: updatedPath,
               });
               await processCallback(updatedPath, allSelectedFiles);
             } catch (err) {
               // eslint-disable-next-line no-console
               console.error(err);
-              toast.error('Failed to generate staging layer');
+              toast.error('Failed to generate incremental layer');
               throw err;
             } finally {
               setLoading(false);
@@ -431,7 +441,7 @@ export const StagingModal: React.FC<Props> = ({
             px: 3,
           }}
         >
-          Generate Staging Models
+          Generate Incremental Models
         </Button>
       </DialogActions>
     </Dialog>

@@ -28,7 +28,7 @@ export const ActiveFileView: React.FC<Props> = ({ project, emptyState }) => {
   // Re-resolve when a view is added or removed (an extension switched on
   // or off) while a tab is open.
   useRegistry(fileViewRegistry);
-  const view = activeTab ? resolveFileView(activeTab) : null;
+  const view = activeTab ? resolveFileView(activeTab, { project }) : null;
   const View = view?.Component ?? null;
 
   return (

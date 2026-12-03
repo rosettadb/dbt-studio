@@ -14,8 +14,8 @@ import {
   PythonPackageInstallVersionResponse,
   PythonPackageVersionListRequest,
   PythonPackageVersionListResponse,
-} from '../../types/backend';
-import { client } from '../config/client';
+} from '../../shared/dbtRuntimeTypes';
+import { client } from '../../../../extensionApi/studio/ipcClient';
 
 export const listDbtCoreVersions = async (
   body: DbtVersionListOptions = {},

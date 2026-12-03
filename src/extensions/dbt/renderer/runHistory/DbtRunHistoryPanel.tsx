@@ -9,7 +9,7 @@ import {
   DialogTitle,
   Typography,
 } from '@mui/material';
-import { useDbtRunHistory } from '../../hooks/useDbtRunHistory';
+import { useDbtRunHistory } from './useDbtRunHistory';
 import { DbtRunHistoryToolbar } from './DbtRunHistoryToolbar';
 import { DbtRunHistoryRunRow } from './DbtRunHistoryRunRow';
 import { DbtRunHistoryFilterState } from './types';

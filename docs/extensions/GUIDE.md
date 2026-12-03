@@ -216,13 +216,15 @@ Decides which component shows an open file in the project editor.
 api.fileViews.add({
   id: 'my-csv',
   priority: 10,                              // higher wins; Studio's default views use 0
-  matches: (tab) => tab.path.endsWith('.csv'),
+  matches: (tab, { project }) => tab.path.endsWith('.csv'),
   Component: CsvView,                        // receives { tab, project, ...props }
   props: { compact: true },                  // your own props, passed through
 });
 ```
 
-`matches` gets the tab (`path`, `content`, `isModified`, ...). The first matching view by priority wins; the code editor is the fallback. The same component can be registered more than once with different `props`.
+`matches` gets the tab (`path`, `content`, `isModified`, ...) and the project the file is open in, so a view can take a kind of file only in its own kind of project. The first matching view by priority wins; the code editor is the fallback, so a file no view takes is shown as plain text. While an extension is off its views are gone and its files go to whichever view is next.
+
+A view that is "the code editor, plus something" renders `EditorTabs` (from `@rosetta/studio-api`) with its additions: `sqlLanguage` (the Monaco language of `.sql` files), `onExecuteQuery` / `onExecuteCte` (which switch on the Execute code lenses) and `extraActions` (buttons above the editor). The dbt extension's view of `.sql` files in dbt projects is built this way: `matches: (tab, { project }) => tab.path.endsWith('.sql') && projectTypeOf(project).capabilities.dbt`, with Jinja SQL, the lenses that run the compiled model, and the model's run menu (`src/extensions/dbt/renderer/run/DbtSqlFileView.tsx`). In a project without dbt the same file is plain SQL in the plain editor. The same component can be registered more than once with different `props`.
 
 ### 4.5 File tree rows and the project run menu
 
@@ -262,7 +264,15 @@ api.fileTree.addIcon({
 
 The first icon whose `when` accepts a file replaces the one Studio picks from the file name. Folders keep theirs.
 
-A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed). The run menu is the split button in the top bar of the project screen; today it is shown for dbt projects.
+A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed). The run menu is the split button in the top bar of the project screen; it belongs to the project type, and today dbt projects have one (the dbt extension's, with the dbt commands).
+
+More a run menu entry can say:
+
+- `order` below 0 puts it before the menu's own entries (the Rosetta layers come before the dbt commands); 0 and above after them.
+- `useIsBusy` is a React hook that returns true while what the entry started is still running. The menu button is disabled and shows progress meanwhile.
+- `command: { id, label }` also offers the entry in the command palette while the menu can be used.
+
+`src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` uses all three. A component that shows such a menu reads the entries with `useProjectMenuItems()`.
 
 To open a dialog from a row button or a menu entry, keep the "what should be open" state in a small store of your own and render the dialog from a contribution to `STUDIO_SLOTS.projectOverlays`.
 
@@ -732,9 +742,9 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 
 **Notebooks** (`src/extensions/notebooks/`) is the fourth: a sidebar entry, a screen that itself takes tabs from other extensions (`STUDIO_WORKSPACES.notebooks`), a Home card, and a main half with the notebook stores, environments and kernels, the AI agent of the Notebooks screen, and a `deactivate()` that stops every running kernel when Studio quits or the extension is switched off.
 
-**dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type, the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
+**dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type, running dbt commands (the project run menu, the model run menu, the dbt SQL view of `.sql` files with its Execute code lenses, run history), the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
 
-**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry.
+**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, and the Raw, Staging and Incremental layer entries of the project run menu with their dialogs.
 
 **dbt Charts** (`src/extensions/dbt-charts/`) needs the dbt extension and can be switched off. It holds the board view of files under `charts/`, the board server and its panel, the board icon in the file tree, and the chart tools of the project agent (a toolset for dbt projects). Its `deactivate()` stops the board server.
 
@@ -750,6 +760,8 @@ Where to look for a real example of each injection point:
 | A screen that takes tabs from others | `src/extensions/sql/renderer/SqlScreen.tsx` (`useWorkspaceTabs`) |
 | Slots, file tree buttons, project menu entries | `src/extensions/pipeline/renderer/index.ts` |
 | File handler | `src/extensions/pipeline/renderer/PipelineFileView.tsx` |
+| File handler for a kind of file in one kind of project, built on the code editor | `src/extensions/dbt/renderer/run/DbtSqlFileView.tsx` |
+| Run menu entries before the menu's own, with busy state and palette commands | `src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` |
 | Bottom panel, settings page, app provider, commands | `src/extensions/pipeline/renderer/index.ts` |
 | Home card with its own action | `src/extensions/analytics/renderer/contributions.tsx` (`onSelect`) |
 | Backend handlers | `src/extensions/sql/main/index.ts` |

@@ -1,7 +1,4 @@
-import {
-  DbtRunHistoryEntry,
-  DbtRunHistoryResult,
-} from '../../../types/dbtRunHistory';
+import { DbtRunHistoryEntry, DbtRunHistoryResult } from './dbtRunHistoryTypes';
 
 export const buildRunFailurePrompt = (entry: DbtRunHistoryEntry): string => {
   return `The following dbt command failed during execution:

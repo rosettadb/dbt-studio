@@ -5,10 +5,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import WarningIcon from '@mui/icons-material/Warning';
 import InfoIcon from '@mui/icons-material/Info';
-import {
-  DbtRunHistoryEntry,
-  DbtRunHistoryResult,
-} from '../../../types/dbtRunHistory';
+import { DbtRunHistoryEntry, DbtRunHistoryResult } from './dbtRunHistoryTypes';
 import { buildResultFailurePrompt } from './dbtRunHistoryPromptBuilders';
 
 interface Props {

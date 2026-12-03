@@ -17,4 +17,8 @@ registerFallbackFileView(codeFileView);
 
 export { fileViewRegistry, registerFileView, resolveFileView, listFileViews };
 export { ActiveFileView } from './ActiveFileView';
-export type { FileViewDefinition, FileViewProps } from './types';
+export type {
+  FileViewDefinition,
+  FileViewMatchContext,
+  FileViewProps,
+} from './types';

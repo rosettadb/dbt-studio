@@ -1,4 +1,4 @@
-import { extractCliErrorDetails } from '../../../src/renderer/utils/dbtCommandResult';
+import { extractCliErrorDetails } from '../../../src/extensions/dbt/renderer/run/dbtCommandResult';
 
 describe('dbt command result detection', () => {
   it('treats a nonzero process exit as a failure without relying on output', () => {

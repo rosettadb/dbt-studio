@@ -4,7 +4,6 @@ import type { Project } from '../../types/backend';
 import { extractModelNameFromPath } from '../helpers/utils';
 import { getConnectionById, queryData } from '../services/connectors.service';
 import type { ProjectQueryPreviewPayload } from '../components/projectQueryResults';
-import useDbt from './useDbt';
 import { buildCteQueryFromSqlText } from '../utils/sql/cteDetection';
 
 type LifecycleHandler = (payload: ProjectQueryPreviewPayload) => void;
@@ -17,7 +16,18 @@ type ExecuteProjectSqlParams = {
   querySql?: string;
   modelName?: string;
   label?: string;
+  /**
+   * Run the compiled model instead of `rawSql`. Needs `compile`.
+   */
   compileModel?: boolean;
+  /**
+   * Compiles a model to the SQL the database runs, when the file is not
+   * plain SQL (a dbt model: `compile` is the dbt extension's).
+   */
+  compile?: (
+    project: Project,
+    modelName: string,
+  ) => Promise<string | undefined>;
   cteName?: string;
   limit?: number;
 };
@@ -33,8 +43,6 @@ export const useProjectSqlExecution = ({
   onSuccess,
   onError,
 }: UseProjectSqlExecutionParams = {}) => {
-  const { compile: dbtCompileModel } = useDbt();
-
   const executeProjectSql = React.useCallback(
     async ({
       project,
@@ -44,6 +52,7 @@ export const useProjectSqlExecution = ({
       modelName: explicitModelName,
       label,
       compileModel = false,
+      compile,
       cteName,
       limit,
     }: ExecuteProjectSqlParams) => {
@@ -70,7 +79,10 @@ export const useProjectSqlExecution = ({
             throw new Error('Could not extract model name from path');
           }
 
-          const modelCompiledSql = await dbtCompileModel(project, modelName);
+          if (!compile) {
+            throw new Error('Nothing is available to compile this model');
+          }
+          const modelCompiledSql = await compile(project, modelName);
           if (!modelCompiledSql || modelCompiledSql.trim() === '') {
             throw new Error(
               'No compiled SQL returned. The model might not exist or be disabled.',
@@ -160,7 +172,7 @@ export const useProjectSqlExecution = ({
         return undefined;
       }
     },
-    [dbtCompileModel, onError, onStart, onSuccess],
+    [onError, onStart, onSuccess],
   );
 
   return { executeProjectSql };

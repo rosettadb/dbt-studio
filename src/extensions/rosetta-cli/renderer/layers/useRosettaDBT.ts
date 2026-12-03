@@ -3,17 +3,24 @@ import { toast } from 'react-toastify';
 import {
   envFieldValueFor,
   getConnectionUi,
-} from '../../connections/registry.renderer';
-import { useCli, useSecureStorage } from './index';
+} from '../../../../extensionApi/studio/connectionsRegistry';
+import { useCli } from '../../../../extensionApi/studio/cli';
+import { useSecureStorage } from '../../../../extensionApi/studio/hooks';
 import {
   useGetConnections,
   useGetSettings,
   useSetConnectionEnvVariable,
-} from '../controllers';
-import { Command, CommandType, Project } from '../../types/backend';
-import { projectsServices } from '../services';
-import { getOpenAIKey } from '../services/settings.services';
-import { compileCommand } from '../helpers/utils';
+} from '../../../../extensionApi/studio/controllers';
+import { CommandType } from '../../../../extensionApi/studio/types';
+import type { Command, Project } from '../../../../extensionApi/studio/types';
+import {
+  projectsServices,
+  settingsServices,
+} from '../../../../extensionApi/studio/services';
+import { utils } from '../../../../extensionApi/studio/helpers';
+
+const { getOpenAIKey } = settingsServices;
+const { compileCommand } = utils;
 
 const useRosettaDBT = (successCallback: () => Promise<void>) => {
   const { data: settings } = useGetSettings();

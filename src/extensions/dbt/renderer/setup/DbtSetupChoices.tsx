@@ -8,7 +8,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Check, InfoOutlined } from '@mui/icons-material';
-import { DBT_V2_BUILT_IN_ADAPTERS } from '../../../../extensionApi/studio/dbtTypes';
+import { DBT_V2_BUILT_IN_ADAPTERS } from '../../shared/dbtAdapterPackages';
 
 export type DbtLine = 'v1' | 'v2';
 

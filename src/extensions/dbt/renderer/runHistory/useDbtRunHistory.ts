@@ -3,7 +3,7 @@ import {
   DbtRunHistoryEntry,
   DbtRunHistoryResult,
   DbtRunHistoryStatus,
-} from '../../types/dbtRunHistory';
+} from './dbtRunHistoryTypes';
 
 const MAX_HISTORY = 50;
 const EVENT_NAME = 'dbt-run-history-changed';
@@ -195,7 +195,7 @@ export const useDbtRunHistory = (projectId?: string) => {
         try {
           // Dynamic import to avoid circular dependency at module init time
           const { getFileContent } = await import(
-            '../services/projects.service'
+            '../../../../extensionApi/studio/projectsService'
           );
           const rawContent = await getFileContent({ path: artifactPath });
           if (rawContent) {

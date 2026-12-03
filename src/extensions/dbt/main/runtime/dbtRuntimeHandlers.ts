@@ -4,7 +4,7 @@ import {
   DBT_V2_SWITCH_BLOCKS_ADAPTERS_MESSAGE,
   isDbtRuntimeSubject,
 } from '../../../../extensionApi/studioMain/installTasksShared';
-import { DBT_ADAPTER_PACKAGES } from '../../../../extensionApi/studioMain/dbtTypes';
+import { DBT_ADAPTER_PACKAGES } from '../../shared/dbtAdapterPackages';
 import { DbtCoreVersionService } from './dbtCoreVersion.service';
 import { getDbtExecutablePath } from './dbtExecutable';
 import { isDbtV2SwitchQueued } from './dbtInstallQueue';

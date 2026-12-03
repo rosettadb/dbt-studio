@@ -21,7 +21,7 @@ import {
 } from '@mui/material';
 import { Close, Download, ContentCopy } from '@mui/icons-material';
 import { toast } from 'react-toastify';
-import type { PreviewResult } from '../../../types/frontend';
+import type { PreviewResult } from '../../../../extensionApi/studio/types';
 
 // Type mapping for database field types
 const getReadableTypeName = (typeId: number | string): string => {

@@ -35,6 +35,7 @@ import type {
 } from '../connections/core/ui.renderer';
 import type {
   FileViewDefinition,
+  FileViewMatchContext,
   FileViewProps,
 } from '../renderer/components/fileViews/types';
 import type {
@@ -65,6 +66,7 @@ export type {
   FileWillSaveEvent,
   FileWillSaveParticipant,
   FileViewDefinition,
+  FileViewMatchContext,
   FileViewProps,
   TerminalPanelContext,
   TerminalPanelDefinition,
@@ -72,6 +74,7 @@ export type {
 };
 export {
   Slot,
+  useProjectMenuItems,
   useSlot,
   useWorkspaceTabs,
 } from '../extensionHost/renderer/contributions.renderer';
@@ -218,6 +221,11 @@ export interface ProjectMenuContext {
 /** An entry in the run menu of the project screen's top bar. */
 export interface ProjectMenuItem {
   id: string;
+  /**
+   * Position among the contributed entries. Entries with an order below 0
+   * come before the menu's own entries (the dbt commands of a dbt project),
+   * the others after them.
+   */
   order?: number;
   name: string;
   subTitle: string;
@@ -228,6 +236,17 @@ export interface ProjectMenuItem {
   cloudOnly?: boolean;
   dividerBefore?: boolean;
   onSelect: (context: ProjectMenuContext) => void;
+  /**
+   * A React hook: true while what this entry started is still running. The
+   * menu button is disabled and shows progress meanwhile, so nothing else
+   * is started on top of it.
+   */
+  useIsBusy?: () => boolean;
+  /**
+   * Also offers the entry in the command palette under this id and label,
+   * while the menu can be used.
+   */
+  command?: { id: string; label: string };
 }
 
 /**

@@ -1,9 +1,11 @@
 /** Types of Studio data that extensions read. */
-export { SNOWFLAKE_REAUTH_MESSAGE } from '../../types/backend';
+export { CommandType, SNOWFLAKE_REAUTH_MESSAGE } from '../../types/backend';
 export type {
+  Command,
   ConnectionInput,
   ConnectionModel,
   CustomError,
+  DbtCommandType,
   FileNode,
   GetQueryResultsRequest,
   InstallResult,
@@ -24,5 +26,6 @@ export type {
 export type { TaskRecord } from '../../types/ipc';
 export type {
   CompletionItem,
+  PreviewResult,
   SecureStorageAccount,
 } from '../../types/frontend';

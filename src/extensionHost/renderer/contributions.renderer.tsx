@@ -52,6 +52,13 @@ export const statusBarItems = createRegistry<StatusBarItem>({
   compare: byOrder,
 });
 
+/**
+ * The entries extensions added to the run menu of the project screen, for
+ * the component that shows that menu.
+ */
+export const useProjectMenuItems = (): ReadonlyArray<ProjectMenuItem> =>
+  useRegistry(projectMenuItems);
+
 const workspaceTabRegistries = new Map<string, Registry<WorkspaceTab>>();
 
 /** The tabs contributed to one screen, created the first time it is asked for. */

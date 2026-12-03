@@ -10,7 +10,7 @@ import WarningIcon from '@mui/icons-material/Warning';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 
-import { DbtRunHistoryEntry } from '../../../types/dbtRunHistory';
+import { DbtRunHistoryEntry } from './dbtRunHistoryTypes';
 import { DbtRunHistoryResultRow } from './DbtRunHistoryResultRow';
 import { buildRunFailurePrompt } from './dbtRunHistoryPromptBuilders';
 

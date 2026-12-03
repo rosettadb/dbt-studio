@@ -10,11 +10,22 @@ import { dbtRenderer } from '../../../src/extensions/dbt/renderer';
 import type { DbtRendererExports } from '../../../src/extensionApi/dbt';
 import { listTerminalPanels } from '../../../src/renderer/components/terminal/panels/registry';
 import {
+  registerFallbackFileView,
+  resolveFileView,
+} from '../../../src/renderer/components/fileViews/registry';
+import {
   pythonCodeSnippets,
   pythonItemsAt,
 } from '../../../src/renderer/lib/monaco/completions/pythonContributors';
 import { getProjectTypeUi } from '../../../src/renderer/components/projectTypes';
 import { listProjectTypes } from '../../../src/shared/projectTypes';
+
+// Studio's plain editor, which takes what no other view does.
+registerFallbackFileView({
+  id: 'plain',
+  matches: () => true,
+  Component: () => null,
+});
 
 // The extension under test adds the dbt project type itself.
 (global as any).removeDbtProjectType();
@@ -42,6 +53,33 @@ jest.mock('../../../src/extensions/dbt/renderer/setup/dbtSetupItem', () => ({
     install: () => null,
   },
 }));
+jest.mock('../../../src/extensions/dbt/renderer/run/DbtSqlFileView', () => {
+  // The real rule: .sql files, in projects with dbt.
+  const { projectTypeOf } = jest.requireActual(
+    '../../../src/shared/projectTypes',
+  );
+  return {
+    dbtSqlFileView: {
+      id: 'dbt-sql',
+      priority: 10,
+      matches: (tab: { path: string }, context: { project: any }) =>
+        tab.path.endsWith('.sql') &&
+        projectTypeOf(context.project).capabilities.dbt,
+      Component: () => null,
+    },
+  };
+});
+jest.mock(
+  '../../../src/extensions/dbt/renderer/runHistory/RunHistoryPanel',
+  () => ({
+    runHistoryPanel: {
+      id: 'runHistory',
+      label: 'RUN HISTORY',
+      useState: () => ({ visible: false }),
+      Component: () => null,
+    },
+  }),
+);
 jest.mock('../../../src/extensions/dbt/renderer/dbtProjectTypeUi', () => ({
   dbtProjectTypeUi: { Icon: () => null, TopMenuActions: () => null },
 }));
@@ -114,6 +152,25 @@ describe('dbt extension, UI half', () => {
       listTerminalPanels().find((panel) => panel.id === 'lineage'),
     ).toMatchObject({ order: 300 });
 
+    expect(
+      listTerminalPanels().find((panel) => panel.id === 'runHistory'),
+    ).toMatchObject({ order: 600 });
+
+    // A .sql file is dbt SQL in a dbt project, and nowhere else: there it
+    // goes to whichever view handles it, ending at the plain editor.
+    const sqlTab = { path: '/projects/shop/models/orders.sql' } as any;
+    const dbtProject = { project: { type: 'dbt' } as any };
+    expect(resolveFileView(sqlTab, dbtProject).id).toBe('dbt-sql');
+    // A project saved before project types existed is a dbt project.
+    expect(resolveFileView(sqlTab, { project: {} as any }).id).toBe('dbt-sql');
+    expect(
+      resolveFileView(sqlTab, { project: { type: 'analytics' } as any }).id,
+    ).toBe('plain');
+    expect(
+      resolveFileView({ path: '/projects/shop/README.md' } as any, dbtProject)
+        .id,
+    ).toBe('plain');
+
     // dbt in the Python autocomplete: model names inside dbt.ref(.
     await expect(
       pythonItemsAt({ lineUpToCursor: "df = dbt.ref('stg", range }),
@@ -138,6 +195,10 @@ describe('dbt extension, UI half', () => {
     await host.apply([description('disabled')]);
     expect(listProjectTypes().map((type) => type.id)).toEqual(['analytics']);
     expect(getProjectTypeUi('dbt').TopMenuActions).toBeUndefined();
+    expect(resolveFileView(sqlTab, dbtProject).id).toBe('plain');
+    expect(
+      listTerminalPanels().find((panel) => panel.id === 'runHistory'),
+    ).toBeUndefined();
     expect(settingsPages.get('dbt')).toBeUndefined();
     expect(setupItems.get('dbt')).toBeUndefined();
     expect(statusBarItems.get('dbt')).toBeUndefined();

@@ -1,40 +1,51 @@
 import React from 'react';
 import { PlayCircleOutline, StopCircleOutlined } from '@mui/icons-material';
 import { toast } from 'react-toastify';
-import { SplitButton } from '../splitButton';
-import { usePaletteCommands } from '../commandPalette/commands';
-import { icons } from '../../../../assets';
-import { Icon } from '../icon';
 import {
-  Command,
-  CommandType,
+  useProjectMenuItems,
+  type ProjectMenuItem,
+} from '../../../../extensionApi/renderer';
+import { SplitButton } from '../../../../extensionApi/studio/splitButton';
+import { usePaletteCommands } from '../../../../extensionApi/studio/commands';
+import { icons } from '../../../../extensionApi/studio/icons';
+import { Icon } from '../../../../extensionApi/studio/icon';
+import type {
   DbtCommandType,
   Project,
-} from '../../../types/backend';
-import { useAppContext, useDbt, useProcess, useRosettaDBT } from '../../hooks';
-import { useRefreshProjectFiles } from '../../hooks/useRefreshProjectFiles';
+} from '../../../../extensionApi/studio/types';
+import { useAppContext } from '../../../../extensionApi/studio/hooks';
+import { useProcess } from '../../../../extensionApi/studio/cli';
+import { useRefreshProjectFiles } from '../../../../extensionApi/studio/refreshProjectFiles';
 import {
-  useCloudActionStatus,
   useGetConnectionById,
   useGetSettings,
-} from '../../controllers';
-import { isTerminalActionStatus } from '../../../types/cloudAction';
-import {
-  StagingModal,
-  IncrementalModal,
-  RawLayerModal,
-  PushToCloudModal,
-} from '../modals';
-import { path } from '../../lib/path';
-import { projectMenuItems } from '../../../extensionHost/renderer/contributions.renderer';
-import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
+} from '../../../../extensionApi/studio/controllers';
+import { useCloudActionStatus } from '../../../../extensionApi/studio/cloudRunController';
+import { isTerminalActionStatus } from '../../../../extensionApi/studio/cloudAction';
+import { PushToCloudModal } from '../../../../extensionApi/studio/modals';
+import useDbt from './useDbt';
+
+// Reports whether a contributed entry is busy. One per entry, so each
+// entry's hook runs in a component of its own.
+const BusyProbe: React.FC<{
+  item: ProjectMenuItem & { useIsBusy: () => boolean };
+  onChange: (id: string, isBusy: boolean) => void;
+}> = ({ item, onChange }) => {
+  const isBusy = item.useIsBusy();
+  React.useEffect(() => {
+    onChange(item.id, isBusy);
+    return () => onChange(item.id, false);
+  }, [item.id, isBusy, onChange]);
+  return null;
+};
 
 interface ProjectDbtSplitButtonProps {
   project: Project;
 }
 
-// Project-level dbt / Rosetta actions, plus the entries extensions add to
-// this menu. Self-contained: it reads
+// Project-level dbt actions, plus the entries extensions add to this menu
+// (the Rosetta CLI extension adds the layer generation, the Pipelines
+// extension "Run Pipeline"). Self-contained: it reads
 // settings, environment and the project's connection itself, refreshes the
 // file tree through the shared query cache, and opens files through the tabs
 // store. Which bottom panel surfaces a run is decided by the panels
@@ -47,7 +58,6 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
   const { data: connection } = useGetConnectionById(project.connectionId);
   const refreshProjectFiles = useRefreshProjectFiles();
 
-  const rosettaPath = settings?.rosettaPath;
   const dbtPath = settings?.dbtPath;
   const isDbtConfigured = Boolean(dbtPath);
 
@@ -68,15 +78,6 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
   } = useDbt(refreshProjectFiles, (command) => {
     setRunInCloudModal(command);
   });
-  const { fn: rosettaDbt, isRunning: isRunningRosettaDbt } = useRosettaDBT(
-    async () => {
-      // Rosetta writes the generated layer a moment after the CLI returns.
-      await new Promise((resolve) => {
-        setTimeout(resolve, 2000);
-      });
-      await refreshProjectFiles();
-    },
-  );
   const { start, stop, isRunning } = useProcess();
   const isDbtV2 = !!settings?.dbtVersion?.startsWith('2.');
   const cloudV2Blocked = environment === 'cloud' && isDbtV2;
@@ -88,27 +89,20 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     !!lastCloudActionId &&
     !!cloudActionStatus?.status &&
     !isTerminalActionStatus(cloudActionStatus.status);
-  const [stagingPath, setStagingPath] = React.useState('');
-  const [rawPath, setRawPath] = React.useState('');
-  const [incrementalPath, setIncrementalPath] = React.useState('');
-  const [stagingModal, setStagingModal] = React.useState(false);
-  const [openRawLayerModal, setOpenRawLayerModal] = React.useState(false);
-  const [incrementalModal, setIncrementalModal] = React.useState(false);
   // Entries extensions added to this menu (for example "Run Pipeline").
-  const contributedItems = useRegistry(projectMenuItems);
-
-  React.useEffect(() => {
-    setRawPath(project.rawLayerDir || path.join(project.path, 'models', 'raw'));
-    setStagingPath(
-      project.stagingDir || path.join(project.path, 'models', 'staging'),
+  const contributedItems = useProjectMenuItems();
+  // Which of them are busy with something they started.
+  const [busyItems, setBusyItems] = React.useState<Record<string, boolean>>({});
+  const reportBusy = React.useCallback((id: string, isBusy: boolean) => {
+    setBusyItems((previous) =>
+      (previous[id] ?? false) === isBusy
+        ? previous
+        : { ...previous, [id]: isBusy },
     );
-    setIncrementalPath(
-      project.incrementalDir || path.join(project.path, 'models', 'enhanced'),
-    );
-  }, [project.path]);
+  }, []);
+  const isContributedBusy = Object.values(busyItems).some(Boolean);
 
-  // Define all menu items with environment restrictions
-  const allMenuItems: {
+  type MenuEntry = {
     name: string | React.ReactNode;
     onClick: () => void;
     leftIcon: React.ReactNode;
@@ -117,83 +111,35 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     cloudOnly?: boolean;
     dividerBefore?: boolean;
     hidden?: boolean;
-  }[] = [
-    // Rosetta Layer Generation Commands (Local Only)
-    {
-      name: 'Raw Layer',
-      onClick: () => {
-        if (!rosettaPath) {
-          toast.info('Please configure RosettaDB path in settings');
-          return;
-        }
-        setOpenRawLayerModal(true);
-      },
-      leftIcon: (
-        <img
-          src={icons.rosetta}
-          alt="Rosetta"
-          width={18}
-          height={18}
-          style={{
-            display: 'inline-block',
-            objectFit: 'contain',
-          }}
-        />
-      ),
-      subTitle: 'Generate dbt Raw Layer',
-      localOnly: true,
-    },
-    {
-      name: 'Staging Layer',
-      onClick: () => {
-        if (!rosettaPath) {
-          toast.info('Please configure RosettaDB path in settings');
-          return;
-        }
-        setStagingModal(true);
-      },
-      leftIcon: (
-        <img
-          src={icons.rosetta}
-          alt="Rosetta"
-          width={18}
-          height={18}
-          style={{
-            display: 'inline-block',
-            objectFit: 'contain',
-          }}
-        />
-      ),
-      subTitle: 'Generate dbt Staging Layer (runs extract first)',
-      localOnly: true,
-    },
-    {
-      name: 'Incremental/Enhanced Layer',
-      onClick: () => {
-        if (!rosettaPath) {
-          toast.info('Please configure RosettaDB path in settings');
-          return;
-        }
-        setIncrementalModal(true);
-      },
-      leftIcon: (
-        <img
-          src={icons.rosetta}
-          alt="Rosetta"
-          width={18}
-          height={18}
-          style={{
-            display: 'inline-block',
-            objectFit: 'contain',
-          }}
-        />
-      ),
-      subTitle: 'Generate dbt Incremental Layer',
-      localOnly: true,
-    },
+    // How the command palette offers the entry, when it does.
+    command?: { id: string; label: string };
+  };
+  const toMenuEntry = (item: ProjectMenuItem): MenuEntry => ({
+    name: item.name,
+    onClick: () => item.onSelect({ project, settings }),
+    leftIcon: <item.icon />,
+    subTitle: item.subTitle,
+    localOnly: item.localOnly ?? false,
+    cloudOnly: item.cloudOnly,
+    dividerBefore: item.dividerBefore,
+    command: item.command,
+  });
+  // The dbt commands the palette offers, as "dbt: <name> project".
+  const dbtCommand = (name: string) => ({
+    id: `dbt.project.${name.toLowerCase().replace(/\s+/g, '-')}`,
+    label: `dbt: ${name} project`,
+  });
+
+  // Define all menu items with environment restrictions
+  const allMenuItems: MenuEntry[] = [
+    // Entries placed before the dbt commands (the Rosetta layers)
+    ...contributedItems
+      .filter((item) => (item.order ?? 0) < 0)
+      .map(toMenuEntry),
     // Production DBT Commands (Available in both environments)
     {
       name: 'Run',
+      command: dbtCommand('Run'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -207,6 +153,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Test',
+      command: dbtCommand('Test'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -220,6 +167,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Build',
+      command: dbtCommand('Build'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -233,6 +181,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Compile',
+      command: dbtCommand('Compile'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -246,6 +195,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Debug',
+      command: dbtCommand('Debug'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -259,6 +209,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Generate Docs',
+      command: dbtCommand('Generate Docs'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -314,6 +265,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Deps',
+      command: dbtCommand('Deps'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -327,6 +279,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     },
     {
       name: 'Seed',
+      command: dbtCommand('Seed'),
       onClick: () => {
         if (!isDbtConfigured) {
           toast.info('Please configure dbt path in settings');
@@ -338,19 +291,13 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       subTitle: 'Seed the dbt project',
       localOnly: false,
     },
-    ...contributedItems.map((item) => ({
-      name: item.name,
-      onClick: () => item.onSelect({ project, settings }),
-      leftIcon: <item.icon />,
-      subTitle: item.subTitle,
-      localOnly: item.localOnly ?? false,
-      cloudOnly: item.cloudOnly,
-      dividerBefore: item.dividerBefore,
-    })),
+    ...contributedItems
+      .filter((item) => (item.order ?? 0) >= 0)
+      .map(toMenuEntry),
   ];
 
   // Filter menu items based on environment
-  // In cloud mode: hide Rosetta layer generation and local development tools
+  // In cloud mode: hide the entries that only work on this machine
   // In local mode: show all items
   const filteredMenuItems = allMenuItems.filter((item) => {
     if (item.hidden) {
@@ -363,45 +310,10 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
   });
 
   usePaletteCommands(
-    filteredMenuItems
-      .filter(
-        (item): item is typeof item & { name: string } =>
-          typeof item.name === 'string',
-      )
-      .filter((item) =>
-        [
-          'Run',
-          'Test',
-          'Build',
-          'Compile',
-          'Debug',
-          'Generate Docs',
-          'Deps',
-          'Seed',
-          'Raw Layer',
-          'Staging Layer',
-          'Incremental/Enhanced Layer',
-        ].includes(item.name),
-      )
-      .map((item) => {
-        const isRosettaLayer =
-          item.name === 'Raw Layer' ||
-          item.name === 'Staging Layer' ||
-          item.name === 'Incremental/Enhanced Layer';
-        return {
-          id: isRosettaLayer
-            ? `rosetta.layer.${item.name.toLowerCase().replace(/[^a-z]+/g, '-')}`
-            : `dbt.project.${item.name.toLowerCase().replace(/\s+/g, '-')}`,
-          label: isRosettaLayer
-            ? `Rosetta: Generate ${item.name}`
-            : `dbt: ${item.name} project`,
-          run: item.onClick,
-        };
-      }),
-    !isRunningDbt &&
-      !isRunningRosettaDbt &&
-      !isCloudRunActive &&
-      !cloudV2Blocked,
+    filteredMenuItems.flatMap((item) =>
+      item.command ? [{ ...item.command, run: item.onClick }] : [],
+    ),
+    !isRunningDbt && !isContributedBusy && !isCloudRunActive && !cloudV2Blocked,
   );
 
   let projectTooltipTitle = '';
@@ -421,11 +333,11 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
         tooltipTitle={projectTooltipTitle}
         disabled={
           isRunningDbt ||
-          isRunningRosettaDbt ||
+          isContributedBusy ||
           isCloudRunActive ||
           cloudV2Blocked
         }
-        isLoading={isRunningDbt || isRunningRosettaDbt || isCloudRunActive}
+        isLoading={isRunningDbt || isContributedBusy || isCloudRunActive}
         leftIcon={<PlayCircleOutline />}
         height={24}
         menuItems={filteredMenuItems.map((item) => {
@@ -434,6 +346,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
             localOnly: _l,
             cloudOnly: _c,
             hidden: _h,
+            command: _p,
             ...menuItem
           } = item;
           /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -441,78 +354,14 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
           return menuItem;
         })}
       />
-      {openRawLayerModal && project?.path && (
-        <RawLayerModal
-          isOpen={openRawLayerModal}
-          onClose={() => setOpenRawLayerModal(false)}
-          path={rawPath}
-          project={project}
-          processCallback={async (updatedPath) => {
-            try {
-              await rosettaDbt(project, {
-                command: 'extract',
-                commandType: CommandType.DBTNext,
-                arguments: new Map([['-o', updatedPath]]),
-              } as Command);
-            } finally {
-              setOpenRawLayerModal(false);
-            }
-          }}
-        />
-      )}
-      {stagingModal && project?.path && (
-        <StagingModal
-          isOpen={stagingModal}
-          onClose={() => setStagingModal(false)}
-          path={stagingPath}
-          project={project}
-          processCallback={async (updatedPath, selectedFiles) => {
-            const args = new Map([['-o', updatedPath]]);
-            if (selectedFiles.length > 0) {
-              let command = '';
-              selectedFiles.forEach((file) => {
-                command += `-i "${file}" `;
-              });
-              args.set(' ', command);
-            }
-            try {
-              await rosettaDbt(project, {
-                command: 'staging',
-                commandType: CommandType.DBTNext,
-                arguments: args,
-              } as Command);
-            } finally {
-              setStagingModal(false);
-            }
-          }}
-        />
-      )}
-      {incrementalModal && project?.path && (
-        <IncrementalModal
-          isOpen={incrementalModal}
-          onClose={() => setIncrementalModal(false)}
-          path={incrementalPath}
-          project={project}
-          processCallback={async (updatedPath, selectedFiles) => {
-            const args = new Map([['-o', updatedPath]]);
-            if (selectedFiles.length > 0) {
-              let command = '';
-              selectedFiles.forEach((file) => {
-                command += `-i "${file}" `;
-              });
-              args.set(' ', command);
-            }
-            try {
-              await rosettaDbt(project, {
-                commandType: CommandType.DBTNext,
-                command: 'incremental',
-                arguments: args,
-              } as Command);
-            } finally {
-              setIncrementalModal(false);
-            }
-          }}
-        />
+      {contributedItems.map((item) =>
+        item.useIsBusy ? (
+          <BusyProbe
+            key={item.id}
+            item={item as ProjectMenuItem & { useIsBusy: () => boolean }}
+            onChange={reportBusy}
+          />
+        ) : null,
       )}
       {runInCloudModal && (
         <PushToCloudModal

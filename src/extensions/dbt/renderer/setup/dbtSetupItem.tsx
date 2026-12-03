@@ -7,8 +7,8 @@ import { DbtMonoIcon } from '../../../../extensionApi/studio/dbtMonoIcon';
 import {
   DBT_ADAPTER_PACKAGES,
   DBT_ADAPTER_PACKAGE_DESCRIPTIONS,
-  dbtVersionsService,
-} from '../../../../extensionApi/studio/dbtTypes';
+} from '../../shared/dbtAdapterPackages';
+import * as dbtVersionsService from '../runtime/dbtVersions.service';
 import { settingsServices } from '../../../../extensionApi/studio/services';
 import {
   DBT_LINE_LABELS,

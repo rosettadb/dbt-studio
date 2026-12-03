@@ -15,8 +15,8 @@ import {
   PythonPackageInstallVersionResponse,
   PythonPackageVersionListRequest,
   PythonPackageVersionListResponse,
-} from '../../types/backend';
-import * as dbtVersionsService from '../services/dbtVersions.service';
+} from '../../shared/dbtRuntimeTypes';
+import * as dbtVersionsService from './dbtVersions.service';
 
 export const useListDbtCoreVersions = (): ((
   options?: DbtVersionListOptions,
