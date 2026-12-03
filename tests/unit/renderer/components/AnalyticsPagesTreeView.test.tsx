@@ -1,10 +1,10 @@
 /**
- * AnalyticsPagesTreeView — the Build Static Site button is disabled while the
- * connection has no pages (issue #544).
+ * AnalyticsPagesTreeView — the Pages group, and the Build Static Site button,
+ * which is disabled while the connection has no pages (issue #544).
  */
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 import { AnalyticsPagesTreeView } from '../../../../src/extensions/analytics/renderer/AnalyticsPagesTreeView';
@@ -44,7 +44,11 @@ jest.mock(
 
 jest.mock(
   '../../../../src/extensions/analytics/renderer/AnalyticsPageItem',
-  () => ({ AnalyticsPageItem: () => null }),
+  () => ({
+    AnalyticsPageItem: ({ node }: any) => <li>{node.label}</li>,
+    expandableItemIds: () => [],
+    pageItemId: (id: string) => `page:${id}`,
+  }),
 );
 
 const theme = createTheme();
@@ -92,5 +96,45 @@ describe('AnalyticsPagesTreeView build button', () => {
     renderTreeView();
 
     expect(buildButton()).toBeEnabled();
+  });
+});
+
+describe('AnalyticsPagesTreeView Pages group', () => {
+  it('lists the pages under a Pages root that folds like the Data tree', async () => {
+    mockUseGetAnalyticsPages.mockReturnValue({
+      data: [page],
+      isLoading: false,
+    });
+    renderTreeView();
+
+    const root = screen.getByText('Pages').closest('[role="treeitem"]');
+    expect(root).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Test Page')).toBeVisible();
+
+    fireEvent.click(screen.getByText('Pages'));
+    expect(root).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() =>
+      expect(screen.queryByText('Test Page')).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText('Pages'));
+    expect(await screen.findByText('Test Page')).toBeVisible();
+
+    // The root's own buttons don't fold it
+    fireEvent.click(screen.getByRole('button', { name: 'Create Page' }));
+    expect(root).toHaveAttribute('aria-expanded', 'true');
+    // Examples stay below, whatever the Pages tree does
+    expect(screen.getByTestId('analytics-examples')).toBeInTheDocument();
+  });
+
+  it('says how to start when there are no pages', () => {
+    mockUseGetAnalyticsPages.mockReturnValue({ data: [], isLoading: false });
+    renderTreeView();
+
+    expect(
+      screen.getByText(
+        'No analytics pages yet. Click + to create your first dashboard.',
+      ),
+    ).toBeVisible();
   });
 });

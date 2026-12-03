@@ -240,6 +240,13 @@ export async function testDuckDBConnection(
   }
 }
 
+// @duckdb/node-api returns dates, times, intervals, decimals, lists, structs
+// and the like as value objects. Their toString() gives the text the DuckDB
+// CLI prints, e.g. "2025-01-01 00:44:00". Numbers, bigints, strings,
+// booleans and null are passed through unchanged.
+export const toDisplayValue = (value: unknown): unknown =>
+  value !== null && typeof value === 'object' ? String(value) : value;
+
 export const executeDuckDBQuery = async (
   config: DuckDBConnection,
   query: string,
@@ -299,19 +306,21 @@ export const executeDuckDBQuery = async (
 
     const result = await connection.run(query);
     const rows = await result.getRows();
-    const columns = await result.columnNamesAndTypesJson();
+    const columnNames: string[] = result.columnNames();
+    const columnTypes: any[] = result.columnTypes();
 
-    const fields: { name: string; type: number }[] = columns.columnNames.map(
-      (name: string, index: number) => ({
+    // Type names as DuckDB prints them, e.g. TIMESTAMP or DECIMAL(10,2)
+    const fields: { name: string; type: string }[] = columnNames.map(
+      (name, index) => ({
         name,
-        type: columns.columnTypes[index]?.typeId || -1,
+        type: columnTypes[index]?.toString() ?? 'UNKNOWN',
       }),
     );
 
     const mappedRows = rows.map((row: any[]) => {
       const r: any = {};
       fields.forEach((field, index) => {
-        r[field.name] = row[index];
+        r[field.name] = toDisplayValue(row[index]);
       });
       return r;
     });

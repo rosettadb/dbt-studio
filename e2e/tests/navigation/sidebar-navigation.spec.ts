@@ -86,6 +86,29 @@ test.describe('Sidebar Navigation', () => {
     await nav.expectActiveItem('sql');
   });
 
+  test('should open Analytics, with no Analytics tab in the SQL editor', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+
+    await nav.goToAnalytics();
+
+    await expect(
+      mainWindow.locator('[data-testid="analytics-connection-select"]'),
+    ).toBeVisible();
+    await expect(mainWindow.getByTestId('analytics-gallery')).toBeVisible();
+    await nav.expectActiveItem('analytics');
+
+    await nav.goToSqlEditor();
+    await expect(
+      mainWindow.locator('[data-testid="sql-connection-select"]'),
+    ).toBeVisible();
+    await expect(
+      mainWindow.getByRole('tab', { name: 'Analytics' }),
+    ).toBeHidden();
+  });
+
   test('should list connections in the SQL editor picker and open the full list', async ({
     electronApp,
   }) => {

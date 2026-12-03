@@ -47,6 +47,7 @@ import {
   useSchemaForConnection,
   useMonacoAutocomplete,
 } from '../../../extensionApi/studio/hooks';
+import { useSchemaObjectDrop } from '../../../extensionApi/studio/schemaObjectDrop';
 import { executeAnalyticsQuery } from './utils/analyticsQueryEngine';
 import { AnalyticsPreview } from './AnalyticsPreview';
 import {
@@ -60,6 +61,7 @@ import {
   getExamplePage,
   requestOpenAnalyticsPage,
 } from './bi/examples';
+import { DuplicateExampleNoticeDialog } from './bi/examples/DuplicateExampleNoticeDialog';
 import { AnalyticsPreviewErrorBoundary } from './AnalyticsPreviewErrorBoundary';
 import {
   AnalyticsEditorResultsSummary,
@@ -168,6 +170,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     [number | string, number | string]
   >(['50%', '50%']);
   const [editorCollapsed, setEditorCollapsed] = useState(false);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
 
   // ── Query execution + inputs (Plan 97 page runtime) ────────────────────
   const executeQuery = useCallback<QueryExecutor>(
@@ -226,6 +229,17 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   const hoverProviderRef = useRef<monaco.IDisposable | null>(null);
   const markdownContentRef = useRef('');
   const runAllQueriesRef = useRef<() => Promise<void>>(async () => undefined);
+
+  // Tables and columns dragged from the Data tab drop in as their names, or
+  // with Shift as a SELECT (see useSchemaObjectDrop). Monaco's own drop would
+  // insert the dragged text as is. Example pages are read-only. The SELECT has
+  // no `;`: the query engine wraps each sql block in a subquery.
+  const editorBoxRef = useRef<HTMLDivElement>(null);
+  const getEditor = useCallback(() => editorRef.current, []);
+  useSchemaObjectDrop(editorBoxRef, getEditor, {
+    enabled: !editorCollapsed && !example,
+    omitStatementTerminator: true,
+  });
 
   // ── Schema for SQL autocomplete ───────────────────────────────────────
   const { data: schemaData } = useSchemaForConnection(connectionId);
@@ -363,6 +377,11 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // ── Examples: copy into the user's pages ─────────────────────────────
   const handleDuplicateExample = useCallback(() => {
     if (!example || !connectionId) return;
+    setDuplicateConfirmOpen(true);
+  }, [example, connectionId]);
+
+  const handleConfirmDuplicateExample = useCallback(() => {
+    if (!example || !connectionId) return;
     const slug = example.routePath.split('/').pop() ?? 'example';
     const existing = new Set(pages.map((p) => p.routePath));
     let routePath = `/${slug}`;
@@ -382,8 +401,10 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
         },
       },
       {
-        onSuccess: (newPage: { id: string }) =>
-          requestOpenAnalyticsPage(newPage.id),
+        onSuccess: (newPage: { id: string }) => {
+          setDuplicateConfirmOpen(false);
+          requestOpenAnalyticsPage(newPage.id);
+        },
       },
     );
   }, [example, connectionId, pages, createAnalyticsPage]);
@@ -754,7 +775,10 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           >
             {/* Left / Top — Monaco Markdown Editor */}
             <Pane minSize={150}>
-              <Box sx={{ height: '100%', overflow: 'hidden' }}>
+              <Box
+                ref={editorBoxRef}
+                sx={{ height: '100%', overflow: 'hidden' }}
+              >
                 <MonacoEditor
                   height="100%"
                   width="100%"
@@ -800,6 +824,14 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           </SplitPane>
         )}
       </Box>
+
+      <DuplicateExampleNoticeDialog
+        open={duplicateConfirmOpen && Boolean(example)}
+        exampleTitle={example?.title ?? ''}
+        isSubmitting={createAnalyticsPage.isLoading}
+        onCancel={() => setDuplicateConfirmOpen(false)}
+        onConfirm={handleConfirmDuplicateExample}
+      />
     </Box>
   );
 };

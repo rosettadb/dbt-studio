@@ -186,21 +186,20 @@ const Notebooks = () => {
   } = useNotebookSidebarState();
 
   // The side panel has two tabs of its own (0: Notebooks, 1: Data); the tabs
-  // other tools contributed (for example Analytics) follow them.
+  // other extensions contributed follow them.
   const [activeSidebarTab, setActiveSidebarTab] = useState(0);
   const contributedTabs = useWorkspaceTabs(STUDIO_WORKSPACES.notebooks);
   const activeContributedTab =
     activeSidebarTab >= OWN_SIDEBAR_TABS
       ? contributedTabs[activeSidebarTab - OWN_SIDEBAR_TABS]
       : undefined;
-  // What each contributed tab keeps while the screen is open (Analytics: the
-  // open page), by tab id.
+  // What each contributed tab keeps while the screen is open, by tab id.
   const [contributedTabState, setContributedTabState] = useState<
     Record<string, unknown>
   >({});
 
   // Reset the contributed tabs when switching connections to prevent
-  // showing something (an Analytics page) from the previous connection
+  // showing something from the previous connection
   useEffect(() => {
     setContributedTabState({});
   }, [activeConnectionId]);

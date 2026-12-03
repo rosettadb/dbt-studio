@@ -194,7 +194,8 @@ test.describe('Notebooks', () => {
     const window = await openNotebooksWithConnection(electronApp);
 
     await expect(window.getByRole('tab', { name: 'Data' })).toBeVisible();
-    await expect(window.getByRole('tab', { name: 'Analytics' })).toBeVisible();
+    // Analytics has its own screen, not a tab here
+    await expect(window.getByRole('tab', { name: 'Analytics' })).toBeHidden();
     await expect(window.getByPlaceholder('Search notebooks...')).toBeVisible();
     await expect(window.getByText('No Notebook Open')).toBeVisible();
     await expect(

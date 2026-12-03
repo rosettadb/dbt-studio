@@ -18,12 +18,13 @@ import {
   Tooltip,
   LinearProgress,
 } from '@mui/material';
+import { TreeItem } from '@mui/x-tree-view';
 import {
   NoteAdd,
   Description,
   Edit,
   Delete,
-  Web as WebIcon,
+  Dashboard as DashboardIcon,
   Language as LanguageIcon,
   FolderOpen as FolderOpenIcon,
   OpenInBrowser as OpenInBrowserIcon,
@@ -40,7 +41,12 @@ import {
   useDeleteStaticSiteBuild,
 } from './staticSite.controller';
 import { buildAnalyticsTree } from './utils/analyticsTree';
-import { AnalyticsPageItem } from './AnalyticsPageItem';
+import {
+  AnalyticsPageItem,
+  expandableItemIds,
+  pageItemId,
+} from './AnalyticsPageItem';
+import { AnalyticsTree, TreeRow, treeIconSx } from './AnalyticsTree';
 import { StaticSiteBuildDialog } from './StaticSiteBuildDialog';
 import { AnalyticsExamplesSection } from './bi/examples/AnalyticsExamplesSection';
 import { StaticSiteService } from './staticSite.service';
@@ -48,6 +54,8 @@ import type {
   StaticSiteBuildProgress,
   StaticSiteState,
 } from '../shared/staticSite';
+
+const PAGES_ROOT = 'pages-root';
 
 interface AnalyticsPagesTreeViewProps {
   connectionId: string;
@@ -117,6 +125,15 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
   }, [isBuilding]);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  // Rows the user closed; everything else, new folders too, starts open.
+  const [collapsedItems, setCollapsedItems] = useState<string[]>([]);
+  const expandableItems = useMemo(
+    () => [PAGES_ROOT, ...expandableItemIds(treeNodes)],
+    [treeNodes],
+  );
+  const expandedItems = expandableItems.filter(
+    (id) => !collapsedItems.includes(id),
+  );
 
   // Dialog state: Create Page
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -288,130 +305,136 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
 
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      {/* Toolbar */}
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          px: 2,
-          py: 1,
-          borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <WebIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
-          <Typography variant="body2" fontWeight={600} color="text.primary">
-            Pages
-          </Typography>
-        </Box>
-        <Box sx={{ display: 'flex', gap: 0.5 }}>
-          <Tooltip title="Create Page">
-            <IconButton size="small" onClick={() => handleOpenCreateDialog()}>
-              <NoteAdd sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
-          <Tooltip
-            title={
-              pages.length === 0
-                ? 'Create a page first to build the site'
-                : 'Build Static Site'
-            }
-          >
-            {/* span lets the tooltip show while the button is disabled */}
-            <span>
-              <IconButton
-                size="small"
-                aria-label="Build Static Site"
-                onClick={() => setBuildDialogOpen(true)}
-                disabled={isBuilding || pages.length === 0}
-                color={isBuilding ? 'primary' : 'default'}
-              >
-                <LanguageIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            </span>
-          </Tooltip>
-        </Box>
-      </Box>
-
-      {/* Inline build progress (shown while building) */}
-      {isBuilding && buildProgress && (
-        <Box
-          sx={{
-            px: 2,
-            py: 1.5,
-            borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 0.75,
-          }}
-        >
-          <LinearProgress
-            variant={
-              buildProgress.current !== undefined && buildProgress.total
-                ? 'determinate'
-                : 'indeterminate'
-            }
-            value={
-              buildProgress.current !== undefined && buildProgress.total
-                ? Math.round(
-                    (buildProgress.current / buildProgress.total) * 100,
-                  )
-                : undefined
-            }
-          />
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ fontSize: '0.7rem', lineHeight: 1.4 }}
-          >
-            {buildProgress.message}
-          </Typography>
-        </Box>
-      )}
-
-      {/* Tree Content */}
-      <Box sx={{ flex: 1, overflow: 'auto', py: 1 }}>
-        {isLoading && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-            <CircularProgress size={24} />
-          </Box>
-        )}
-        {!isLoading && treeNodes.length === 0 && (
+      {/* The Pages tree, then the Examples tree, styled like the Data tree */}
+      <Box sx={{ flex: 1, overflow: 'auto', p: 1 }}>
+        {/* Inline build progress (shown while building) */}
+        {isBuilding && buildProgress && (
           <Box
-            sx={{ textAlign: 'center', px: 2, py: 4, color: 'text.secondary' }}
+            sx={{
+              px: 1,
+              pb: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 0.75,
+            }}
           >
-            <NoteAdd sx={{ fontSize: 40, opacity: 0.3, mb: 2 }} />
+            <LinearProgress
+              variant={
+                buildProgress.current !== undefined && buildProgress.total
+                  ? 'determinate'
+                  : 'indeterminate'
+              }
+              value={
+                buildProgress.current !== undefined && buildProgress.total
+                  ? Math.round(
+                      (buildProgress.current / buildProgress.total) * 100,
+                    )
+                  : undefined
+              }
+            />
             <Typography
-              variant="body2"
-              sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
+              variant="caption"
+              color="text.secondary"
+              sx={{ fontSize: '0.7rem', lineHeight: 1.4 }}
             >
-              No analytics pages yet. Click + to create your first dashboard.
+              {buildProgress.message}
             </Typography>
           </Box>
         )}
-        {!isLoading &&
-          treeNodes.length > 0 &&
-          treeNodes.map((node: any, index: number) => (
-            <AnalyticsPageItem
-              key={`${node.routePath}-${index}`}
-              node={node}
-              depth={0}
-              activePageId={activePageId}
-              onOpenPage={onOpenPage}
-              onRenamePage={(id, title) => {
-                setRenamePageId(id);
-                setRenameTitle(title);
-                setRenameDialogOpen(true);
-              }}
-              onDeletePage={(id, title) => {
-                setDeletePageId(id);
-                setDeleteTitle(title);
-                setDeleteDialogOpen(true);
-              }}
-              onContextMenu={handleContextMenu}
-            />
-          ))}
+
+        <AnalyticsTree
+          expandedItems={expandedItems}
+          onExpandedItemsChange={(_event, ids) =>
+            setCollapsedItems(expandableItems.filter((id) => !ids.includes(id)))
+          }
+          selectedItems={activePageId ? pageItemId(activePageId) : null}
+        >
+          <TreeItem
+            itemId={PAGES_ROOT}
+            label={
+              <TreeRow
+                icon={<DashboardIcon sx={treeIconSx} />}
+                label="Pages"
+                trailing={
+                  // The buttons act on their own, without folding the tree
+                  <Box
+                    sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Tooltip title="Create Page">
+                      <IconButton
+                        size="small"
+                        onClick={() => handleOpenCreateDialog()}
+                        sx={{ p: 0.25 }}
+                      >
+                        <NoteAdd sx={{ fontSize: 16 }} />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip
+                      title={
+                        pages.length === 0
+                          ? 'Create a page first to build the site'
+                          : 'Build Static Site'
+                      }
+                    >
+                      {/* span lets the tooltip show while the button is disabled */}
+                      <span>
+                        <IconButton
+                          size="small"
+                          aria-label="Build Static Site"
+                          onClick={() => setBuildDialogOpen(true)}
+                          disabled={isBuilding || pages.length === 0}
+                          color={isBuilding ? 'primary' : 'default'}
+                          sx={{ p: 0.25 }}
+                        >
+                          <LanguageIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  </Box>
+                }
+              />
+            }
+          >
+            {isLoading && (
+              <Box component="li" sx={{ listStyle: 'none', py: 0.5, pl: 2 }}>
+                <CircularProgress size={14} />
+              </Box>
+            )}
+            {!isLoading && treeNodes.length === 0 && (
+              <Box component="li" sx={{ listStyle: 'none', py: 0.5, pl: 2 }}>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
+                >
+                  No analytics pages yet. Click + to create your first
+                  dashboard.
+                </Typography>
+              </Box>
+            )}
+            {!isLoading &&
+              treeNodes.map((node: any, index: number) => (
+                <AnalyticsPageItem
+                  key={`${node.routePath}-${index}`}
+                  node={node}
+                  onOpenPage={onOpenPage}
+                  onRenamePage={(id, title) => {
+                    setRenamePageId(id);
+                    setRenameTitle(title);
+                    setRenameDialogOpen(true);
+                  }}
+                  onDeletePage={(id, title) => {
+                    setDeletePageId(id);
+                    setDeleteTitle(title);
+                    setDeleteDialogOpen(true);
+                  }}
+                  onContextMenu={handleContextMenu}
+                />
+              ))}
+          </TreeItem>
+        </AnalyticsTree>
+
         <AnalyticsExamplesSection
           activePageId={activePageId}
           onOpenPage={onOpenPage}

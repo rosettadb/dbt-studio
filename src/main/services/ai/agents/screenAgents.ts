@@ -11,7 +11,7 @@ export interface ScreenAgentContext {
   connectionId?: string;
   /** The notebook that is open, on the Notebooks screen. */
   notebookId?: string;
-  /** The Analytics page that is open, on the Analytics tab. */
+  /** The Analytics page that is open, on the Analytics screen. */
   pageId?: string;
   /**
    * The project tools the user allows. The ones that write to the project

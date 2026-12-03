@@ -357,9 +357,15 @@ describe('Dashboard panels', () => {
       );
     };
 
+    // The View menu's zoom (1 is Actual Size)
+    const setZoomFactor = (zoomFactor: number) => {
+      (window as any).electron.app.getZoomFactor = () => zoomFactor;
+    };
+
     afterEach(() => {
       sizeSpies.forEach((spy) => spy.mockRestore());
       sizeSpies.splice(0);
+      setZoomFactor(1);
     });
 
     // The page: the box around the header, modules and panels
@@ -418,6 +424,36 @@ describe('Dashboard panels', () => {
       resizeWindow();
 
       expect(pageScale()).toBe(1.25);
+    });
+
+    it("fits the window's Actual Size when zoomed in, so zoom still makes the page bigger", () => {
+      // At Actual Size a 1200px window fits the page at 1.5. Zoomed to 150%,
+      // the same window is 800 page pixels tall: fitting that would give 1,
+      // which undoes the zoom.
+      setZoomFactor(1.5);
+      setSizes({ windowHeight: 800, windowWidth: 2000, pageHeight: 800 });
+
+      renderDashboard();
+
+      expect(pageScale()).toBe(1.5);
+    });
+
+    it('keeps the same scale when zooming in or out, so the zoom shows', () => {
+      setSizes({ windowHeight: 1200, windowWidth: 3000, pageHeight: 800 });
+      renderDashboard();
+      expect(pageScale()).toBe(1.5);
+
+      // Zoom Out to 75%: the window gets taller in page pixels
+      setZoomFactor(0.75);
+      setSizes({ windowHeight: 1600, windowWidth: 4000, pageHeight: 800 });
+      resizeWindow();
+      expect(pageScale()).toBe(1.5);
+
+      // Zoom In to 125%: the window gets shorter in page pixels
+      setZoomFactor(1.25);
+      setSizes({ windowHeight: 960, windowWidth: 2400, pageHeight: 800 });
+      resizeWindow();
+      expect(pageScale()).toBe(1.5);
     });
 
     it('skips a tiny grow so it settles, but always applies a shrink', () => {

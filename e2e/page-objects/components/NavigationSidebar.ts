@@ -12,6 +12,7 @@ export type NavItem =
   | 'files'
   | 'sql'
   | 'notebooks'
+  | 'analytics'
   | 'cloud-explorer'
   | 'data-lake'
   | 'flows'
@@ -22,6 +23,7 @@ export const NAV_ITEMS: NavItem[] = [
   'files',
   'sql',
   'notebooks',
+  'analytics',
   'cloud-explorer',
   'data-lake',
   'flows',
@@ -40,6 +42,8 @@ export class NavigationSidebarComponent extends BasePage {
 
   readonly notebooksNavItem: Locator;
 
+  readonly analyticsNavItem: Locator;
+
   readonly cloudExplorerNavItem: Locator;
 
   readonly dataLakeNavItem: Locator;
@@ -56,6 +60,7 @@ export class NavigationSidebarComponent extends BasePage {
     this.filesNavItem = this.getByTestId('nav-item-files');
     this.sqlNavItem = this.getByTestId('nav-item-sql');
     this.notebooksNavItem = this.getByTestId('nav-item-notebooks');
+    this.analyticsNavItem = this.getByTestId('nav-item-analytics');
     this.cloudExplorerNavItem = this.getByTestId('nav-item-cloud-explorer');
     this.dataLakeNavItem = this.getByTestId('nav-item-data-lake');
     this.flowsNavItem = this.getByTestId('nav-item-flows');
@@ -92,6 +97,13 @@ export class NavigationSidebarComponent extends BasePage {
    */
   async goToNotebooks(): Promise<void> {
     await this.notebooksNavItem.click();
+  }
+
+  /**
+   * Navigate to Analytics
+   */
+  async goToAnalytics(): Promise<void> {
+    await this.analyticsNavItem.click();
   }
 
   /**

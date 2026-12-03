@@ -246,6 +246,8 @@ export const createFile = async (body: {
   return data;
 };
 
+// User-facing folder creation: resolves once the folder exists on disk and
+// rejects if the name is already taken by a file or folder.
 export const createFolder = async (body: {
   filePath: string;
   name: string;
