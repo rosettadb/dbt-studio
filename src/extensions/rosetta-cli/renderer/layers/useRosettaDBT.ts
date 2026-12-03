@@ -17,10 +17,9 @@ import {
   projectsServices,
   settingsServices,
 } from '../../../../extensionApi/studio/services';
-import { utils } from '../../../../extensionApi/studio/helpers';
+import { compileCommand } from './compileCommand';
 
 const { getOpenAIKey } = settingsServices;
-const { compileCommand } = utils;
 
 const useRosettaDBT = (successCallback: () => Promise<void>) => {
   const { data: settings } = useGetSettings();

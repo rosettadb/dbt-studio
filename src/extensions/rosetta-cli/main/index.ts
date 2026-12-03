@@ -53,6 +53,13 @@ const activate = (api: ExtensionMainApi): RosettaCliMainExports => {
     ),
   );
 
+  // The `rosetta` MCP server, when it is set to run locally, is the
+  // installed CLI.
+  api.mcp.setServerCommand(
+    'rosetta',
+    async () => (await SettingsService.loadSettings()).rosettaPath || undefined,
+  );
+
   // The CLI is unpacked in the user's home folder, outside Studio's data.
   api.factoryReset.addTargets(() => RosettaCliService.factoryResetTargets());
 

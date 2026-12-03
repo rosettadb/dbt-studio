@@ -215,6 +215,17 @@ export interface ExtensionMainApi {
       main: ProjectTypeMain,
     ) => Disposable;
   };
+  readonly mcp: {
+    /**
+     * Says which program a local (stdio) MCP server is started with, in
+     * place of the command in the server's saved entry. `resolve` runs each
+     * time the server is started; undefined leaves the saved command.
+     */
+    setServerCommand: (
+      serverId: string,
+      resolve: () => Promise<string | undefined> | string | undefined,
+    ) => Disposable;
+  };
   readonly factoryReset: {
     /**
      * Names files and folders this extension keeps outside Studio's own

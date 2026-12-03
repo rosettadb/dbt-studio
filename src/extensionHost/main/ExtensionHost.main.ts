@@ -45,6 +45,7 @@ import { registerProjectToolset } from '../../main/services/ai/agents/projectToo
 import { registerProjectAgentProfile } from '../../main/services/ai/agents/projectAgentProfiles';
 import { onWillDeleteConnection } from '../../main/services/connectionEvents';
 import { registerFactoryResetTargets } from '../../main/services/factoryResetTargets';
+import { registerMcpServerCommand } from '../../main/services/ai/mcp/mcpServerCommands';
 import { registerSelectedFileEnhancer } from '../../main/services/selectedFileEnhancers';
 import { registerProjectTypeMain } from '../../main/services/projectTypeMains';
 import { registerProjectType } from '../../shared/projectTypes';
@@ -697,6 +698,10 @@ export class ExtensionHostMain {
             throw error;
           }
         },
+      },
+      mcp: {
+        setServerCommand: (serverId, resolve) =>
+          track(toDisposable(registerMcpServerCommand(serverId, resolve))),
       },
       factoryReset: {
         addTargets: (provider) =>
