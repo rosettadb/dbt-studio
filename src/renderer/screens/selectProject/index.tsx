@@ -165,8 +165,9 @@ const SelectProject: React.FC = () => {
     name: '',
     createTemplateFolders: true,
   });
-  const [newProjectType, setNewProjectType] =
-    React.useState<ProjectType>(defaultNewProjectType);
+  const [newProjectType, setNewProjectType] = React.useState<ProjectType>(
+    defaultNewProjectType,
+  );
   const [newProjectInclude, setNewProjectInclude] = React.useState<string[]>(
     () => defaultTemplateItems(defaultNewProjectType()),
   );
