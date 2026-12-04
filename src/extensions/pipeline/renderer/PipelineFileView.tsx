@@ -28,6 +28,7 @@ import { usePipelineActionId } from '../../../extensionApi/studio/cloudRunContro
 import { projectsServices } from '../../../extensionApi/studio/services';
 import { useIsDbtV2 } from './dbtApi';
 import { usePipelineMacros } from './usePipelineMacros';
+import { useGetRunnerInfo } from './pipelineControllers';
 import type {
   FileViewDefinition,
   FileViewProps,
@@ -46,6 +47,7 @@ const PipelineFileView: React.FC<FileViewProps> = ({ tab, project }) => {
   } = useTabs();
   const refreshProjectFiles = useRefreshProjectFiles();
   const { data: settings } = useGetSettings();
+  const { data: runner } = useGetRunnerInfo();
   const { data: connection } = useGetConnectionById(project.connectionId);
   const { publishViewed } = useCloudRuns();
   const { cancel: cancelTask } = useTaskManager();
@@ -88,20 +90,20 @@ const PipelineFileView: React.FC<FileViewProps> = ({ tab, project }) => {
     if (isDbtV2) {
       return 'dbt Core v2 is in alpha and not yet supported for pipeline runs. Support will be added after the first official v2 release.';
     }
-    if (!isCloud && !settings?.runnerPath) {
+    if (!isCloud && !runner) {
       return 'The local runner is not available on this machine';
     }
     return undefined;
-  }, [isDbtV2, isCloud, settings?.runnerPath]);
+  }, [isDbtV2, isCloud, runner]);
 
   const handleRun = React.useCallback(() => {
     if (isCloud) {
       setCloudModalOpen(true);
       return;
     }
-    if (!settings?.runnerPath) return;
+    if (!runner) return;
     setEnvModalOpen(true);
-  }, [isCloud, settings?.runnerPath]);
+  }, [isCloud, runner]);
 
   // --- Code / visual toggle --------------------------------------------
   const [codeMode, setCodeMode] = React.useState(false);

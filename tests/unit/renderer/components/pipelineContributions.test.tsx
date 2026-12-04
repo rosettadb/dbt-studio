@@ -21,6 +21,8 @@ import {
 } from '../../../../src/extensions/pipeline/renderer/pipelineMenuItems';
 import { useGetSettings } from '../../../../src/renderer/controllers';
 import { isFileUnpushed } from '../../../../src/renderer/services/git.service';
+import { useGetRunnerInfo } from '../../../../src/extensions/pipeline/renderer/pipelineControllers';
+import { getRunnerInfo } from '../../../../src/extensions/pipeline/renderer/pipelineServices';
 
 jest.mock('file-icons-js', () => ({ getClassWithColor: () => '' }));
 jest.mock('react-toastify', () => ({
@@ -36,6 +38,31 @@ jest.mock(
   '../../../../src/extensions/pipeline/renderer/PipelineThumbnailPreview',
   () => ({ PipelineThumbnailPreview: () => null }),
 );
+// Whether the local runner is installed is asked from main, not settings.
+jest.mock(
+  '../../../../src/extensions/pipeline/renderer/pipelineControllers',
+  () => ({
+    ...jest.requireActual(
+      '../../../../src/extensions/pipeline/renderer/pipelineControllers',
+    ),
+    useGetRunnerInfo: jest.fn(() => ({ data: null })),
+  }),
+);
+jest.mock(
+  '../../../../src/extensions/pipeline/renderer/pipelineServices',
+  () => ({
+    ...jest.requireActual(
+      '../../../../src/extensions/pipeline/renderer/pipelineServices',
+    ),
+    getRunnerInfo: jest.fn(async () => null),
+  }),
+);
+
+const RUNNER = { path: '/bin/r', version: '1.8.0' };
+const withRunner = (runner: typeof RUNNER | null) => {
+  (useGetRunnerInfo as jest.Mock).mockReturnValue({ data: runner });
+  (getRunnerInfo as jest.Mock).mockResolvedValue(runner);
+};
 
 const ActOnRow: React.FC<FileTreeRow> = ({ name }) => (
   <button type="button">Act on {name}</button>
@@ -174,7 +201,8 @@ describe('pipeline rows in the file tree', () => {
   });
 
   it('runs the pipeline on this machine when the local runner is installed', () => {
-    withSettings({ env: 'local', dbtVersion: '1.9.0', runnerPath: '/bin/r' });
+    withSettings({ env: 'local', dbtVersion: '1.9.0' });
+    withRunner(RUNNER);
     renderRow(PIPELINE);
 
     fireEvent.click(screen.getByTitle('Run Pipeline (Local Runner)'));
@@ -185,6 +213,7 @@ describe('pipeline rows in the file tree', () => {
 
   it('offers no run button without a runner, with dbt Core v2, or on other files', () => {
     withSettings({ env: 'local', dbtVersion: '1.9.0' });
+    withRunner(null);
     const noRunner = renderRow(PIPELINE);
     expect(screen.queryByTitle(/Run Pipeline/)).not.toBeInTheDocument();
     noRunner.unmount();
@@ -230,21 +259,23 @@ describe('pipeline entries in the project run menu', () => {
     ]);
   });
 
-  it('opens the pipeline picker for the chosen way of running', () => {
+  it('opens the pipeline picker for the chosen way of running', async () => {
+    withRunner(RUNNER);
     const context = {
       project: {} as never,
-      settings: { runnerPath: '/r' } as never,
+      settings: {} as never,
     };
 
     pipelineRunOnCloudItem.onSelect(context);
     expect(pipelineRunStore.getState().selectorMode).toBe('cloud');
 
-    pipelineRunLocallyItem.onSelect(context);
+    await pipelineRunLocallyItem.onSelect(context);
     expect(pipelineRunStore.getState().selectorMode).toBe('local');
   });
 
-  it('does not open the local picker when the runner is missing', () => {
-    pipelineRunLocallyItem.onSelect({
+  it('does not open the local picker when the runner is missing', async () => {
+    withRunner(null);
+    await pipelineRunLocallyItem.onSelect({
       project: {} as never,
       settings: {} as never,
     });

@@ -9,6 +9,7 @@ import {
 import { getRunnerToolEnvironment } from './runnerEnvironment';
 import { getDbtAndRosettaTools } from './studioTools';
 import { discoverSparkHome } from './sparkEnvironment';
+import RunnerService from './runner.service';
 import type { ExtensionMainApi } from '../../../extensionApi/main';
 
 // Separate ProcessAdapter instance (own 'runner:*' channels) so a pipeline
@@ -45,7 +46,7 @@ export const registerRunnerHandlers = (api: ExtensionMainApi): void => {
       }: RunPipelineRequest,
     ) => {
       const settings = await SettingsService.loadSettings();
-      const binaryPath = settings.runnerPath;
+      const binaryPath = RunnerService.getRunnerBinaryPath();
 
       if (!binaryPath || !(await fs.pathExists(binaryPath))) {
         return {
@@ -88,8 +89,9 @@ export const registerRunnerHandlers = (api: ExtensionMainApi): void => {
         LOG_FILE: logFile,
         ROSETTA_RUN_TEARDOWN: runTeardown ? 'true' : 'false',
       };
-      if (settings.runnerHome) {
-        env.RUNNER_HOME = settings.runnerHome;
+      const runnerHome = await RunnerService.getRunnerHome();
+      if (runnerHome) {
+        env.RUNNER_HOME = runnerHome;
       }
 
       // The pip-installed spark-submit launcher calls find-spark-home, which
