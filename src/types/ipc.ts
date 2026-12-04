@@ -24,6 +24,7 @@ export type SettingsChannels =
   | 'version:python:uninstall'
   | 'version:python:versions:check'
   | 'version:python:versions:install'
+  | 'runner:info'
   | 'runner:plugins:manifest'
   | 'runner:plugins:macros'
   | 'runner:requirements:check'

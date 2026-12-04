@@ -36,6 +36,17 @@ export const checkRunnerRequirements = async (): Promise<
   return data;
 };
 
+// The local runner of this app version, or null when it has none.
+export const getRunnerInfo = async (): Promise<{
+  path: string;
+  version: string;
+} | null> => {
+  const { data } = await client.get<{ path: string; version: string } | null>(
+    'runner:info',
+  );
+  return data;
+};
+
 export const getRunnerPlugins = async (): Promise<PluginDefinition[]> => {
   const { data } = await client.get<PluginDefinition[]>(
     'runner:plugins:manifest',

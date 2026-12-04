@@ -157,9 +157,6 @@ export type DuckDBDiagnostics = {
 export type SettingsType = {
   rosettaPath: string;
   rosettaVersion: string;
-  runnerPath?: string;
-  runnerVersion?: string;
-  runnerHome?: string;
   projectsDirectory: string;
   dbtSampleDirectory: string;
   sampleRosettaMainConf: string;
