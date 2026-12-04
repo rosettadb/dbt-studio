@@ -351,6 +351,109 @@ async function dropSecrets(connection: any): Promise<void> {
 
 const MAX_PAGE_SIZE = 1000;
 
+// ─── Custom SQL helpers ───────────────────────────────────────────────────────
+
+/**
+ * Validates that the SQL string starts with SELECT and contains no second
+ * statement. Operates on the original text so string literals containing
+ * -- or semicolons cannot hide additional statements.
+ *
+ * Uses index-jumping instead of continue so the linter is satisfied while
+ * still correctly skipping string literals and comments.
+ */
+function validateCustomSql(sql: string): void {
+  const trimmed = sql.trim();
+  if (!trimmed) throw new Error('Query is empty.');
+
+  /**
+   * Returns the index after skipping one token starting at `i`:
+   *   - whitespace run
+   *   - line comment  (-- ... \n)
+   *   - block comment (/* ... *\/)
+   * Returns -1 if nothing was skipped (i.e. i points at real content).
+   */
+  const skipOne = (s: string, i: number): number => {
+    if (/\s/.test(s[i])) {
+      let j = i + 1;
+      while (j < s.length && /\s/.test(s[j])) j += 1;
+      return j;
+    }
+    if (s[i] === '-' && s[i + 1] === '-') {
+      const nl = s.indexOf('\n', i + 2);
+      return nl === -1 ? s.length : nl + 1;
+    }
+    if (s[i] === '/' && s[i + 1] === '*') {
+      const end = s.indexOf('*/', i + 2);
+      return end === -1 ? s.length : end + 2;
+    }
+    return -1;
+  };
+
+  // Find the first real keyword by skipping leading whitespace/comments.
+  let pos = 0;
+  let advanced = skipOne(trimmed, pos);
+  while (advanced !== -1) {
+    pos = advanced;
+    advanced = skipOne(trimmed, pos);
+  }
+
+  if (trimmed.slice(pos, pos + 6).toUpperCase() !== 'SELECT') {
+    throw new Error(
+      'Only SELECT statements are allowed in the SQL query panel.',
+    );
+  }
+
+  // Scan the full text for a second statement, skipping literals/comments.
+  pos = 0;
+  while (pos < trimmed.length) {
+    const ch = trimmed[pos];
+
+    // Single-quoted string literal — advance past it.
+    if (ch === "'") {
+      pos += 1;
+      while (pos < trimmed.length) {
+        if (trimmed[pos] === "'" && trimmed[pos + 1] === "'") {
+          pos += 2;
+        } else if (trimmed[pos] === "'") {
+          pos += 1;
+          break;
+        } else {
+          pos += 1;
+        }
+      }
+    } else if (ch === '-' && trimmed[pos + 1] === '-') {
+      // Line comment
+      const nl = trimmed.indexOf('\n', pos + 2);
+      pos = nl === -1 ? trimmed.length : nl + 1;
+    } else if (ch === '/' && trimmed[pos + 1] === '*') {
+      // Block comment
+      const end = trimmed.indexOf('*/', pos + 2);
+      pos = end === -1 ? trimmed.length : end + 2;
+    } else if (ch === ';') {
+      const rest = trimmed.slice(pos + 1).trim();
+      if (rest.length > 0) {
+        throw new Error('Only a single statement is allowed.');
+      }
+      pos = trimmed.length; // nothing left to scan
+    } else {
+      pos += 1;
+    }
+  }
+}
+
+/**
+ * Wraps the user query in a CTE so `tbl` resolves to the reader function
+ * without touching string literals or column aliases.
+ *
+ * Input:  SELECT 'tbl' AS label, col FROM tbl LIMIT 10
+ * Output: WITH tbl AS (SELECT * FROM read_parquet('s3://...'))
+ *         SELECT 'tbl' AS label, col FROM tbl LIMIT 10
+ */
+function rewriteCustomSql(sql: string, readerFn: string): string {
+  const body = sql.trimEnd().replace(/;$/, '');
+  return `WITH tbl AS (SELECT * FROM ${readerFn})\n${body}`;
+}
+
 class CloudPreviewService {
   static async previewCloudData({
     provider,
@@ -362,6 +465,7 @@ class CloudPreviewService {
     pageSize = 25,
     filterConditions = [],
     knownTotalRows,
+    customSql,
   }: PreviewOptions): Promise<PreviewResult> {
     // Validate and cap pagination
     const parsedPage = Math.max(0, Math.floor(page));
@@ -464,6 +568,95 @@ class CloudPreviewService {
           data: columnStats as any,
           columns,
           totalRows: 0,
+          objectPath,
+          previewType,
+          detectedFormat,
+          executionTimeMs: Date.now() - startTime,
+        };
+      }
+
+      if (previewType === 'custom-sql') {
+        if (!customSql) {
+          return {
+            success: false,
+            error: 'No SQL query provided.',
+            objectPath,
+            previewType,
+          };
+        }
+        validateCustomSql(customSql);
+        const rewrittenSql = rewriteCustomSql(customSql, readerFn);
+        // Strip trailing semicolon then wrap in a row cap so a bare
+        // SELECT * FROM tbl cannot return millions of rows over IPC.
+        const finalSql = `SELECT * FROM (${rewrittenSql.trimEnd().replace(/;$/, '')}) AS _custom_sql_result LIMIT ${MAX_PAGE_SIZE}`;
+
+        // Extract column names via DESCRIBE before running the query so we
+        // always get real names even when result.schema is not populated.
+        try {
+          const describeResult = await connection.run(`DESCRIBE ${finalSql}`);
+          const describeRows = await describeResult.getRows();
+          columns = describeRows.map((row: any) => {
+            if (Array.isArray(row)) {
+              return {
+                name: String(row[0] ?? 'unknown'),
+                type: String(row[1] ?? 'unknown'),
+              };
+            }
+            return {
+              name: String(row.column_name ?? row.name ?? 'unknown'),
+              type: String(row.column_type ?? row.type ?? 'unknown'),
+            };
+          });
+        } catch {
+          // DESCRIBE failed — fall back to running the query and reading schema from it
+        }
+
+        const result = await connection.run(finalSql);
+        const rows = await result.getRows();
+
+        // If DESCRIBE didn't give us columns, try result.schema then row keys
+        if (columns.length === 0) {
+          if (result.schema?.fields) {
+            columns = result.schema.fields.map((field: any) => ({
+              name: field.name,
+              type: field.type?.toString() || 'unknown',
+            }));
+          } else if (rows.length > 0) {
+            const firstRow = rows[0];
+            if (Array.isArray(firstRow)) {
+              columns = firstRow.map((_: any, i: number) => ({
+                name: `Column ${i + 1}`,
+                type: 'unknown',
+              }));
+            } else if (typeof firstRow === 'object' && firstRow !== null) {
+              columns = Object.keys(firstRow).map((key) => ({
+                name: key,
+                type: 'unknown',
+              }));
+            }
+          }
+        }
+
+        data = rows.map((row: any) => {
+          if (Array.isArray(row))
+            return row.map((cell: any) => convertDuckDBValue(cell));
+          if (typeof row === 'object' && row !== null) {
+            const convertedRow: any = {};
+            Object.keys(row).forEach((key) => {
+              convertedRow[key] = convertDuckDBValue(row[key]);
+            });
+            return convertedRow;
+          }
+          return convertDuckDBValue(row);
+        });
+
+        return {
+          success: true,
+          data,
+          columns,
+          totalRows: rows.length,
+          page: 0,
+          pageSize: rows.length,
           objectPath,
           previewType,
           detectedFormat,
