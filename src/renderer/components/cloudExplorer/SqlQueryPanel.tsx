@@ -77,14 +77,17 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
   const [queryResult, setQueryResult] = useState<PreviewResult | null>(null);
   const [queryError, setQueryError] = useState<string | undefined>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const cancelledRef = useRef(false);
+  // Incremented on every Run and on Stop. Each run captures its own id at
+  // start; it ignores the result if the id has changed by the time it resolves.
+  const runIdRef = useRef(0);
 
   const previewMutation = usePreviewData();
   const isRunning = previewMutation.isLoading;
 
   const handleRun = useCallback(async () => {
     if (!hasServerContext || !sql.trim()) return;
-    cancelledRef.current = false;
+    runIdRef.current += 1;
+    const thisRunId = runIdRef.current;
     setQueryError(undefined);
     setQueryResult(null);
     try {
@@ -96,14 +99,14 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
         previewType: 'custom-sql',
         customSql: sql,
       });
-      if (cancelledRef.current) return;
+      if (runIdRef.current !== thisRunId) return;
       if (result.success) {
         setQueryResult(result);
       } else {
         setQueryError(result.error || 'Query failed.');
       }
     } catch (err) {
-      if (cancelledRef.current) return;
+      if (runIdRef.current !== thisRunId) return;
       setQueryError(err instanceof Error ? err.message : String(err));
     }
   }, [
@@ -117,7 +120,7 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
   ]);
 
   const handleStop = useCallback(() => {
-    cancelledRef.current = true;
+    runIdRef.current += 1; // invalidate any in-flight run
     previewMutation.reset();
   }, [previewMutation]);
 

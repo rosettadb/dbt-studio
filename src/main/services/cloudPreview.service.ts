@@ -354,44 +354,104 @@ const MAX_PAGE_SIZE = 1000;
 // ─── Custom SQL helpers ───────────────────────────────────────────────────────
 
 /**
- * Validates that the SQL string is a single SELECT statement.
- * Rejects anything that looks like DDL, DML, or multi-statement input.
+ * Validates that the SQL string starts with SELECT and contains no second
+ * statement. Operates on the original text so string literals containing
+ * -- or semicolons cannot hide additional statements.
+ *
+ * Uses index-jumping instead of continue so the linter is satisfied while
+ * still correctly skipping string literals and comments.
  */
 function validateCustomSql(sql: string): void {
   const trimmed = sql.trim();
   if (!trimmed) throw new Error('Query is empty.');
 
-  // Strip leading comments and check for SELECT
-  const stripped = trimmed
-    .replace(/--[^\n]*/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .trim();
-  if (!/^SELECT\b/i.test(stripped)) {
+  /**
+   * Returns the index after skipping one token starting at `i`:
+   *   - whitespace run
+   *   - line comment  (-- ... \n)
+   *   - block comment (/* ... *\/)
+   * Returns -1 if nothing was skipped (i.e. i points at real content).
+   */
+  const skipOne = (s: string, i: number): number => {
+    if (/\s/.test(s[i])) {
+      let j = i + 1;
+      while (j < s.length && /\s/.test(s[j])) j += 1;
+      return j;
+    }
+    if (s[i] === '-' && s[i + 1] === '-') {
+      const nl = s.indexOf('\n', i + 2);
+      return nl === -1 ? s.length : nl + 1;
+    }
+    if (s[i] === '/' && s[i + 1] === '*') {
+      const end = s.indexOf('*/', i + 2);
+      return end === -1 ? s.length : end + 2;
+    }
+    return -1;
+  };
+
+  // Find the first real keyword by skipping leading whitespace/comments.
+  let pos = 0;
+  let advanced = skipOne(trimmed, pos);
+  while (advanced !== -1) {
+    pos = advanced;
+    advanced = skipOne(trimmed, pos);
+  }
+
+  if (trimmed.slice(pos, pos + 6).toUpperCase() !== 'SELECT') {
     throw new Error(
       'Only SELECT statements are allowed in the SQL query panel.',
     );
   }
 
-  // Block statements that follow a terminating semicolon
-  const withoutStrings = stripped.replace(/'(?:[^']|'')*'/g, "''");
-  const semicolonIdx = withoutStrings.indexOf(';');
-  if (semicolonIdx !== -1 && semicolonIdx < withoutStrings.length - 1) {
-    const after = withoutStrings.slice(semicolonIdx + 1).trim();
-    if (after.length > 0) {
-      throw new Error('Only a single statement is allowed.');
+  // Scan the full text for a second statement, skipping literals/comments.
+  pos = 0;
+  while (pos < trimmed.length) {
+    const ch = trimmed[pos];
+
+    // Single-quoted string literal — advance past it.
+    if (ch === "'") {
+      pos += 1;
+      while (pos < trimmed.length) {
+        if (trimmed[pos] === "'" && trimmed[pos + 1] === "'") {
+          pos += 2;
+        } else if (trimmed[pos] === "'") {
+          pos += 1;
+          break;
+        } else {
+          pos += 1;
+        }
+      }
+    } else if (ch === '-' && trimmed[pos + 1] === '-') {
+      // Line comment
+      const nl = trimmed.indexOf('\n', pos + 2);
+      pos = nl === -1 ? trimmed.length : nl + 1;
+    } else if (ch === '/' && trimmed[pos + 1] === '*') {
+      // Block comment
+      const end = trimmed.indexOf('*/', pos + 2);
+      pos = end === -1 ? trimmed.length : end + 2;
+    } else if (ch === ';') {
+      const rest = trimmed.slice(pos + 1).trim();
+      if (rest.length > 0) {
+        throw new Error('Only a single statement is allowed.');
+      }
+      pos = trimmed.length; // nothing left to scan
+    } else {
+      pos += 1;
     }
   }
 }
 
 /**
- * Rewrites a user-supplied SELECT query so that every bare `tbl` table
- * reference is replaced with the DuckDB reader function for the file.
- * Users write: SELECT a, b FROM tbl WHERE ...
- * We execute:  SELECT a, b FROM read_parquet('s3://...') WHERE ...
+ * Wraps the user query in a CTE so `tbl` resolves to the reader function
+ * without touching string literals or column aliases.
+ *
+ * Input:  SELECT 'tbl' AS label, col FROM tbl LIMIT 10
+ * Output: WITH tbl AS (SELECT * FROM read_parquet('s3://...'))
+ *         SELECT 'tbl' AS label, col FROM tbl LIMIT 10
  */
 function rewriteCustomSql(sql: string, readerFn: string): string {
-  // Replace FROM tbl and JOIN tbl (case-insensitive, word-boundary)
-  return sql.replace(/\btbl\b/gi, readerFn);
+  const body = sql.trimEnd().replace(/;$/, '');
+  return `WITH tbl AS (SELECT * FROM ${readerFn})\n${body}`;
 }
 
 class CloudPreviewService {
@@ -526,7 +586,9 @@ class CloudPreviewService {
         }
         validateCustomSql(customSql);
         const rewrittenSql = rewriteCustomSql(customSql, readerFn);
-        const finalSql = rewrittenSql.trimEnd().replace(/;$/, '');
+        // Strip trailing semicolon then wrap in a row cap so a bare
+        // SELECT * FROM tbl cannot return millions of rows over IPC.
+        const finalSql = `SELECT * FROM (${rewrittenSql.trimEnd().replace(/;$/, '')}) AS _custom_sql_result LIMIT ${MAX_PAGE_SIZE}`;
 
         // Extract column names via DESCRIBE before running the query so we
         // always get real names even when result.schema is not populated.
