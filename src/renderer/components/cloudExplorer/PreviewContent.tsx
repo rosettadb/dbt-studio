@@ -33,13 +33,17 @@ import {
   Analytics,
   FilterList,
   Refresh,
+  Code,
 } from '@mui/icons-material';
 import type {
   PreviewResult,
   FilterCondition,
   ColumnStat,
+  CloudProvider,
+  CloudStorageConfig,
 } from '../../../types/frontend';
 import { DataExplorerModal } from './DataExplorerModal';
+import { SqlQueryPanel } from './SqlQueryPanel';
 import { formatFileSize } from '../../utils/fileUtils';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -76,6 +80,11 @@ export interface PreviewContentProps {
   statsLoading: boolean;
   statsError?: string;
   hasServerContext: boolean;
+  // Cloud context — forwarded to SqlQueryPanel
+  provider?: CloudProvider;
+  config?: CloudStorageConfig | null;
+  bucketName?: string;
+  objectName?: string;
   // Callbacks
   onPageChange: (page: number, pageSize?: number) => Promise<void>;
   onApplyFilter: (conditions: FilterCondition[]) => Promise<void>;
@@ -100,6 +109,10 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
   statsLoading,
   statsError,
   hasServerContext,
+  provider,
+  config,
+  bucketName,
+  objectName,
   onPageChange,
   onApplyFilter,
   onClearFilter,
@@ -550,12 +563,22 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
         <Tab icon={<TableView />} label="Data" />
         <Tab icon={<Schema />} label="Schema" />
         <Tab icon={<Analytics />} label="Statistics" />
+        <Tab icon={<Code />} label="Query" disabled={!hasServerContext} />
       </Tabs>
 
       <Box sx={{ pt: 2, flex: 1, display: 'flex', flexDirection: 'column' }}>
         {currentTab === 0 && renderDataTab()}
         {currentTab === 1 && renderSchemaTab()}
         {currentTab === 2 && renderStatsTab()}
+        {currentTab === 3 && provider && config && bucketName && objectName && (
+          <SqlQueryPanel
+            provider={provider}
+            config={config}
+            bucketName={bucketName}
+            objectName={objectName}
+            hasServerContext={hasServerContext}
+          />
+        )}
       </Box>
 
       {/* Filter modal — shared between inline and fullscreen views */}

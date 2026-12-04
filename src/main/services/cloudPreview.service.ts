@@ -351,6 +351,49 @@ async function dropSecrets(connection: any): Promise<void> {
 
 const MAX_PAGE_SIZE = 1000;
 
+// ─── Custom SQL helpers ───────────────────────────────────────────────────────
+
+/**
+ * Validates that the SQL string is a single SELECT statement.
+ * Rejects anything that looks like DDL, DML, or multi-statement input.
+ */
+function validateCustomSql(sql: string): void {
+  const trimmed = sql.trim();
+  if (!trimmed) throw new Error('Query is empty.');
+
+  // Strip leading comments and check for SELECT
+  const stripped = trimmed
+    .replace(/--[^\n]*/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .trim();
+  if (!/^SELECT\b/i.test(stripped)) {
+    throw new Error(
+      'Only SELECT statements are allowed in the SQL query panel.',
+    );
+  }
+
+  // Block statements that follow a terminating semicolon
+  const withoutStrings = stripped.replace(/'(?:[^']|'')*'/g, "''");
+  const semicolonIdx = withoutStrings.indexOf(';');
+  if (semicolonIdx !== -1 && semicolonIdx < withoutStrings.length - 1) {
+    const after = withoutStrings.slice(semicolonIdx + 1).trim();
+    if (after.length > 0) {
+      throw new Error('Only a single statement is allowed.');
+    }
+  }
+}
+
+/**
+ * Rewrites a user-supplied SELECT query so that every bare `tbl` table
+ * reference is replaced with the DuckDB reader function for the file.
+ * Users write: SELECT a, b FROM tbl WHERE ...
+ * We execute:  SELECT a, b FROM read_parquet('s3://...') WHERE ...
+ */
+function rewriteCustomSql(sql: string, readerFn: string): string {
+  // Replace FROM tbl and JOIN tbl (case-insensitive, word-boundary)
+  return sql.replace(/\btbl\b/gi, readerFn);
+}
+
 class CloudPreviewService {
   static async previewCloudData({
     provider,
@@ -362,6 +405,7 @@ class CloudPreviewService {
     pageSize = 25,
     filterConditions = [],
     knownTotalRows,
+    customSql,
   }: PreviewOptions): Promise<PreviewResult> {
     // Validate and cap pagination
     const parsedPage = Math.max(0, Math.floor(page));
@@ -464,6 +508,93 @@ class CloudPreviewService {
           data: columnStats as any,
           columns,
           totalRows: 0,
+          objectPath,
+          previewType,
+          detectedFormat,
+          executionTimeMs: Date.now() - startTime,
+        };
+      }
+
+      if (previewType === 'custom-sql') {
+        if (!customSql) {
+          return {
+            success: false,
+            error: 'No SQL query provided.',
+            objectPath,
+            previewType,
+          };
+        }
+        validateCustomSql(customSql);
+        const rewrittenSql = rewriteCustomSql(customSql, readerFn);
+        const finalSql = rewrittenSql.trimEnd().replace(/;$/, '');
+
+        // Extract column names via DESCRIBE before running the query so we
+        // always get real names even when result.schema is not populated.
+        try {
+          const describeResult = await connection.run(`DESCRIBE ${finalSql}`);
+          const describeRows = await describeResult.getRows();
+          columns = describeRows.map((row: any) => {
+            if (Array.isArray(row)) {
+              return {
+                name: String(row[0] ?? 'unknown'),
+                type: String(row[1] ?? 'unknown'),
+              };
+            }
+            return {
+              name: String(row.column_name ?? row.name ?? 'unknown'),
+              type: String(row.column_type ?? row.type ?? 'unknown'),
+            };
+          });
+        } catch {
+          // DESCRIBE failed — fall back to running the query and reading schema from it
+        }
+
+        const result = await connection.run(finalSql);
+        const rows = await result.getRows();
+
+        // If DESCRIBE didn't give us columns, try result.schema then row keys
+        if (columns.length === 0) {
+          if (result.schema?.fields) {
+            columns = result.schema.fields.map((field: any) => ({
+              name: field.name,
+              type: field.type?.toString() || 'unknown',
+            }));
+          } else if (rows.length > 0) {
+            const firstRow = rows[0];
+            if (Array.isArray(firstRow)) {
+              columns = firstRow.map((_: any, i: number) => ({
+                name: `Column ${i + 1}`,
+                type: 'unknown',
+              }));
+            } else if (typeof firstRow === 'object' && firstRow !== null) {
+              columns = Object.keys(firstRow).map((key) => ({
+                name: key,
+                type: 'unknown',
+              }));
+            }
+          }
+        }
+
+        data = rows.map((row: any) => {
+          if (Array.isArray(row))
+            return row.map((cell: any) => convertDuckDBValue(cell));
+          if (typeof row === 'object' && row !== null) {
+            const convertedRow: any = {};
+            Object.keys(row).forEach((key) => {
+              convertedRow[key] = convertDuckDBValue(row[key]);
+            });
+            return convertedRow;
+          }
+          return convertDuckDBValue(row);
+        });
+
+        return {
+          success: true,
+          data,
+          columns,
+          totalRows: rows.length,
+          page: 0,
+          pageSize: rows.length,
           objectPath,
           previewType,
           detectedFormat,

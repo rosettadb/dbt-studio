@@ -252,7 +252,7 @@ export type PreviewResult = {
   activeWhereClause?: string;
   error?: string;
   objectPath: string;
-  previewType: 'sample' | 'schema' | 'stats';
+  previewType: 'sample' | 'schema' | 'stats' | 'custom-sql';
 };
 
 export type FilterCondition = {
@@ -266,13 +266,15 @@ export type PreviewOptions = {
   provider: CloudProvider;
   cloudConfig: CloudStorageConfig;
   objectPath: string;
-  previewType?: 'sample' | 'schema' | 'stats';
+  previewType?: 'sample' | 'schema' | 'stats' | 'custom-sql';
   limit?: number;
   page?: number;
   pageSize?: number;
   whereClause?: string;
   filterConditions?: FilterCondition[];
   knownTotalRows?: number;
+  /** Full SELECT query to run against the file. Only used when previewType is 'custom-sql'. */
+  customSql?: string;
 };
 
 export type ColumnStat = {
