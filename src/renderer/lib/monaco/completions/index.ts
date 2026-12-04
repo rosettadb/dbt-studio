@@ -1,5 +1,4 @@
 import type * as monaco from 'monaco-editor';
-import { registerJinjaSqlCompletions } from './jinjaSql';
 import { registerSqlKeywordCompletions } from './sqlKeywords';
 import { registerPythonCompletions } from './python';
 import { registerSqlSchemaCompletions } from './sqlSchema';
@@ -16,7 +15,6 @@ let registered = false;
 export const registerCompletionProviders = (monacoNs: Monaco): void => {
   if (registered) return;
   registered = true;
-  registerJinjaSqlCompletions(monacoNs);
   registerSqlKeywordCompletions(monacoNs);
   registerPythonCompletions(monacoNs);
   registerSqlSchemaCompletions(monacoNs);

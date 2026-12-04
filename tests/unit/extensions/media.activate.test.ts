@@ -80,13 +80,19 @@ describe('Media Viewer extension', () => {
     const view = listFileViews().find((item) => item.id === 'media');
     expect(view).toBeDefined();
     expect(
-      view?.matches({ path: '/project/banner.png' } as any),
+      view?.matches({ path: '/project/banner.png' } as any, {
+        project: {} as any,
+      }),
     ).toBe(true);
     expect(
-      view?.matches({ path: '/project/demo.MOV' } as any),
+      view?.matches({ path: '/project/demo.MOV' } as any, {
+        project: {} as any,
+      }),
     ).toBe(true);
     expect(
-      view?.matches({ path: '/project/model.sql' } as any),
+      view?.matches({ path: '/project/model.sql' } as any, {
+        project: {} as any,
+      }),
     ).toBe(false);
 
     await host.apply([description('disabled')]);

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { spawn } from 'child_process';
 import SettingsService from '../../../../../src/main/services/settings.service';
-import { executeDbtCommand } from '../../../../../src/main/services/ai/tools/dbt.tools';
+import { executeDbtCommand } from '../../../../../src/extensions/dbt/main/agent/dbt.tools';
 
 jest.mock('child_process', () => ({
   spawn: jest.fn(),
@@ -11,15 +11,18 @@ jest.mock('child_process', () => ({
 }));
 jest.mock('../../../../../src/main/services/settings.service', () => ({
   __esModule: true,
-  default: { getDbtExePath: jest.fn() },
+  default: { loadSettings: jest.fn() },
 }));
-jest.mock('../../../../../src/main/services/dbtCoreVersion.service', () => ({
-  DbtCoreVersionService: {
-    checkProjectAdapterCompatibility: jest.fn().mockResolvedValue({
-      adapter: { canExecute: true },
-    }),
-  },
-}));
+jest.mock(
+  '../../../../../src/extensions/dbt/main/runtime/dbtCoreVersion.service',
+  () => ({
+    DbtCoreVersionService: {
+      checkProjectAdapterCompatibility: jest.fn().mockResolvedValue({
+        adapter: { canExecute: true },
+      }),
+    },
+  }),
+);
 jest.mock('../../../../../src/main/services/agent.service', () => ({
   __esModule: true,
   default: {
@@ -29,14 +32,13 @@ jest.mock('../../../../../src/main/services/agent.service', () => ({
 }));
 
 const spawnMock = spawn as jest.MockedFunction<typeof spawn>;
-const getDbtExePathMock = SettingsService.getDbtExePath as jest.MockedFunction<
-  typeof SettingsService.getDbtExePath
->;
+// dbt sits next to the Python of the managed environment.
+const loadSettingsMock = SettingsService.loadSettings as jest.Mock;
 
 describe('executeDbtCommand', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    getDbtExePathMock.mockResolvedValue('/managed/dbt');
+    loadSettingsMock.mockResolvedValue({ pythonPath: '/managed/python' });
   });
 
   it('returns a failed envelope with output and exit code', async () => {

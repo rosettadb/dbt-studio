@@ -174,6 +174,35 @@ describe('main extension host', () => {
     });
   });
 
+  it('never switches off a locked extension, whatever was saved', async () => {
+    // Switched off by an earlier Studio version, before it was locked.
+    const earlier = newHost();
+    earlier.registerBuiltin(manifest('dbt'), { activate: jest.fn() });
+    await earlier.start();
+    await earlier.setEnabled('acme.dbt', false);
+
+    const module = { activate: jest.fn(), deactivate: jest.fn() };
+    const host = newHost();
+    host.registerBuiltin(manifest('dbt'), module, { locked: true });
+    await host.start();
+
+    expect(module.activate).toHaveBeenCalledTimes(1);
+    expect(stateOf(host, 'acme.dbt')).toMatchObject({
+      enabled: true,
+      state: 'active',
+      locked: true,
+    });
+
+    await expect(host.setEnabled('acme.dbt', false)).rejects.toThrow(
+      'cannot be switched off',
+    );
+    expect(module.deactivate).not.toHaveBeenCalled();
+    expect(stateOf(host, 'acme.dbt')).toMatchObject({
+      enabled: true,
+      state: 'active',
+    });
+  });
+
   it('waits for a restart when the extension says it cannot switch live', async () => {
     const module = { activate: jest.fn(), deactivate: jest.fn() };
     const host = newHost();

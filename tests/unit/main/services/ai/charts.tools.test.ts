@@ -4,10 +4,10 @@ import fs from 'fs-extra';
 import {
   buildProjectChartsContext,
   createStudioChartsTools,
-} from '../../../../../src/main/services/ai/tools/studio/charts.tools';
-import { DbtChartsService } from '../../../../../src/main/services/dbtCharts.service';
+} from '../../../../../src/extensions/dbt-charts/main/charts.tools';
+import { DbtChartsService } from '../../../../../src/extensions/dbt-charts/main/dbtCharts.service';
 
-jest.mock('../../../../../src/main/services/dbtCharts.service', () => ({
+jest.mock('../../../../../src/extensions/dbt-charts/main/dbtCharts.service', () => ({
   DbtChartsService: {
     getStatus: jest.fn(),
     getProjectState: jest.fn(),

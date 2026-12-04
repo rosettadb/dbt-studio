@@ -2,9 +2,11 @@ import { shell } from 'electron';
 import {
   guardBoardRedirect,
   isBoardUrl,
+} from '../../../../src/extensions/dbt-charts/main/dbtChartsWebview';
+import {
   nextZoomLevel,
   zoomActionFor,
-} from '../../../../src/main/utils/dbtChartsWebview';
+} from '../../../../src/main/utils/windowZoom';
 
 const key = (
   k: string,

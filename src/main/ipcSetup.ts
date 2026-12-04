@@ -13,8 +13,6 @@ import {
   registerAIHandlers,
   registerRosettaCloudIpcHandlers,
   registerDuckLakeHandlers,
-  registerLineageHandlers,
-  registerLanguageIntelligenceHandlers,
   registerAgentHandlers,
   registerMCPHandlers,
   registerSkillsHandlers,
@@ -25,7 +23,6 @@ import {
   registerBackupHandlers,
   registerPtyHandlers,
 } from './ipcHandlers';
-import registerDbtChartsHandlers from './ipcHandlers/dbtCharts.ipcHandlers';
 import { installIpcErrorHandling } from './utils/ipcErrorHandler';
 import { registerExtensionHostHandlers } from '../extensionHost/main/ipc.main';
 
@@ -45,13 +42,10 @@ const registerHandlers = (mainWindow: BrowserWindow) => {
   registerAIHandlers();
   registerRosettaCloudIpcHandlers();
   registerDuckLakeHandlers();
-  registerLineageHandlers();
-  registerLanguageIntelligenceHandlers();
   registerAgentHandlers();
   registerMCPHandlers();
   registerSkillsHandlers();
   registerFlowfileHandlers();
-  registerDbtChartsHandlers();
   registerTaskManagerHandlers(mainWindow);
   registerSecondBrainHandlers();
   registerIcebergDatalakeHandlers();

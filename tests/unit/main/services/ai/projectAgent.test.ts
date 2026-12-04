@@ -17,7 +17,7 @@ jest.mock('ai', () => ({
   stepCountIs: (n: number) => n,
   tool: (definition: unknown) => definition,
 }));
-jest.mock('../../../../../src/main/services/ai/tools/dbt.tools', () => {
+jest.mock('../../../../../src/extensions/dbt/main/agent/dbt.tools', () => {
   const tools = Object.fromEntries(
     [
       'readDbtModel',
@@ -29,7 +29,7 @@ jest.mock('../../../../../src/main/services/ai/tools/dbt.tools', () => {
   );
   return { createDbtTools: () => tools, dbtTools: tools };
 });
-jest.mock('../../../../../src/main/services/ai/tools/studio/cli.tools', () => ({
+jest.mock('../../../../../src/extensions/dbt/main/agent/cli.tools', () => ({
   createStudioCliTools: () => ({ studio_cli_run_dbt: {} }),
 }));
 jest.mock('../../../../../src/main/services/ai/tools/studio/sql.tools', () => ({
@@ -80,9 +80,16 @@ import { registerProjectToolset } from '../../../../../src/main/services/ai/agen
 // eslint-disable-next-line import/first
 import { pipelineToolset } from '../../../../../src/extensions/pipeline/main/pipelineToolset';
 
+// eslint-disable-next-line import/first
+import { registerProjectAgentProfile } from '../../../../../src/main/services/ai/agents/projectAgentProfiles';
+// eslint-disable-next-line import/first
+import { dbtAgentProfile } from '../../../../../src/extensions/dbt/main/agent/dbtAgentProfile';
+
 // The pipeline tools reach the project agent the way the Pipelines extension
-// gives them.
+// gives them, and the dbt tools and instructions the way the dbt extension
+// does.
 registerProjectToolset(pipelineToolset);
+registerProjectAgentProfile('dbt', dbtAgentProfile);
 
 const DBT_TOOLS = [
   'readDbtModel',

@@ -1,6 +1,6 @@
 import './mocks';
 import { buildDialectHints } from '../../../../src/extensions/notebooks/main/notebooksAgent.prompts';
-import LineageService from '../../../../src/main/services/lineage.service';
+import LineageService from '../../../../src/extensions/dbt/main/lineage.service';
 import { canUseAsDbtConnection } from '../../../../src/types/backend';
 
 describe('buildDialectHints characterization', () => {

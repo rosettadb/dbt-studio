@@ -2,10 +2,11 @@ import { TaskManagerService } from '../../../../src/main/services/taskManager.se
 import {
   InstallTaskControl,
   downloadForInstall,
-  isDbtV2SwitchQueued,
   removeQueuedInstalls,
   runInstallTask,
 } from '../../../../src/main/utils/installTask';
+// The dbt extension reads the queue to refuse adapter installs.
+import { isDbtV2SwitchQueued } from '../../../../src/extensions/dbt/main/runtime/dbtInstallQueue';
 import { INSTALL_CANCELLED_MESSAGE } from '../../../../src/shared/installTasks';
 
 jest.mock('electron', () => ({

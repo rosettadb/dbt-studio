@@ -108,8 +108,8 @@ export const startExtensionHost = (): Promise<void> => {
       ...studioApiShared,
       ...studioApiMain,
     }));
-    builtinMainExtensions.forEach(({ manifest, module }) =>
-      extensionHost.registerBuiltin(manifest, module),
+    builtinMainExtensions.forEach(({ manifest, module, locked }) =>
+      extensionHost.registerBuiltin(manifest, module, { locked }),
     );
     startPromise = extensionHost.start().catch((error) => {
       // eslint-disable-next-line no-console

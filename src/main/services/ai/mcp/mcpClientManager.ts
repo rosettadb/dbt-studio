@@ -1,6 +1,6 @@
 import { createMCPClient } from '@ai-sdk/mcp';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import SettingsService from '../../settings.service';
+import { resolveMcpServerCommand } from './mcpServerCommands';
 import { MCPConfigService } from './mcpConfig.service';
 import type { MCPServerWithStatus } from '../../../../types/backend';
 
@@ -27,13 +27,10 @@ export class MCPClientManager {
       let client: MCPClientInstance;
 
       if (entry.transport === 'stdio') {
-        let command = entry.command ?? 'npx';
-        const settings = await SettingsService.loadSettings();
-
-        // Only override command for rosetta stdio server
-        if (serverId === 'rosetta' && settings.rosettaPath) {
-          command = settings.rosettaPath;
-        }
+        // An extension may know where the server's program is (the Rosetta
+        // CLI extension, for the `rosetta` server).
+        const command =
+          (await resolveMcpServerCommand(serverId)) ?? entry.command ?? 'npx';
 
         // eslint-disable-next-line no-console
         console.log(

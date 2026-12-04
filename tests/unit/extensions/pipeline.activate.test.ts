@@ -130,9 +130,12 @@ describe('Pipelines extension', () => {
 
     expect(pipelineView?.priority).toBe(200);
     expect(
-      pipelineView?.matches({
-        path: '/p/rosetta/pipelines/charts/load.yml',
-      } as never),
+      pipelineView?.matches(
+        {
+          path: '/p/rosetta/pipelines/charts/load.yml',
+        } as never,
+        { project: {} as any },
+      ),
     ).toBe(true);
 
     await host.apply([description('disabled')]);

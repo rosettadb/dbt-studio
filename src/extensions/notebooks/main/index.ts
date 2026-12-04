@@ -15,6 +15,7 @@ import {
   NotebookAgentBridge,
   rejectPendingNotebookRequests,
 } from './notebookAgentBridge';
+import { bindDbtTools } from './dbtTools';
 
 // What the open notebook answers the agent with.
 const AGENT_RESPONSE_CHANNELS = [
@@ -33,6 +34,9 @@ const AGENT_RESPONSE_CHANNELS = [
  * interpreters they run on, and the AI agent of the Notebooks screen.
  */
 const activate = (api: ExtensionMainApi): void => {
+  // The dbt tools of a linked dbt project come from the dbt extension.
+  bindDbtTools(api);
+
   registerNotebooksHandlers(api);
   registerPythonNotebooksHandlers(api);
 

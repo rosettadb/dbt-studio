@@ -4,8 +4,6 @@ export * from './AIProvidersSettings';
 export * from './AISettingsTab';
 export * from './MCPServersTab';
 export * from './SkillsTab';
-export * from './DbtSettings';
-export * from './RosettaSettings';
 export * from './PythonSettings';
 export * from './AboutSettings';
 export * from './InstallationSettings';

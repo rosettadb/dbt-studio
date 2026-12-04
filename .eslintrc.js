@@ -92,7 +92,16 @@ module.exports = {
               },
               // One extension does not import another's files; it reads what
               // the other returned from activate() with api.extensions.getExports.
-              ...['pipeline', 'sql', 'dbt', 'analytics', 'notebooks'].map(
+              ...[
+                'pipeline',
+                'sql',
+                'dbt',
+                'rosetta-cli',
+                'dbt-charts',
+                'analytics',
+                'notebooks',
+                'media',
+              ].map(
                 (id) => ({
                   target: `./src/extensions/${id}`,
                   from: './src/extensions',

@@ -15,17 +15,30 @@ jest.mock('../../../../src/main/services/settings.service', () => ({
 jest.mock('../../../../src/main/services/connectors.service', () => ({
   __esModule: true,
   default: {
-    parseProjectConnectionFiles: jest.fn().mockResolvedValue({}),
     configureConnection: jest.fn(),
   },
 }));
 
-import GitService, { isAuthError } from '../../../../src/main/services/git.service';
+jest.mock('../../../../src/main/services/projectTypes.service', () => ({
+  __esModule: true,
+  default: {
+    readCloned: jest.fn().mockResolvedValue(null),
+  },
+}));
+
+import GitService, {
+  isAuthError,
+} from '../../../../src/main/services/git.service';
+// eslint-disable-next-line import/first
+import ConnectorsService from '../../../../src/main/services/connectors.service';
+// eslint-disable-next-line import/first
+import ProjectTypesService from '../../../../src/main/services/projectTypes.service';
 
 describe('GitService (main)', () => {
   beforeEach(() => {
     gitMock = {
       status: jest.fn(),
+      clone: jest.fn().mockResolvedValue(undefined),
       raw: jest.fn(),
       getRemotes: jest.fn(),
       log: jest.fn(),
@@ -41,7 +54,9 @@ describe('GitService (main)', () => {
         isAuthError({ message: 'fatal: Authentication failed for https://x' }),
       ).toBe(true);
 
-      expect(isAuthError({ stderr: 'Permission denied (publickey).' })).toBe(true);
+      expect(isAuthError({ stderr: 'Permission denied (publickey).' })).toBe(
+        true,
+      );
     });
 
     it('returns false when error has no message/stderr', () => {
@@ -72,7 +87,9 @@ describe('GitService (main)', () => {
       const service = new GitService();
       jest.spyOn(service, 'isTrackingSet').mockResolvedValue(false);
 
-      await expect(service.getAheadBehindCount('/tmp/repo')).resolves.toBeNull();
+      await expect(
+        service.getAheadBehindCount('/tmp/repo'),
+      ).resolves.toBeNull();
       expect(gitMock.raw).not.toHaveBeenCalled();
     });
 
@@ -105,7 +122,9 @@ describe('GitService (main)', () => {
 
       gitMock.raw.mockRejectedValue(new Error('no upstream configured'));
 
-      await expect(service.getAheadBehindCount('/tmp/repo')).resolves.toBeNull();
+      await expect(
+        service.getAheadBehindCount('/tmp/repo'),
+      ).resolves.toBeNull();
 
       consoleErrorSpy.mockRestore();
     });
@@ -145,6 +164,58 @@ describe('GitService (main)', () => {
       await expect(
         new GitService().getProjectGitSummary('/tmp/repo'),
       ).resolves.toBeNull();
+    });
+  });
+
+  // What a cloned repository holds is read by the project type that
+  // recognizes it (dbt: dbt_project.yml and profiles.yml).
+  describe('cloneRepo', () => {
+    const url = 'https://example.com/acme/shop-repo.git';
+    const readCloned = ProjectTypesService.readCloned as jest.Mock;
+    const configureConnection =
+      ConnectorsService.configureConnection as jest.Mock;
+
+    it('returns the repository folder when no project type recognizes it', async () => {
+      readCloned.mockResolvedValue(null);
+
+      await expect(new GitService().cloneRepo(url)).resolves.toEqual({
+        path: '/tmp/shop_repo',
+        name: 'shop_repo',
+        connectionId: undefined,
+      });
+      expect(readCloned).toHaveBeenCalledWith('/tmp/shop_repo');
+      expect(configureConnection).not.toHaveBeenCalled();
+    });
+
+    it("returns the project's own folder, its fields and the connection its files describe", async () => {
+      const connectionInput = { type: 'duckdb', name: 'shop' };
+      readCloned.mockResolvedValue({
+        root: '/tmp/shop_repo/analytics',
+        connectionInput,
+        fields: { dbtConnection: { type: 'duckdb' } },
+      });
+      configureConnection.mockResolvedValue('connection-1');
+
+      await expect(new GitService().cloneRepo(url)).resolves.toEqual({
+        path: '/tmp/shop_repo/analytics',
+        name: 'shop_repo',
+        dbtConnection: { type: 'duckdb' },
+        connectionId: 'connection-1',
+      });
+      expect(configureConnection).toHaveBeenCalledWith({
+        connection: connectionInput,
+      });
+    });
+
+    it('saves no connection when the project files describe none', async () => {
+      readCloned.mockResolvedValue({ root: '/tmp/shop_repo', fields: {} });
+
+      await expect(new GitService().cloneRepo(url)).resolves.toEqual({
+        path: '/tmp/shop_repo',
+        name: 'shop_repo',
+        connectionId: undefined,
+      });
+      expect(configureConnection).not.toHaveBeenCalled();
     });
   });
 });

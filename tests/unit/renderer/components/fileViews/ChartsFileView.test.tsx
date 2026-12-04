@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { chartsFileView } from '../../../../../src/renderer/components/fileViews/ChartsFileView';
+import { chartsFileView } from '../../../../../src/extensions/dbt-charts/renderer/ChartsFileView';
 import type { EditorTabState } from '../../../../../src/types/editor';
 import type { Project } from '../../../../../src/types/backend';
 
@@ -50,7 +50,7 @@ jest.mock('../../../../../src/renderer/controllers', () => ({
 }));
 
 jest.mock(
-  '../../../../../src/renderer/components/dbtCharts/useChartsMarkers',
+  '../../../../../src/extensions/dbt-charts/renderer/useChartsMarkers',
   () => ({
     useChartsMarkers: jest.fn(),
   }),
@@ -74,7 +74,7 @@ let validation: {
 } | null = null;
 
 jest.mock(
-  '../../../../../src/renderer/controllers/dbtCharts.controller',
+  '../../../../../src/extensions/dbt-charts/renderer/dbtCharts.controller',
   () => ({
     chartsErrorMessage: (error: unknown) => String(error),
     useProjectChartsState: () => ({
@@ -139,9 +139,17 @@ describe('ChartsFileView', () => {
   });
 
   it('matches YAML in any charts folder', () => {
-    expect(chartsFileView.matches(tabFor('charts/a.yml'))).toBe(true);
-    expect(chartsFileView.matches(tabFor('models/charts/a.yml'))).toBe(true);
-    expect(chartsFileView.matches(tabFor('models/a.yml'))).toBe(false);
+    expect(
+      chartsFileView.matches(tabFor('charts/a.yml'), { project: {} as any }),
+    ).toBe(true);
+    expect(
+      chartsFileView.matches(tabFor('models/charts/a.yml'), {
+        project: {} as any,
+      }),
+    ).toBe(true);
+    expect(
+      chartsFileView.matches(tabFor('models/a.yml'), { project: {} as any }),
+    ).toBe(false);
   });
 
   it('renders the plain code view for a charts folder outside the root', () => {

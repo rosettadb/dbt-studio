@@ -66,13 +66,9 @@ const registerGitHandlers = () => {
           credentials,
           removeGit ?? false,
         );
-        return {
-          name: result.name,
-          path: result.path,
-          dbtConnection: result.dbtConnection,
-          rosettaConnection: result.rosettaConnection,
-          connectionId: result.connectionId,
-        };
+        // With what the project's type read from the clone's own files
+        // (dbt: dbtConnection, rosettaConnection).
+        return { ...result };
       } catch (err: any) {
         if (err instanceof AuthError) return { authRequired: true };
         return { error: err?.message };

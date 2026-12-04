@@ -1,19 +1,14 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop */
-import yaml from 'js-yaml';
 import path from 'path';
-import fs from 'fs';
 import { v4 as uuidV4 } from 'uuid';
 import { emitWillDeleteConnection } from './connectionEvents';
 import {
   BigQueryTestResponse,
   ConnectionInput,
   ConnectionModel,
-  DBTConnection,
   ExecuteStatementType,
   Project,
   QueryResponseType,
-  RosettaConnection,
-  canUseAsDbtConnection,
 } from '../../types/backend';
 import databaseStore from '../database';
 import { ProjectsService } from './index';
@@ -21,15 +16,15 @@ import MainDatabaseService from './mainDatabase.service';
 import { ConfigureConnectionBody, UpdateConnectionBody } from '../../types/ipc';
 import SecureStorageService from './secureStorage.service';
 import { CloudConnection, RecentItem } from '../../types/frontend';
-import { updateProjectConfigFiles } from '../utils/yamlPartialUpdate';
+// The registry, not the service: the service imports this one.
+import { getProjectTypeMain } from './projectTypeMains';
+import { getProjectType, projectTypeOf } from '../../shared/projectTypes';
 import { getDescriptor } from '../../connections/registry.shared';
 import {
-  dbtConnectorForAdapter,
   disposeConnectors,
   findSecretMaterializer,
   getConnector,
   requireConnector,
-  requireDbtConnector,
   sanitizeForStorage,
 } from '../../connections/registry.main';
 import { listOracleWalletAliases } from '../../connections/oracle/oracle.client.main';
@@ -188,61 +183,6 @@ export default class ConnectorsService {
     return projects.find((p) => p.id === projectId);
   }
 
-  static async loadConfigurations(projectId: string): Promise<Project> {
-    const project = await this.getProjectById(projectId);
-
-    if (!project) {
-      throw new Error('Project not found');
-    }
-    if (!project?.connectionId) {
-      return project;
-    }
-    const connections = await this.loadConnections(true); // Include all connections including ducklake
-    const connection = connections.find((c) => c.id === project.connectionId);
-
-    if (!connection) {
-      throw new Error('Missing connection');
-    }
-
-    const connector = requireDbtConnector(
-      connection.connection.type,
-      `Unsupported connection type: ${connection.connection.type}`, // DIFF-10
-    );
-    await connector.prepareProjectEnv(connection.connection); // BigQuery key file, DuckLake S3 env
-
-    const rosettaConnection = await this.mapToRosettaConnection(
-      connection.connection,
-      project,
-    );
-    const dbtConnection = this.mapToDbtConnection(connection.connection);
-
-    const profilesPath = path.join(project.path, 'profiles.yml');
-    const profilesContent = await this.generateProfilesYml(
-      project.name,
-      connection.connection,
-    );
-    await fs.promises.writeFile(profilesPath, profilesContent, 'utf8');
-
-    // Ensure rosetta directory exists before writing main.conf
-    const rosettaDir = path.join(project.path, 'rosetta');
-    await fs.promises.mkdir(rosettaDir, { recursive: true });
-
-    const mainConfPath = path.join(rosettaDir, 'main.conf');
-    const rosettaYaml = await this.generateRosettaYml(
-      connection.connection,
-      project.name,
-    );
-    await fs.promises.writeFile(mainConfPath, rosettaYaml, 'utf8');
-    return {
-      ...project,
-      rosettaConnection: {
-        ...rosettaConnection,
-        name: project.name,
-      },
-      dbtConnection,
-    };
-  }
-
   /**
    * Configure a connection for a specific project
    */
@@ -263,10 +203,15 @@ export default class ConnectorsService {
       throw new Error('Connection not found!');
     }
 
-    if (projectIndex !== -1 && !canUseAsDbtConnection(connection.type)) {
-      throw new Error(
-        `${getDescriptor(connection.type)?.displayName ?? connection.type} connections cannot be used by dbt projects`,
-      );
+    // The project's type says which connections it accepts (a dbt project:
+    // the ones dbt has an adapter for).
+    if (projectIndex !== -1) {
+      const projectType = projectTypeOf(projects[projectIndex]);
+      if (!projectType.acceptsConnection(connection.type)) {
+        throw new Error(
+          `${getDescriptor(connection.type)?.displayName ?? connection.type} connections cannot be used by ${projectType.label}s`,
+        );
+      }
     }
 
     await this.validateConnection(connection);
@@ -315,7 +260,12 @@ export default class ConnectorsService {
         connectionId,
       });
 
-      await this.loadConfigurations(currentProject.id);
+      // The type writes what its files say about the connection (dbt:
+      // profiles.yml).
+      const configured = { ...currentProject, connectionId };
+      await getProjectTypeMain(getProjectType(configured))?.onConnectionChanged(
+        configured,
+      );
     }
 
     if (!connectionId) {
@@ -375,9 +325,8 @@ export default class ConnectorsService {
       await connector?.onRename(previous.connection, connection.connection);
     }
 
-    if (!canUseAsDbtConnection(connection.connection.type)) return;
-
-    // Find all projects using this connection and update their config files
+    // Find all projects using this connection; each one's type updates what
+    // its own files say about it
     const projects = await ProjectsService.loadProjects();
     const affectedProjects = projects.filter(
       (project) => project.connectionId === connection.id,
@@ -388,11 +337,14 @@ export default class ConnectorsService {
 
     for (const project of affectedProjects) {
       try {
-        const result = await updateProjectConfigFiles(
-          project.path,
-          project.name,
-          connection.connection,
-        );
+        // A type that keeps nothing about the connection in the project
+        // has nothing to update.
+        const result = (await getProjectTypeMain(
+          getProjectType(project),
+        )?.onConnectionEdited?.(project, connection.connection)) ?? {
+          success: true,
+          errors: [],
+        };
 
         if (!result.success) {
           updateErrors.push({
@@ -586,29 +538,6 @@ export default class ConnectorsService {
     return path.parse(url).name;
   };
 
-  static async generateRosettaYml(
-    connection: ConnectionInput,
-    projectName: string,
-  ): Promise<string> {
-    const connector = requireDbtConnector(
-      connection.type,
-      'Unsupported connection type!',
-    );
-    const yamlData: {
-      connections: RosettaConnection[];
-      openai_api_key?: string;
-    } = {
-      openai_api_key: `\${openai-api-key}`,
-      connections: [
-        (await connector.toMainConfEntry(
-          connection,
-          projectName,
-        )) as unknown as RosettaConnection,
-      ],
-    };
-    return yaml.dump(yamlData);
-  }
-
   static async validateConnection(conn: ConnectionInput): Promise<void> {
     if (!conn.type) {
       throw new Error('Connection type is required');
@@ -616,206 +545,6 @@ export default class ConnectorsService {
     await requireConnector(conn.type, 'Unsupported connection type!').validate(
       conn,
     );
-  }
-
-  static async generateJdbcUrl(conn: ConnectionInput): Promise<string> {
-    return requireDbtConnector(
-      conn.type,
-      'Unsupported connection type!',
-    ).toJdbcUrl(conn);
-  }
-
-  private static async mapToRosettaConnection(
-    connection: ConnectionInput,
-    project: Project,
-  ): Promise<RosettaConnection> {
-    return requireDbtConnector(
-      connection.type,
-      'Unsupported connection type!',
-    ).toRosettaConnection(connection, project);
-  }
-
-  private static mapToDbtConnection(conn: ConnectionInput): DBTConnection {
-    return requireDbtConnector(
-      conn.type,
-      `Unsupported connection type: ${(conn as ConnectionInput).type}`,
-    ).toDbtConnection(conn);
-  }
-
-  private static async mapToDbtProfiles(
-    name: string,
-    conn: ConnectionInput,
-  ): Promise<string> {
-    const profileConfig = {
-      [name]: {
-        target: 'dev',
-        outputs: {
-          dev: await this.mapToDbtProfileOutput(conn),
-        },
-      },
-    };
-
-    return yaml.dump(profileConfig);
-  }
-
-  static async generateProfilesYml(
-    name: string,
-    connection: ConnectionInput,
-  ): Promise<string> {
-    return this.mapToDbtProfiles(name, connection);
-  }
-
-  private static async mapToDbtProfileOutput(
-    conn: ConnectionInput,
-  ): Promise<any> {
-    return requireDbtConnector(
-      conn.type,
-      'Unsupported connection type!',
-    ).toProfileOutput(conn);
-  }
-
-  /**
-   * Parse profiles.yml and main.conf files from a project and extract connection information
-   */
-  static async parseProjectConnectionFiles(projectPath: string): Promise<{
-    dbtConnection?: DBTConnection;
-    rosettaConnection?: RosettaConnection;
-    connectionInput?: ConnectionInput;
-  }> {
-    const result: {
-      dbtConnection?: DBTConnection;
-      rosettaConnection?: RosettaConnection;
-      connectionInput?: ConnectionInput;
-    } = {};
-
-    try {
-      // Parse profiles.yml
-      const profilesPath = path.join(projectPath, 'profiles.yml');
-      if (fs.existsSync(profilesPath)) {
-        const dbtConnection = await this.parseProfilesYml(profilesPath);
-        if (dbtConnection) {
-          result.dbtConnection = dbtConnection;
-          result.connectionInput =
-            this.mapDBTConnectionToConnectionInput(dbtConnection) ?? undefined;
-        }
-      }
-
-      const mainConfPath = path.join(projectPath, 'rosetta', 'main.conf');
-      if (fs.existsSync(mainConfPath)) {
-        const rosettaConnection = await this.parseMainConf(mainConfPath);
-        if (rosettaConnection) {
-          result.rosettaConnection = rosettaConnection;
-        }
-      }
-    } catch {
-      /* empty */
-    }
-
-    return result;
-  }
-
-  /**
-   * Resolves a profiles.yml value of the exact form `{{ env_var("NAME") }}`
-   * (as written by generateProfilesYml) from process.env. Any other value,
-   * or a placeholder whose variable is not set, is returned unchanged.
-   */
-  private static resolveExactEnvVar(value: unknown): unknown {
-    if (typeof value !== 'string') return value;
-    const match = value.match(
-      /^\s*\{\{\s*env_var\(\s*["']([^"']+)["']\s*\)\s*\}\}\s*$/,
-    );
-    if (!match) return value;
-    return process.env[match[1]] ?? value;
-  }
-
-  /**
-   * Parse profiles.yml file and extract DBT connection information
-   */
-  private static async parseProfilesYml(
-    profilesPath: string,
-  ): Promise<DBTConnection | null> {
-    try {
-      const profilesContent = await fs.promises.readFile(profilesPath, 'utf8');
-      const profilesData = yaml.load(profilesContent) as any;
-
-      // Find the first profile (excluding 'config')
-      const profileNames = Object.keys(profilesData).filter(
-        (key) => key !== 'config',
-      );
-      if (profileNames.length === 0) return null;
-
-      const profile = profilesData[profileNames[0]];
-      const devOutput = profile?.outputs?.dev;
-
-      if (!devOutput || !devOutput.type) return null;
-
-      const connector = dbtConnectorForAdapter(devOutput.type);
-      return connector
-        ? connector.fromProfileOutput(devOutput, {
-            profilesPath,
-            resolveEnvVar: (value) => this.resolveExactEnvVar(value),
-          })
-        : null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  /**
-   * Maps a DBTConnection to a ConnectionInput
-   * @param dbtConnection - The DBT connection configuration
-   * @param connectionName - Name for the connection (since DBT connections don't have names)
-   * @returns ConnectionInput or null if mapping fails
-   */
-  private static mapDBTConnectionToConnectionInput(
-    dbtConnection: DBTConnection,
-    connectionName: string = 'DBT Connection',
-  ): ConnectionInput | null {
-    try {
-      return (
-        dbtConnectorForAdapter(dbtConnection.type)?.toConnectionInput(
-          dbtConnection,
-          connectionName,
-        ) ?? null
-      );
-    } catch (error) {
-      return null;
-    }
-  }
-
-  /**
-   * Parse main.conf file and extract Rosetta connection information
-   */
-  private static async parseMainConf(
-    mainConfPath: string,
-  ): Promise<RosettaConnection | null> {
-    try {
-      const mainConfContent = await fs.promises.readFile(mainConfPath, 'utf8');
-      const mainConfData = yaml.load(mainConfContent) as any;
-
-      const connections = mainConfData?.connections;
-      if (
-        !connections ||
-        !Array.isArray(connections) ||
-        connections.length === 0
-      ) {
-        return null;
-      }
-
-      // Return the first connection
-      const connection = connections[0];
-      return {
-        name: connection.name,
-        dbType: connection.dbType,
-        databaseName: connection.databaseName,
-        schemaName: connection.schemaName,
-        url: connection.url,
-        userName: connection.userName,
-        password: connection.password,
-      };
-    } catch (error) {
-      return null;
-    }
   }
 
   static async setConnectionEnvVariable(

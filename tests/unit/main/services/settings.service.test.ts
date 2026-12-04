@@ -8,6 +8,7 @@ import { TaskManagerService } from '../../../../src/main/services/taskManager.se
 import { FlowfileService } from '../../../../src/main/services/flowfile.service';
 import * as fileHelper from '../../../../src/main/utils/fileHelper';
 import databaseStore from '../../../../src/main/database';
+import { registerFactoryResetTargets } from '../../../../src/main/services/factoryResetTargets';
 
 jest.mock('openai', () => ({
   OpenAI: jest.fn(),
@@ -190,14 +191,22 @@ describe('SettingsService (main)', () => {
       jest.useFakeTimers();
       stubDb({
         projects: [{ path: '/tmp/dbt-studio-project' }],
-        settings: {
-          rosettaPath:
-            '/tmp/dbt-studio-home/.rosetta/rosetta-1-mac/rosetta-1-mac/bin/rosetta',
-        },
+        settings: {},
       });
+      // What an extension keeps outside Studio's folders (the Rosetta CLI).
+      const removeProvider = registerFactoryResetTargets(async () => [
+        {
+          category: 'managed Rosetta',
+          target: '/tmp/dbt-studio-home/.rosetta/rosetta-1-mac',
+        },
+      ]);
       const session = makeSession();
 
-      await SettingsService.resetFactorySettings(session as any);
+      try {
+        await SettingsService.resetFactorySettings(session as any);
+      } finally {
+        removeProvider();
+      }
 
       expect(DuckDBBootstrap.beginFactoryReset).toHaveBeenCalled();
       expect(session.clearStorageData).toHaveBeenCalledWith();
@@ -309,5 +318,4 @@ describe('SettingsService (main)', () => {
       );
     });
   });
-
 });

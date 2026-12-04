@@ -1,12 +1,18 @@
 import type { ExtensionMainModule } from '../../extensionApi/main';
 import { analyticsManifest } from '../../extensions/analytics/manifest.shared';
 import { analyticsMain } from '../../extensions/analytics/main';
+import { dbtManifest } from '../../extensions/dbt/manifest.shared';
+import { dbtMain } from '../../extensions/dbt/main';
+import { dbtChartsManifest } from '../../extensions/dbt-charts/manifest.shared';
+import { dbtChartsMain } from '../../extensions/dbt-charts/main';
 import { mediaManifest } from '../../extensions/media/manifest.shared';
 import { mediaMain } from '../../extensions/media/main';
 import { notebooksManifest } from '../../extensions/notebooks/manifest.shared';
 import { notebooksMain } from '../../extensions/notebooks/main';
 import { pipelineManifest } from '../../extensions/pipeline/manifest.shared';
 import { pipelineMain } from '../../extensions/pipeline/main';
+import { rosettaCliManifest } from '../../extensions/rosetta-cli/manifest.shared';
+import { rosettaCliMain } from '../../extensions/rosetta-cli/main';
 import { sqlManifest } from '../../extensions/sql/manifest.shared';
 import { sqlMain } from '../../extensions/sql/main';
 
@@ -15,6 +21,12 @@ export interface BuiltinMainExtension {
   manifest: unknown;
   /** Its main half. Absent when the extension only has a UI half. */
   module?: ExtensionMainModule;
+  /**
+   * Always on: shown on the Extensions screen with its switch greyed out.
+   * Decided here and not in the manifest, so only an extension compiled
+   * into Studio can be one.
+   */
+  locked?: boolean;
 }
 
 /**
@@ -23,7 +35,12 @@ export interface BuiltinMainExtension {
  * outside `src/extensions/` that import from it.
  */
 export const builtinMainExtensions: BuiltinMainExtension[] = [
+  { manifest: dbtManifest, module: dbtMain, locked: true },
+  { manifest: rosettaCliManifest, module: rosettaCliMain, locked: true },
   { manifest: pipelineManifest, module: pipelineMain },
+  // After Pipelines: the project agent lists the chart tools after the
+  // pipeline tools.
+  { manifest: dbtChartsManifest, module: dbtChartsMain },
   { manifest: sqlManifest, module: sqlMain },
   { manifest: analyticsManifest, module: analyticsMain },
   { manifest: notebooksManifest, module: notebooksMain },

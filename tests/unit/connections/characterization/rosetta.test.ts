@@ -1,9 +1,14 @@
 import './mocks';
+import {
+  generateJdbcUrl,
+  generateRosettaYml,
+  mapToRosettaConnection,
+  updateMainConf,
+} from './dbtFiles';
 import fs from 'fs';
 import path from 'path';
 import ConnectorsService from '../../../../src/main/services/connectors.service';
 import { installDuckLakeInstances } from './duckLakeFixtures';
-import { updateMainConf } from '../../../../src/main/utils/yamlPartialUpdate';
 import {
   DBT_TYPES,
   allFixtures,
@@ -41,7 +46,7 @@ describe('rosetta generation characterization', () => {
     it(`${type} (${label}): generateJdbcUrl`, async () => {
       let value: unknown;
       try {
-        value = await ConnectorsService.generateJdbcUrl(conn);
+        value = await generateJdbcUrl(conn);
       } catch (e) {
         value = { error: (e as Error).message };
       }
@@ -51,7 +56,7 @@ describe('rosetta generation characterization', () => {
     it(`${type} (${label}): generateRosettaYml`, async () => {
       let value: unknown;
       try {
-        value = await ConnectorsService.generateRosettaYml(conn, 'proj');
+        value = await generateRosettaYml(conn, 'proj');
       } catch (e) {
         value = { error: (e as Error).message };
       }
@@ -62,7 +67,7 @@ describe('rosetta generation characterization', () => {
     it(`${type} (${label}): mapToRosettaConnection`, async () => {
       let value: unknown;
       try {
-        value = await svc.mapToRosettaConnection(conn, project);
+        value = await mapToRosettaConnection(conn, project);
       } catch (e) {
         value = { error: (e as Error).message };
       }
@@ -77,14 +82,14 @@ describe('rosetta generation characterization', () => {
         fs.mkdirSync(path.join(dir, 'rosetta'));
         let full: string;
         try {
-          full = await ConnectorsService.generateRosettaYml(conn, 'proj');
+          full = await generateRosettaYml(conn, 'proj');
         } catch (e) {
           // DIFF-6: the full path throws without short_database_path. Seed the
           // file from a sibling connection so the partial path still runs.
           full = `ERROR: ${(e as Error).message}`;
           fs.writeFileSync(
             path.join(dir, 'rosetta', 'main.conf'),
-            await ConnectorsService.generateRosettaYml(
+            await generateRosettaYml(
               { ...conn, short_database_path: 'warehouse.duckdb' } as any,
               'proj',
             ),
@@ -94,7 +99,7 @@ describe('rosetta generation characterization', () => {
           const tag1 = DIFF_TAGS[`${type}:${label}`];
           const seed =
             tag1 === 'DIFF-1' || tag1 === 'DIFF-2'
-              ? await ConnectorsService.generateRosettaYml(
+              ? await generateRosettaYml(
                   { ...conn, ssl: false } as any,
                   'proj',
                 )

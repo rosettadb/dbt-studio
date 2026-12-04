@@ -11,6 +11,7 @@ import {
   AnalyticsAgentBridge,
   rejectPendingAnalyticsRequests,
 } from './analyticsAgentBridge';
+import { bindDbtTools } from './dbtTools';
 
 // What the Analytics editor answers the agent with.
 const AGENT_RESPONSE_CHANNELS = [
@@ -26,6 +27,9 @@ const AGENT_RESPONSE_CHANNELS = [
  * Analytics screen.
  */
 const activate = (api: ExtensionMainApi): void => {
+  // The dbt tools of a linked dbt project come from the dbt extension.
+  bindDbtTools(api);
+
   registerAnalyticsPagesHandlers(api);
   registerStaticSiteHandlers(api);
 

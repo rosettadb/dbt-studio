@@ -9,174 +9,90 @@ import {
   Typography,
 } from '@mui/material';
 import { useUpdateSettings } from '../../controllers';
-import {
-  DBT_LINE_LABELS,
-  DbtAdaptersChoice,
-  DbtLine,
-  DbtLineChoice,
-  DbtVersionChoice,
-  FlowfileChoice,
-  SetupInstallProgress,
-  versionsOfLine,
-} from '../../components';
+import { SetupInstallProgress } from '../../components/setupInstallProgress';
+import type { SetupInstallRow } from '../../components/setupInstallProgress';
+import { flowfileSetupItem } from '../../components/flowfileSetup/flowfileSetupItem';
 import { client } from '../../config/client';
 import { settingsServices } from '../../services';
-import { listDbtCoreVersions } from '../../services/dbtVersions.service';
-import {
-  DBT_ADAPTER_PACKAGES,
-  DBT_ADAPTER_PACKAGE_DESCRIPTIONS,
-} from '../../../shared/dbtAdapterPackages';
+import type { SetupChoice, SetupItem } from '../../../extensionApi/renderer';
+import { setupItems } from '../../../extensionHost/renderer/contributions.renderer';
+import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
 
-const ADAPTERS = [
-  { name: 'dbt-core', description: 'The core dbt™ package' },
-  ...DBT_ADAPTER_PACKAGES.map((name) => ({
-    name,
-    description: DBT_ADAPTER_PACKAGE_DESCRIPTIONS[name],
-  })),
-];
+// Studio's own item, asked after those of extensions (dbt asks which dbt to
+// install).
+setupItems.add(flowfileSetupItem);
 
 const CHOICES_STEP = 0;
 const INSTALL_STEP = 1;
 const STEP_COUNT = 2;
 
-// The choices on page 1, made one after another in a vertical stepper.
-const CHOICES = ['line', 'version', 'adapters', 'tools'] as const;
-type Choice = (typeof CHOICES)[number];
-
-const DONE_TITLES: Record<Choice, string> = {
-  line: 'dbt version',
-  version: 'Version',
-  adapters: 'Adapters',
-  tools: 'Optional tools',
-};
+// A question of page 1 with the item it belongs to.
+type WizardChoice = { item: SetupItem; choice: SetupChoice };
 
 const Setup: React.FC = () => {
   const { mutateAsync: updateSettings } = useUpdateSettings();
+  const items = useRegistry(setupItems);
+  // The questions of every item, asked one after another in a vertical
+  // stepper.
+  const choices: WizardChoice[] = items.flatMap((item) =>
+    item.choices.map((choice) => ({ item, choice })),
+  );
   const [currentStep, setCurrentStep] = React.useState(CHOICES_STEP);
-  // The open choice (CHOICES.length when all are done) and how many are done.
+  // The open choice (choices.length when all are done) and how many are done.
   const [openChoice, setOpenChoice] = React.useState(0);
   const [completedChoices, setCompletedChoices] = React.useState(0);
-  const [dbtLine, setDbtLine] = React.useState<DbtLine | null>(null);
-  const [availableDbtVersions, setAvailableDbtVersions] = React.useState<
-    string[] | null
-  >(null);
-  const [chosenDbtVersions, setChosenDbtVersions] = React.useState<
-    Record<DbtLine, string | null>
-  >({ v1: null, v2: null });
-  const [selectedAdapters, setSelectedAdapters] = React.useState<string[]>(
-    ADAPTERS.map((a) => a.name),
-  );
-  const [includeFlowfile, setIncludeFlowfile] = React.useState(false);
+  // The answers, per item.
+  const [states, setStates] = React.useState<Record<string, unknown>>({});
   const [isInstalling, setIsInstalling] = React.useState(false);
 
+  const stateOf = (item: SetupItem) =>
+    item.id in states ? states[item.id] : item.initialState;
+  const updateState = (item: SetupItem, update: (previous: any) => unknown) =>
+    setStates((previous) => ({
+      ...previous,
+      [item.id]: update(
+        item.id in previous ? previous[item.id] : item.initialState,
+      ),
+    }));
+
   React.useEffect(() => {
-    const loadDbtVersions = async () => {
-      try {
-        // Stable only (the default), newest first. Nothing is pre-picked:
-        // the person chooses the version themselves.
-        const { versions } = await listDbtCoreVersions({ limit: 100 });
-        setAvailableDbtVersions(versions.map((item) => item.version));
-      } catch {
-        // No list (e.g. offline): the version step offers "Latest" and the
-        // install step looks the latest version up itself.
-        setAvailableDbtVersions([]);
-      }
-    };
-    loadDbtVersions();
+    // What an item needs before its questions (dbt: the versions to offer).
+    items.forEach((item) => {
+      item.load?.((update) => updateState(item, update));
+    });
   }, []);
 
-  // Marks a choice done and opens the next unfinished one (or none).
-  const completeChoice = (index: number) => {
-    const completed = Math.max(completedChoices, index + 1);
+  // Marks a choice done and opens the next unfinished one (or none). With
+  // `resetFollowing`, the choices after it start again.
+  const completeChoice = (
+    index: number,
+    options?: { resetFollowing?: boolean },
+  ) => {
+    const completed = options?.resetFollowing
+      ? index + 1
+      : Math.max(completedChoices, index + 1);
     setCompletedChoices(completed);
     setOpenChoice(completed);
   };
 
-  const pickDbtLine = (line: DbtLine) => {
-    if (line === dbtLine) {
-      completeChoice(0);
-      return;
-    }
-    // A different line starts again with no version picked.
-    setDbtLine(line);
-    setChosenDbtVersions((previous) => ({ ...previous, [line]: null }));
-    setCompletedChoices(1);
-    setOpenChoice(1);
-  };
-
-  const chosenVersion = dbtLine ? chosenDbtVersions[dbtLine] : null;
-  const adapterCount = ADAPTERS.length - 1;
-  const selectedAdapterCount = selectedAdapters.length - 1;
-
-  let versionSummary = 'Latest';
-  if (dbtLine && chosenVersion) {
-    versionSummary =
-      chosenVersion === versionsOfLine(availableDbtVersions, dbtLine)[0]
-        ? `${chosenVersion} (latest)`
-        : chosenVersion;
-  }
-  let adaptersSummary = `${selectedAdapterCount} of ${adapterCount} adapters`;
-  if (dbtLine === 'v2') adaptersSummary = '5 built-in adapters';
-  else if (selectedAdapterCount === adapterCount)
-    adaptersSummary = `All ${adapterCount} adapters`;
-
-  const choiceTitles: Record<Choice, string> = {
-    line: 'Which dbt™ version would you like to install?',
-    version: dbtLine
-      ? `Which version of ${DBT_LINE_LABELS[dbtLine]}?`
-      : 'Version',
-    adapters: 'Adapters',
-    tools: 'Optional tools',
-  };
-  const choiceSummaries: Record<Choice, string> = {
-    line: dbtLine ? DBT_LINE_LABELS[dbtLine] : '',
-    version: versionSummary,
-    adapters: adaptersSummary,
-    tools: includeFlowfile ? 'Flowfile' : 'None',
-  };
-
-  const renderChoice = (choice: Choice) => {
-    if (choice === 'line') {
-      return <DbtLineChoice dbtLine={dbtLine} onPick={pickDbtLine} />;
-    }
-    if (!dbtLine) return null;
-    if (choice === 'version') {
-      return (
-        <DbtVersionChoice
-          dbtLine={dbtLine}
-          availableVersions={availableDbtVersions}
-          chosenVersion={chosenVersion}
-          onPick={(version) => {
-            setChosenDbtVersions((previous) => ({
-              ...previous,
-              [dbtLine]: version,
-            }));
-            completeChoice(1);
-          }}
-        />
-      );
-    }
+  const renderChoice = ({ item, choice }: WizardChoice, index: number) => {
+    const body = (
+      <choice.Component
+        state={stateOf(item)}
+        setState={(update) => updateState(item, update)}
+        onDone={(options) => completeChoice(index, options)}
+      />
+    );
+    if (!choice.continueButton) return body;
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        {choice === 'adapters' ? (
-          <DbtAdaptersChoice
-            dbtLine={dbtLine}
-            adapters={ADAPTERS}
-            selectedAdapters={selectedAdapters}
-            setSelectedAdapters={setSelectedAdapters}
-          />
-        ) : (
-          <FlowfileChoice
-            includeFlowfile={includeFlowfile}
-            setIncludeFlowfile={setIncludeFlowfile}
-          />
-        )}
+        {body}
         <Box>
           <Button
             variant="outlined"
             size="small"
-            data-testid={`setup-continue-${choice}`}
-            onClick={() => completeChoice(CHOICES.indexOf(choice))}
+            data-testid={`setup-continue-${choice.id}`}
+            onClick={() => completeChoice(index)}
           >
             Continue
           </Button>
@@ -184,6 +100,24 @@ const Setup: React.FC = () => {
       </Box>
     );
   };
+
+  // What the items install for the answers, and the Python they need.
+  const installs: SetupInstallRow[] = items.flatMap((item) => {
+    const install = item.install(stateOf(item));
+    return install ? [{ ...install, key: item.id }] : [];
+  });
+  const pythonRequirement = items
+    .map((item) => item.pythonRequirement?.(stateOf(item)) ?? null)
+    .reduce<{
+      minMinor: number;
+      neededBy: string;
+    } | null>(
+      (strictest, requirement) =>
+        requirement && (!strictest || requirement.minMinor > strictest.minMinor)
+          ? requirement
+          : strictest,
+      null,
+    );
 
   const finishSetup = async () => {
     // Load fresh settings: the installs saved new paths and versions that
@@ -224,13 +158,14 @@ const Setup: React.FC = () => {
         {currentStep === CHOICES_STEP && (
           <Box data-testid="setup-step-cli">
             <Stepper activeStep={openChoice} orientation="vertical">
-              {CHOICES.map((choice, index) => {
+              {choices.map((entry, index) => {
+                const { item, choice } = entry;
                 const isDone = index < completedChoices && index !== openChoice;
                 return (
                   <Step
-                    key={choice}
+                    key={`${item.id}.${choice.id}`}
                     completed={isDone}
-                    data-testid={`setup-choice-${choice}`}
+                    data-testid={`setup-choice-${choice.id}`}
                   >
                     <StepLabel
                       optional={
@@ -245,14 +180,14 @@ const Setup: React.FC = () => {
                             <Typography
                               variant="body2"
                               color="text.secondary"
-                              data-testid={`setup-summary-${choice}`}
+                              data-testid={`setup-summary-${choice.id}`}
                             >
-                              {choiceSummaries[choice]}
+                              {choice.summary(stateOf(item))}
                             </Typography>
                             <Button
                               size="small"
                               onClick={() => setOpenChoice(index)}
-                              data-testid={`setup-change-${choice}`}
+                              data-testid={`setup-change-${choice.id}`}
                               sx={{ minWidth: 0, p: 0, textTransform: 'none' }}
                             >
                               Change
@@ -263,24 +198,22 @@ const Setup: React.FC = () => {
                     >
                       <Typography sx={{ fontSize: 14, fontWeight: 500 }}>
                         {index === openChoice
-                          ? choiceTitles[choice]
-                          : DONE_TITLES[choice]}
+                          ? choice.title(stateOf(item))
+                          : choice.doneTitle}
                       </Typography>
                     </StepLabel>
-                    <StepContent>{renderChoice(choice)}</StepContent>
+                    <StepContent>{renderChoice(entry, index)}</StepContent>
                   </Step>
                 );
               })}
             </Stepper>
           </Box>
         )}
-        {currentStep === INSTALL_STEP && dbtLine && (
+        {currentStep === INSTALL_STEP && (
           <div data-testid="setup-step-install">
             <SetupInstallProgress
-              dbtLine={dbtLine}
-              dbtVersion={chosenVersion}
-              selectedAdapters={selectedAdapters}
-              includeFlowfile={includeFlowfile}
+              installs={installs}
+              pythonRequirement={pythonRequirement}
               onRunningChange={setIsInstalling}
             />
           </div>
@@ -309,7 +242,7 @@ const Setup: React.FC = () => {
             <Button
               variant="contained"
               data-testid="setup-install-btn"
-              disabled={completedChoices < CHOICES.length}
+              disabled={completedChoices < choices.length}
               onClick={() => {
                 setIsInstalling(true);
                 setCurrentStep(INSTALL_STEP);

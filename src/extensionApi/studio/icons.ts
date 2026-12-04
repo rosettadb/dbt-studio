@@ -1,2 +1,2 @@
 /** Studio's icon images. */
-export { icons } from '../../../assets';
+export { icons, rosettaIcon } from '../../../assets';

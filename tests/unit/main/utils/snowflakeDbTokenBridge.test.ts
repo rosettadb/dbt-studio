@@ -89,7 +89,10 @@ import {
   SnowflakeAuthManager,
 } from '../../../../src/connections/snowflake/snowflake.auth.main';
 import ConnectorsService from '../../../../src/main/services/connectors.service';
-import { updateProfilesYml } from '../../../../src/main/utils/yamlPartialUpdate';
+import {
+  generateProfilesYml,
+  updateProfilesYml,
+} from '../../connections/characterization/dbtFiles';
 
 const oauthConnection = {
   id: 'conn-oauth-1',
@@ -299,7 +302,7 @@ describe('Snowflake dbt token bridge', () => {
   });
 
   it('generates oauth+token profiles with no password for dbt', async () => {
-    const yml = await ConnectorsService.generateProfilesYml(
+    const yml = await generateProfilesYml(
       'snowflake_web',
       oauthConnection.connection,
     );

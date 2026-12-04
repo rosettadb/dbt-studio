@@ -184,9 +184,12 @@ export type ExtensionConnectionDescriptor = {
 };
 
 /**
- * The full descriptor for a database an extension adds. A dbt project needs
- * a dbt connector (profiles, adapter install), which the extension API does
- * not carry yet, so such a database is never offered to dbt projects.
+ * The full descriptor for a database an extension adds. `capabilities.dbt`
+ * is the extension's own statement that dbt projects can use the database;
+ * its main half backs that with its dbt support (`integrations` of
+ * `api.connections.register`), and is refused when the two disagree.
+ * `dbtV2` is not the extension's to set: whether the Rust engine has the
+ * adapter is the dbt extension's answer.
  */
 export function completeExtensionDescriptor(
   input: ExtensionConnectionDescriptor,
@@ -206,7 +209,7 @@ export function completeExtensionDescriptor(
       icebergCatalog: false,
       listedByDefault: true,
       ...input.capabilities,
-      dbt: false,
+      dbt: input.capabilities?.dbt === true,
       dbtV2: false,
     },
     secrets: input.secrets ?? DEFAULT_SECRETS,

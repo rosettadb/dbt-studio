@@ -1,14 +1,14 @@
-import { canUseAsDbtConnection } from '../connections/registry.shared';
 import type { ProjectType, ProjectTypeDefinition } from '../types/projectTypes';
 
 /**
  * Project type definitions (plan 95a), used by main and renderer: labels,
  * capabilities, accepted connections and the New Project wizard's Include
  * items. Types are in src/types/projectTypes.ts.
+ *
+ * Analytics projects are Studio's own. Other types are added by the
+ * extension that owns them, in both processes (the dbt extension adds dbt
+ * projects), with `registerProjectType`.
  */
-
-/** dbt Include item: the empty dbt folders (models, seeds, macros, ...). */
-export const DBT_TEMPLATE_FOLDERS_ITEM = 'dbtFolders';
 
 /**
  * Analytics Include items. The list and its defaults are a proposal waiting
@@ -25,33 +25,10 @@ export const ANALYTICS_ITEMS = {
   gitignore: 'gitignore',
 } as const;
 
-const dbtProjectType: ProjectTypeDefinition = {
-  id: 'dbt',
-  label: 'dbt project',
-  title: 'dbt Project',
-  description:
-    'Build, test and document data models with dbt Core, Rosetta layers and pipelines.',
-  capabilities: {
-    dbt: true,
-    rosettaLayers: true,
-    lineage: true,
-    runHistory: true,
-    pipelines: true,
-    datalakeAsInstance: false,
-  },
-  acceptsConnection: canUseAsDbtConnection,
-  templateItems: [
-    {
-      id: DBT_TEMPLATE_FOLDERS_ITEM,
-      label: 'Template dbt directories',
-      description: 'analysis, macros, models, seeds, snapshots and tests',
-      defaultOn: true,
-    },
-  ],
-};
-
 const analyticsProjectType: ProjectTypeDefinition = {
   id: 'analytics',
+  // After the types of extensions in the New Project wizard.
+  order: 1000,
   label: 'Analytics project',
   title: 'Analytics Project',
   description:
@@ -116,22 +93,38 @@ const analyticsProjectType: ProjectTypeDefinition = {
   ],
 };
 
-/** One definition per type. A missing key fails tsc. */
-const definitions: { readonly [K in ProjectType]: ProjectTypeDefinition } = {
-  dbt: dbtProjectType,
-  analytics: analyticsProjectType,
-};
+const definitions = new Map<string, ProjectTypeDefinition>([
+  [analyticsProjectType.id, analyticsProjectType],
+]);
 
-/** Wizard order. */
-const ORDER: ProjectType[] = ['dbt', 'analytics'];
+/**
+ * Adds a project type. Returns the function that takes it out again. An id
+ * that is already taken is refused.
+ */
+export function registerProjectType(
+  definition: ProjectTypeDefinition,
+): () => void {
+  if (definitions.has(definition.id)) {
+    throw new Error(`There already is a "${definition.id}" project type`);
+  }
+  definitions.set(definition.id, definition);
+  return () => {
+    if (definitions.get(definition.id) === definition) {
+      definitions.delete(definition.id);
+    }
+  };
+}
 
+/**
+ * The type of projects saved before project types existed (plan 95a): they
+ * have no `type` and are dbt projects. Also the type the New Project wizard
+ * opens on.
+ */
 export const DEFAULT_PROJECT_TYPE: ProjectType = 'dbt';
 
+/** Whether `value` is the id of a project type Studio knows right now. */
 export function isProjectType(value: unknown): value is ProjectType {
-  return (
-    typeof value === 'string' &&
-    Object.prototype.hasOwnProperty.call(definitions, value)
-  );
+  return typeof value === 'string' && definitions.has(value);
 }
 
 /** The project's type; projects saved before plan 95a have none and are dbt. */
@@ -142,10 +135,15 @@ export function getProjectType(
   return isProjectType(type) ? type : DEFAULT_PROJECT_TYPE;
 }
 
+/**
+ * The definition of a type. A type Studio does not know right now (its
+ * extension is not running) gets the Analytics definition: the project
+ * opens as a plain folder of files, without what its own type adds.
+ */
 export function getProjectTypeDefinition(
   type: ProjectType,
 ): ProjectTypeDefinition {
-  return definitions[type] ?? definitions[DEFAULT_PROJECT_TYPE];
+  return definitions.get(type) ?? analyticsProjectType;
 }
 
 /** Shorthand for getProjectTypeDefinition(getProjectType(project)). */
@@ -155,8 +153,20 @@ export function projectTypeOf(
   return getProjectTypeDefinition(getProjectType(project));
 }
 
+/** Wizard order: by `order`, Analytics (Studio's own) last. */
 export function listProjectTypes(): ProjectTypeDefinition[] {
-  return ORDER.map((type) => definitions[type]);
+  return Array.from(definitions.values()).sort(
+    (a, b) =>
+      (a.order ?? Number.MAX_SAFE_INTEGER) -
+      (b.order ?? Number.MAX_SAFE_INTEGER),
+  );
+}
+
+/** The type the New Project wizard opens on. */
+export function defaultNewProjectType(): ProjectType {
+  return isProjectType(DEFAULT_PROJECT_TYPE)
+    ? DEFAULT_PROJECT_TYPE
+    : listProjectTypes()[0].id;
 }
 
 /** The Include items that are on when the wizard opens for this type. */

@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { useDbtRunHistory } from '../../../../src/renderer/hooks/useDbtRunHistory';
+import { useDbtRunHistory } from '../../../../src/extensions/dbt/renderer/runHistory/useDbtRunHistory';
 
 describe('useDbtRunHistory', () => {
   const projectId = 'project-1';

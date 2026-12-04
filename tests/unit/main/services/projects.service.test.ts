@@ -10,6 +10,12 @@ import ConnectorsService from '../../../../src/main/services/connectors.service'
 import SecureStorageService from '../../../../src/main/services/secureStorage.service';
 import type { Project } from '../../../../src/types/backend';
 import { connectors } from '../../../../src/connections/registry.main';
+import { dbtProjectTypeMain } from '../../../../src/extensions/dbt/main/dbtProjectTypeMain';
+import { addProjectParticipant } from '../../../../src/extensions/dbt/main/project/projectParticipants';
+import { registerProjectTypeMain } from '../../../../src/main/services/projectTypeMains';
+
+// What a dbt project does reaches Studio the way the dbt extension adds it.
+registerProjectTypeMain('dbt', dbtProjectTypeMain);
 
 jest.mock('@aws-sdk/client-s3', () => {
   const Dummy = class {};
@@ -79,19 +85,28 @@ jest.mock('../../../../src/main/services/secureStorage.service', () => ({
   },
 }));
 
-const loadConfigurations = jest.fn();
-const parseProjectConnectionFiles = jest.fn();
-
 jest.mock('../../../../src/main/services/connectors.service', () => ({
   __esModule: true,
   default: {
     getConnectionById: jest.fn(),
     extractSchemaFromConnection: jest.fn(),
-    loadConfigurations: (...args: any[]) => loadConfigurations(...args),
-    parseProjectConnectionFiles: (...args: any[]) =>
-      parseProjectConnectionFiles(...args),
   },
 }));
+
+// The two steps of a dbt project these tests watch: its files written from
+// the connection, and its connection files read back.
+const loadConfigurations = jest.spyOn(
+  dbtProjectTypeMain,
+  'onConnectionChanged',
+);
+const parseProjectConnectionFiles = jest.spyOn(
+  dbtProjectTypeMain,
+  'readConnectionFiles',
+);
+// An extension that keeps a file of its own in dbt projects, the way the
+// Rosetta CLI extension keeps `rosetta/main.conf`.
+const copyMainConf = jest.fn().mockResolvedValue(undefined);
+addProjectParticipant({ prepareImported: copyMainConf });
 
 const mockedGetSnapshot = databaseStore.getSnapshot as jest.Mock;
 const mockedTransaction = databaseStore.transaction as jest.Mock;
@@ -105,6 +120,8 @@ describe('ProjectsService (main)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    loadConfigurations.mockResolvedValue(undefined);
+    parseProjectConnectionFiles.mockResolvedValue({});
     fakeDb = { connections: [], projects: [] };
     mockedGetSnapshot.mockImplementation(() => Promise.resolve(fakeDb));
     mockedTransaction.mockImplementation(
@@ -146,7 +163,7 @@ describe('ProjectsService (main)', () => {
   });
 
   describe('getProject', () => {
-    it('updates lastOpenedAt and returns configured project when ConnectorsService.loadConfigurations succeeds', async () => {
+    it('updates lastOpenedAt and returns configured project when its connection files are read', async () => {
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(123);
 
       fakeDb = {
@@ -165,7 +182,7 @@ describe('ProjectsService (main)', () => {
       parseProjectConnectionFiles.mockResolvedValue({
         rosettaConnection: { dialect: 'duckdb' },
         dbtConnection: { type: 'duckdb' },
-      });
+      } as any);
 
       const result = await ProjectsService.getProject('p1');
 
@@ -174,7 +191,9 @@ describe('ProjectsService (main)', () => {
           expect.objectContaining({ id: 'p1', lastOpenedAt: 123 }),
         ]),
       );
-      expect(parseProjectConnectionFiles).toHaveBeenCalledWith('/tmp/proj');
+      expect(parseProjectConnectionFiles).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'p1', path: '/tmp/proj' }),
+      );
       expect(result).toEqual(
         expect.objectContaining({
           id: 'p1',
@@ -186,7 +205,7 @@ describe('ProjectsService (main)', () => {
       nowSpy.mockRestore();
     });
 
-    it('falls back to raw project when ConnectorsService.loadConfigurations throws', async () => {
+    it('falls back to raw project when reading its connection files fails', async () => {
       fakeDb = {
         connections: [],
         projects: [
@@ -212,7 +231,6 @@ describe('ProjectsService (main)', () => {
   // Plan 95a: create, edit, clone and import for dbt and Analytics projects
   describe('project types', () => {
     let root: string;
-    let copyMainConf: jest.SpyInstance;
     const savedProjects = (): Project[] => {
       const call = (databaseStore.updateField as jest.Mock).mock.calls.find(
         ([field]) => field === 'projects',
@@ -223,13 +241,9 @@ describe('ProjectsService (main)', () => {
 
     beforeEach(() => {
       root = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-types-'));
-      copyMainConf = jest
-        .spyOn(ProjectsService, 'copyRosettaMainConf')
-        .mockResolvedValue(undefined);
     });
 
     afterEach(() => {
-      copyMainConf.mockRestore();
       fs.rmSync(root, { recursive: true, force: true });
     });
 
@@ -276,7 +290,9 @@ describe('ProjectsService (main)', () => {
         createdAt: '',
         connectionId: 'pg-1',
       });
-      expect(loadConfigurations).toHaveBeenCalledWith('p1');
+      expect(loadConfigurations).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'p1', connectionId: 'pg-1' }),
+      );
     });
 
     it('clones a repo without dbt_project.yml as an Analytics project', async () => {
@@ -300,7 +316,9 @@ describe('ProjectsService (main)', () => {
       expect(project).toEqual(
         expect.objectContaining({ type: 'dbt', name: 'shop_repo' }),
       );
-      expect(copyMainConf).toHaveBeenCalledWith(root);
+      expect(copyMainConf).toHaveBeenCalledWith(
+        expect.objectContaining({ projectPath: root, source: 'clone' }),
+      );
     });
 
     it('imports a folder without dbt_project.yml as Analytics, without asking', async () => {
@@ -336,7 +354,9 @@ describe('ProjectsService (main)', () => {
       expect(project).toEqual(
         expect.objectContaining({ type: 'dbt', path: dbtRoot, name: 'shop' }),
       );
-      expect(copyMainConf).toHaveBeenCalledWith(dbtRoot);
+      expect(copyMainConf).toHaveBeenCalledWith(
+        expect.objectContaining({ projectPath: dbtRoot, source: 'folder' }),
+      );
     });
   });
 });

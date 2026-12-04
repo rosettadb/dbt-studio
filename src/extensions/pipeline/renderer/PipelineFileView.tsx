@@ -26,6 +26,7 @@ import {
 } from '../../../extensionApi/studio/controllers';
 import { usePipelineActionId } from '../../../extensionApi/studio/cloudRunController';
 import { projectsServices } from '../../../extensionApi/studio/services';
+import { useIsDbtV2 } from './dbtApi';
 import { usePipelineMacros } from './usePipelineMacros';
 import type {
   FileViewDefinition,
@@ -50,7 +51,7 @@ const PipelineFileView: React.FC<FileViewProps> = ({ tab, project }) => {
   const { cancel: cancelTask } = useTaskManager();
 
   const isCloud = settings?.env === 'cloud';
-  const isDbtV2 = !!settings?.dbtVersion?.startsWith('2.');
+  const isDbtV2 = useIsDbtV2();
 
   const cloudFile = getPipelineCloudFile(tab.path, project.path);
   const localFile = getPipelineRelativePath(tab.path, project.path);

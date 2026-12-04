@@ -18,6 +18,13 @@ export interface ProjectToolInfo {
  */
 export interface ProjectAgentToolset {
   id: string;
+  /**
+   * The kinds of project this toolset is for (`dbt`, `analytics`). In a
+   * project of another kind its tools are not given to the agent and its
+   * text and context are left out. Without it the toolset is for every
+   * project.
+   */
+  projectTypes?: ReadonlyArray<string>;
   /** The tools, in the order they are given to the model. */
   tools: ProjectToolInfo[];
   /** Builds the tools for a project, keyed by tool name. */
@@ -80,6 +87,20 @@ export function registerProjectToolset(
 export const listProjectToolsets = (): ReadonlyArray<ProjectAgentToolset> =>
   toolsets;
 
+/**
+ * The toolsets for a project of `projectType`, in the order they were
+ * added. Without a type (it could not be determined) only the toolsets
+ * that are for every project.
+ */
+export const projectToolsetsFor = (
+  projectType: string | undefined,
+): ReadonlyArray<ProjectAgentToolset> =>
+  toolsets.filter(
+    (toolset) =>
+      !toolset.projectTypes ||
+      (projectType !== undefined && toolset.projectTypes.includes(projectType)),
+  );
+
 /** The name of every contributed tool. */
 export const projectToolsetToolNames = (): string[] =>
   toolsets.flatMap((toolset) => toolset.tools.map((info) => info.name));
@@ -93,8 +114,9 @@ export const projectToolsetReadOnlyNames = (): string[] =>
 /** The contributed tools of a project, in toolset order. */
 export const createProjectToolsetTools = (
   projectPath: string,
+  projectType: string | undefined,
 ): Record<string, any> =>
-  toolsets.reduce<Record<string, any>>(
+  projectToolsetsFor(projectType).reduce<Record<string, any>>(
     (tools, toolset) => ({ ...tools, ...toolset.createTools(projectPath) }),
     {},
   );
@@ -102,10 +124,10 @@ export const createProjectToolsetTools = (
 /** The context blocks of the toolsets for one run, as `{ tag, text }`. */
 export const buildProjectToolsetContexts = async (
   projectPath: string,
-  project: { hasDbt: boolean },
+  project: { hasDbt: boolean; type: string | undefined },
 ): Promise<Array<{ tag: string; text: string }>> => {
   const built = await Promise.all(
-    toolsets.map(async (toolset) => ({
+    projectToolsetsFor(project.type).map(async (toolset) => ({
       tag: toolset.context?.tag ?? '',
       text: toolset.context
         ? await toolset.context.build(projectPath, project)

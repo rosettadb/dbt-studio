@@ -25,6 +25,7 @@ import {
   PipelineProjectChoiceDialog,
   pipelineDashboardCard,
 } from './PipelineHomeContributions';
+import { bindDbtApi } from './dbtApi';
 import { ipc } from './ipc';
 
 /**
@@ -34,6 +35,8 @@ import { ipc } from './ipc';
 const activate = (api: ExtensionRendererApi): void => {
   // The extension's own code reaches the main process through `api.ipc`.
   ipc.bind(api.ipc);
+  // Which dbt engine is installed is asked from the dbt extension.
+  bindDbtApi(api);
 
   // State of the local runner, around the whole app: the pipeline view, the
   // run dialogs and the runner logs panel all read it.

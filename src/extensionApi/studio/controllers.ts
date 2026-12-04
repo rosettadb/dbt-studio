@@ -1,4 +1,5 @@
 export {
+  useApiKey,
   useConfigureConnection,
   useDuckLakeInstances,
   useFilePicker,
@@ -6,10 +7,15 @@ export {
   useGetConnections,
   useGetSelectedProject,
   useGetSettings,
+  useGetSettingsWithDatabaseInfo,
   useImportConnectionFromNotebook,
+  useInstallPython,
   useRenameDuckLakeColumn,
   useRenameDuckLakeTable,
+  useSaveFileContent,
   useSetConnectionEnvVariable,
   useTestConnection,
   useUpdateConnection,
+  useUpdateProject,
+  useUpdateSettings,
 } from '../../renderer/controllers';

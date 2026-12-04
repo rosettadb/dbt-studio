@@ -12,10 +12,13 @@ import MainDatabaseService from '../../../../src/main/services/mainDatabase.serv
 import { getVercelModel } from '../../../../src/main/services/ai/agentAdapter';
 import { registerProjectToolset } from '../../../../src/main/services/ai/agents/projectToolsets';
 import { pipelineToolset } from '../../../../src/extensions/pipeline/main/pipelineToolset';
+import { registerProjectAgentProfile } from '../../../../src/main/services/ai/agents/projectAgentProfiles';
+import { dbtAgentProfile } from '../../../../src/extensions/dbt/main/agent/dbtAgentProfile';
 
 // The pipeline tools reach the project agent the way the Pipelines extension
-// gives them.
+// gives them, and the dbt tools the way the dbt extension does.
 registerProjectToolset(pipelineToolset);
+registerProjectAgentProfile('dbt', dbtAgentProfile);
 
 // Mock everything agent.service imports
 jest.mock('fs-extra', () => ({
@@ -84,7 +87,7 @@ jest.mock('../../../../src/main/services/ai/skills/loadSkillTool', () => ({
   createLoadSkillTool: jest.fn(),
 }));
 
-jest.mock('../../../../src/main/services/ai/tools/dbt.tools', () => ({
+jest.mock('../../../../src/extensions/dbt/main/agent/dbt.tools', () => ({
   dbtTools: {
     readDbtModel: {},
     writeDbtModel: {},

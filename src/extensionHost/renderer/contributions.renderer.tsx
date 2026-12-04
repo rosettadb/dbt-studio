@@ -1,15 +1,19 @@
 import React from 'react';
 import type {
   AppProvider,
+  ConsoleCommand,
   DashboardCard,
   EditorAction,
   FileTreeHoverPreview,
+  FileTreeIcon,
   FileTreeRowAction,
   NavigationItem,
   ProjectMenuItem,
   ScreenDefinition,
   SettingsPage,
+  SetupItem,
   SlotContribution,
+  StatusBarItem,
   WorkspaceTab,
 } from '../../extensionApi/renderer';
 import {
@@ -39,9 +43,25 @@ export const fileTreeRowActions = createRegistry<FileTreeRowAction>({
   compare: byOrder,
 });
 export const fileTreeHoverPreviews = createRegistry<FileTreeHoverPreview>();
+export const fileTreeIcons = createRegistry<FileTreeIcon>({ compare: byOrder });
 export const projectMenuItems = createRegistry<ProjectMenuItem>({
   compare: byOrder,
 });
+
+export const setupItems = createRegistry<SetupItem>({ compare: byOrder });
+export const consoleCommands = createRegistry<ConsoleCommand>({
+  compare: byOrder,
+});
+export const statusBarItems = createRegistry<StatusBarItem>({
+  compare: byOrder,
+});
+
+/**
+ * The entries extensions added to the run menu of the project screen, for
+ * the component that shows that menu.
+ */
+export const useProjectMenuItems = (): ReadonlyArray<ProjectMenuItem> =>
+  useRegistry(projectMenuItems);
 
 const workspaceTabRegistries = new Map<string, Registry<WorkspaceTab>>();
 

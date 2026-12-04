@@ -45,25 +45,28 @@ jest.mock('../../../src/renderer/services', () => ({
   },
 }));
 
-jest.mock('../../../src/renderer/services/dbtVersions.service', () => ({
-  listDbtCoreVersions: (options: unknown) => listDbtCoreVersions(options),
-  installPackageVersion: (request: unknown) => installPackageVersion(request),
-  installLatestPackage: (request: unknown) => installLatestPackage(request),
-  getInstalledDbtCore: () => getInstalledDbtCore(),
-}));
+jest.mock(
+  '../../../src/extensions/dbt/renderer/runtime/dbtVersions.service',
+  () => ({
+    listDbtCoreVersions: (options: unknown) => listDbtCoreVersions(options),
+    installPackageVersion: (request: unknown) => installPackageVersion(request),
+    installLatestPackage: (request: unknown) => installLatestPackage(request),
+    getInstalledDbtCore: () => getInstalledDbtCore(),
+  }),
+);
 
 jest.mock('../../../src/renderer/services/flowfile.service', () => ({
   flowfileInstall: () => flowfileInstall(),
 }));
 
-// Only the setup components; the full components index pulls in the whole app.
-jest.mock('../../../src/renderer/components', () => ({
-  ...jest.requireActual('../../../src/renderer/components/dbtSetup'),
-  ...jest.requireActual('../../../src/renderer/components/flowfileSetup'),
-  ...jest.requireActual(
-    '../../../src/renderer/components/setupInstallProgress',
-  ),
-}));
+// The questions about dbt reach the wizard the way the dbt extension adds
+// them.
+// eslint-disable-next-line import/first
+import { setupItems } from '../../../src/extensionHost/renderer/contributions.renderer';
+// eslint-disable-next-line import/first
+import { dbtSetupItem } from '../../../src/extensions/dbt/renderer/setup/dbtSetupItem';
+
+setupItems.add(dbtSetupItem);
 
 const pickLine = (line: 'v1' | 'v2') =>
   fireEvent.click(screen.getByTestId(`setup-dbt-${line}`));
