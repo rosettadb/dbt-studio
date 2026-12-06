@@ -14,7 +14,12 @@ type EditorTabsProps = Pick<FileViewProps, 'project'> &
   Partial<
     Pick<
       EditorProps,
-      'sqlLanguage' | 'onExecuteQuery' | 'onExecuteCte' | 'extraActions'
+      | 'sqlLanguage'
+      | 'onExecuteQuery'
+      | 'onExecuteCte'
+      | 'extraActions'
+      | 'editorRef'
+      | 'succeededStatement'
     >
   >;
 
@@ -30,6 +35,8 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
   onExecuteQuery,
   onExecuteCte,
   extraActions,
+  editorRef,
+  succeededStatement,
 }) => {
   const {
     tabs,
@@ -62,6 +69,8 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
       revealPosition={revealPosition}
       onRevealHandled={clearRevealPosition}
       extraActions={extraActions}
+      editorRef={editorRef}
+      succeededStatement={succeededStatement}
     />
   );
 };

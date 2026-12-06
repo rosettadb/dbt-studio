@@ -29,6 +29,13 @@ type Props = {
   matchColumns?: boolean;
   hideSchemaLevel?: boolean;
   /**
+   * Leave out the database row and show its schemas at the top, for a place
+   * that already names the connection above the tree.
+   */
+  hideDatabaseLevel?: boolean;
+  /** Open every schema once loaded, so tables show without extra clicks. */
+  expandSchemas?: boolean;
+  /**
    * Connection the schema belongs to. Written into drag payloads so drop
    * targets can tell which connection an object came from.
    */
@@ -60,6 +67,8 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
     filter = '',
     matchColumns = false,
     hideSchemaLevel = false,
+    hideDatabaseLevel = false,
+    expandSchemas = false,
     connectionId,
     draggable = false,
     onContextMenu,
@@ -121,12 +130,69 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
       setExpandedItems([databaseName]);
     }, [databaseName]);
 
+    // Opens the schemas once per database, when they have loaded; folding
+    // one afterwards (or filtering) leaves the user's choice alone.
+    const expandedSchemasOfRef = React.useRef<string>();
+    const schemaKeys = Object.keys(schemaMap).map((schemaName) =>
+      schemaTreeKey(databaseName, schemaName),
+    );
+    const hasSchemas = schemaKeys.length > 0;
+    React.useEffect(() => {
+      if (!expandSchemas || !hasSchemas) return;
+      if (expandedSchemasOfRef.current === databaseName) return;
+      expandedSchemasOfRef.current = databaseName;
+      setExpandedItems([databaseName, ...schemaKeys]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [expandSchemas, databaseName, hasSchemas]);
+
     const dragContext = React.useMemo<SchemaTreeDragContext>(
       () => ({ connectionId, connectionType: type }),
       [connectionId, type],
     );
 
     const rowProps = useTreeRowProps(draggable, dragContext, onContextMenu);
+
+    const databaseChildren = (
+      <>
+        {hideSchemaLevel &&
+          filteredTables.map((table) => (
+            <RenderTree
+              key={tableTreeKey(table)}
+              table={table}
+              draggable={draggable}
+              dragContext={dragContext}
+              onContextMenu={onContextMenu}
+            />
+          ))}
+        {!hideSchemaLevel &&
+          Object.entries(schemaMap).map(([schemaName, schemaTables]) => (
+            <TreeItem
+              key={schemaTreeKey(databaseName, schemaName)}
+              itemId={schemaTreeKey(databaseName, schemaName)}
+              label={
+                <TreeItems.Schema
+                  label={schemaLabel(schemaName)}
+                  rootProps={rowProps({
+                    kind: 'schema',
+                    databaseName,
+                    schema: schemaName,
+                  })}
+                />
+              }
+            >
+              {schemaTables.map((table) => (
+                <RenderTree
+                  key={tableTreeKey(table)}
+                  table={table}
+                  draggable={draggable}
+                  dragContext={dragContext}
+                  onContextMenu={onContextMenu}
+                />
+              ))}
+            </TreeItem>
+          ))}
+      </>
+    );
 
     return (
       <Container data-testid="schema-tree">
@@ -152,54 +218,22 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
             expandedItems={expandedItems}
             onExpandedItemsChange={handleExpandedItemsChange}
           >
-            <TreeItem
-              itemId={databaseName}
-              label={
-                <TreeItems.Database
-                  label={databaseName || 'Database'}
-                  icon={connectionIcon(type) || defaultIcon}
-                  rootProps={rowProps({ kind: 'database', databaseName })}
-                />
-              }
-            >
-              {hideSchemaLevel &&
-                filteredTables.map((table) => (
-                  <RenderTree
-                    key={tableTreeKey(table)}
-                    table={table}
-                    draggable={draggable}
-                    dragContext={dragContext}
-                    onContextMenu={onContextMenu}
+            {hideDatabaseLevel ? (
+              databaseChildren
+            ) : (
+              <TreeItem
+                itemId={databaseName}
+                label={
+                  <TreeItems.Database
+                    label={databaseName || 'Database'}
+                    icon={connectionIcon(type) || defaultIcon}
+                    rootProps={rowProps({ kind: 'database', databaseName })}
                   />
-                ))}
-              {!hideSchemaLevel &&
-                Object.entries(schemaMap).map(([schemaName, schemaTables]) => (
-                  <TreeItem
-                    key={schemaTreeKey(databaseName, schemaName)}
-                    itemId={schemaTreeKey(databaseName, schemaName)}
-                    label={
-                      <TreeItems.Schema
-                        label={schemaLabel(schemaName)}
-                        rootProps={rowProps({
-                          kind: 'schema',
-                          databaseName,
-                          schema: schemaName,
-                        })}
-                      />
-                    }
-                  >
-                    {schemaTables.map((table) => (
-                      <RenderTree
-                        key={tableTreeKey(table)}
-                        table={table}
-                        draggable={draggable}
-                        dragContext={dragContext}
-                        onContextMenu={onContextMenu}
-                      />
-                    ))}
-                  </TreeItem>
-                ))}
-            </TreeItem>
+                }
+              >
+                {databaseChildren}
+              </TreeItem>
+            )}
           </StyledTreeView>
         )}
       </Container>

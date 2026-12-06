@@ -1,7 +1,9 @@
 import React from 'react';
-import { AutoAwesome, AutoFixHigh } from '@mui/icons-material';
+import { IconButton, Tooltip } from '@mui/material';
+import { AutoAwesome, AutoFixHigh, PlayArrow } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import yaml from 'js-yaml';
+import type * as monaco from 'monaco-editor';
 import type {
   FileViewDefinition,
   FileViewProps,
@@ -14,7 +16,11 @@ import {
 } from '../../../../extensionApi/studio/modals';
 import { useTabs } from '../../../../extensionApi/studio/tabs';
 import { useQueryResults } from '../../../../extensionApi/studio/queryResults';
-import { useAppContext } from '../../../../extensionApi/studio/hooks';
+import {
+  useAppContext,
+  useProjectSqlConnection,
+} from '../../../../extensionApi/studio/hooks';
+import { parseSqlEditorStatements } from '../../../../extensionApi/studio/sqlStatements';
 import {
   useGetSettings,
   useSaveFileContent,
@@ -28,10 +34,19 @@ import { AI_PROMPTS } from './aiPrompts';
 import { ModelSplitButton } from './ModelSplitButton';
 import useDbt from './useDbt';
 
+// Only dbt templating ({{ ref() }}, {% if %}, {# comment #}) needs a dbt
+// compile before running; plain SQL runs as written, even inside models/.
+const hasDbtTemplating = (sql: string): boolean => /\{\{|\{%|\{#/.test(sql);
+
 /**
  * A `.sql` file of a dbt project: dbt SQL. The same editor as any other
  * file, with what dbt adds: Jinja, the Execute code lenses (which run the
  * compiled model), the AI actions on a model, and the model's run menu.
+ *
+ * Like a database console, it also runs SQL itself: the ▶ button runs the
+ * selection or the statement at the cursor, and a green arrow in the gutter
+ * runs its statement. Queries go to the connection picked in the sidebar's
+ * Data section, and the rows land in the Query Results panel.
  */
 const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const {
@@ -51,6 +66,28 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const fileContent = activeTab?.content;
   const isSqlFile = !!filePath?.endsWith('.sql');
 
+  const [connectionId] = useProjectSqlConnection(
+    project.id,
+    project.connectionId,
+  );
+  // Queries run against the picked connection instead of the project's own.
+  const queryProject = React.useMemo(
+    () => ({ ...project, connectionId }),
+    [project, connectionId],
+  );
+  const editorRef = React.useRef<monaco.editor.IStandaloneCodeEditor | null>(
+    null,
+  );
+  // The statement that last ran OK; the editor marks it with a green check.
+  const [succeededStatement, setSucceededStatement] = React.useState<string>();
+  // The open file, read after a query finishes: a ✔ only goes to the file
+  // the query ran from.
+  const filePathRef = React.useRef(filePath);
+  filePathRef.current = filePath;
+  React.useEffect(() => {
+    setSucceededStatement(undefined);
+  }, [filePath]);
+
   // --- SQL execution from code lenses -----------------------------------
   const handleExecuteQuery = React.useCallback(
     async ({
@@ -64,21 +101,36 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       modelName?: string;
       compileModel?: boolean;
     }) => {
-      if (!settings?.dbtPath && compileModel) {
+      if (!queryProject.connectionId) {
+        toast.info('Pick a connection in the Data section first');
+        return;
+      }
+      const shouldCompile = !!compileModel && hasDbtTemplating(sql);
+      if (!settings?.dbtPath && shouldCompile) {
         toast.info('Please configure dbt path in settings');
         return;
       }
-      await execute({
-        project,
+      setSucceededStatement(undefined);
+      const result = await execute({
+        project: queryProject,
         filePath: queryFilePath,
         rawSql: sql,
         modelName,
-        compileModel,
+        compileModel: shouldCompile,
         compile: dbtCompileModel,
         limit: queryState.limit,
       });
+      if (result?.success && filePathRef.current === queryFilePath) {
+        setSucceededStatement(sql);
+      }
     },
-    [execute, project, settings?.dbtPath, queryState.limit, dbtCompileModel],
+    [
+      execute,
+      queryProject,
+      settings?.dbtPath,
+      queryState.limit,
+      dbtCompileModel,
+    ],
   );
 
   const handleExecuteCte = React.useCallback(
@@ -95,25 +147,59 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       modelName?: string;
       compileModel?: boolean;
     }) => {
-      if (!settings?.dbtPath && compileModel) {
+      const shouldCompile = !!compileModel && hasDbtTemplating(sql);
+      if (!settings?.dbtPath && shouldCompile) {
         toast.info('Please configure dbt path in settings');
         return;
       }
       await execute({
-        project,
+        project: queryProject,
         filePath: queryFilePath,
         rawSql: sql,
         querySql: sql,
         modelName,
         label: `CTE ${cteName}`,
-        compileModel,
+        compileModel: shouldCompile,
         compile: dbtCompileModel,
         cteName,
         limit: queryState.limit,
       });
     },
-    [execute, project, settings?.dbtPath, queryState.limit, dbtCompileModel],
+    [
+      execute,
+      queryProject,
+      settings?.dbtPath,
+      queryState.limit,
+      dbtCompileModel,
+    ],
   );
+
+  // The selection, else the statement under the cursor, else the whole file.
+  const getSqlAtCursor = (): string => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return fileContent ?? '';
+    const selection = editor.getSelection();
+    if (selection && !selection.isEmpty()) {
+      return model.getValueInRange(selection);
+    }
+    const cursorLine = editor.getPosition()?.lineNumber ?? 1;
+    const statement = parseSqlEditorStatements(model).find(
+      (s) => s.startLine <= cursorLine && s.endLine >= cursorLine,
+    );
+    return statement?.text ?? model.getValue();
+  };
+
+  const handleRunAtCursor = () => {
+    const sql = getSqlAtCursor();
+    if (!sql.trim() || !filePath) return;
+    handleExecuteQuery({
+      sql,
+      filePath,
+      modelName: utils.extractModelNameFromPath(filePath),
+      compileModel: true,
+    });
+  };
 
   // --- AI actions on .sql models ----------------------------------------
   const [noAiSetModal, setNoAiSetModal] = React.useState(false);
@@ -281,8 +367,23 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         sqlLanguage="jinja-sql"
         onExecuteQuery={handleExecuteQuery}
         onExecuteCte={handleExecuteCte}
+        editorRef={editorRef}
+        succeededStatement={succeededStatement}
         extraActions={
           <>
+            <Tooltip title="Run statement at cursor (or selection)">
+              <span>
+                <IconButton
+                  size="small"
+                  data-testid="sql-file-run"
+                  onClick={handleRunAtCursor}
+                  disabled={!connectionId}
+                  sx={{ color: 'success.main' }}
+                >
+                  <PlayArrow fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
             {menuItems.length > 0 && (
               <SplitButton
                 title="AI"

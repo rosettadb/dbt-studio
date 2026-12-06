@@ -14,6 +14,7 @@ import { useSchemaObjectDrop } from './useSchemaObjectDrop';
 import { useToolMode } from './useToolMode';
 import { useProjectQueryResultsPanel } from './useProjectQueryResultsPanel';
 import { useProjectSqlExecution } from './useProjectSqlExecution';
+import { useProjectSqlConnection } from './useProjectSqlConnection';
 
 import { useAgentStream } from './useAgentStream';
 import { useTaskChannel } from './useTaskChannel';
@@ -37,6 +38,7 @@ export {
   useToolMode,
   useProjectQueryResultsPanel,
   useProjectSqlExecution,
+  useProjectSqlConnection,
   useAgentStream,
   useTaskChannel,
   useIsTaskTypeActive,

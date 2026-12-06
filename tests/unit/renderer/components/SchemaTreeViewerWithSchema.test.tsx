@@ -217,4 +217,81 @@ describe('SchemaTreeViewerWithSchema', () => {
       columns: ['id'],
     });
   });
+
+  it('starts at the schemas when hideDatabaseLevel is set', () => {
+    renderTree({ hideDatabaseLevel: true });
+    expect(screen.queryByTestId('schema-tree-database')).toBeNull();
+    expect(screen.getByTestId('schema-tree-schema')).toHaveAttribute(
+      'data-schema',
+      'sales',
+    );
+  });
+
+  it('opens the schemas once loaded when expandSchemas is set', () => {
+    const { rerender } = renderTree({
+      hideDatabaseLevel: true,
+      expandSchemas: true,
+      schema: [],
+      isLoading: true,
+    });
+    rerender(
+      <ThemeProvider theme={createTheme()}>
+        <SchemaTreeViewerWithSchema
+          databaseName="test_db"
+          type="postgres"
+          schema={tables}
+          isLoading={false}
+          hideDatabaseLevel
+          expandSchemas
+        />
+      </ThemeProvider>,
+    );
+
+    // Tables show without clicking the schema open
+    expect(
+      screen
+        .getAllByTestId(/schema-tree-(table|view)/)
+        .map((row) => row.getAttribute('data-table')),
+    ).toEqual(['orders', 'orders_v']);
+  });
+
+  it('leaves a schema the user folded folded when the filter changes', () => {
+    // A second schema, so the filter below changes which schemas show
+    const twoSchemas = [
+      ...tables,
+      { ...tables[0], name: 'staff', schema: 'hr' },
+    ];
+    const renderWithFilter = (filter: string) => (
+      <ThemeProvider theme={createTheme()}>
+        <SchemaTreeViewerWithSchema
+          databaseName="test_db"
+          type="postgres"
+          schema={twoSchemas}
+          isLoading={false}
+          filter={filter}
+          hideDatabaseLevel
+          expandSchemas
+        />
+      </ThemeProvider>
+    );
+    // The schema's tree item; its rows stay mounted while folding animates
+    const schemaItem = () =>
+      screen
+        .getAllByTestId('schema-tree-schema')
+        .find((row) => row.getAttribute('data-schema') === 'sales')!
+        .closest('[role="treeitem"]');
+    const { rerender } = render(renderWithFilter(''));
+    expect(schemaItem()).toHaveAttribute('aria-expanded', 'true');
+
+    // Fold "sales"
+    fireEvent.click(
+      screen
+        .getAllByTestId('schema-tree-schema')
+        .find((row) => row.getAttribute('data-schema') === 'sales')!,
+    );
+    expect(schemaItem()).toHaveAttribute('aria-expanded', 'false');
+
+    rerender(renderWithFilter('orders'));
+    expect(schemaItem()).toHaveAttribute('aria-expanded', 'false');
+  });
 });

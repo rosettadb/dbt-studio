@@ -3,12 +3,23 @@ import { toast } from 'react-toastify';
 import { ProjectQueryResultsPanel } from '../../projectQueryResults';
 import { useQueryResults } from '../../../context/QueryResultsProvider';
 import { useTabs } from '../../../context/TabsProvider';
+import { useProjectSqlConnection } from '../../../hooks/useProjectSqlConnection';
 import type { TerminalPanelContext, TerminalPanelDefinition } from './types';
 
 const QueryResultsPanel: React.FC<TerminalPanelContext> = ({ project }) => {
   const results = useQueryResults();
   const { activeTabId, updateTabContent } = useTabs();
   const { state, execute } = results;
+  // Re-runs go to the connection the project's .sql files run against
+  // (picked in a dbt project's Data section), like the first run did.
+  const [connectionId] = useProjectSqlConnection(
+    project.id,
+    project.connectionId,
+  );
+  const queryProject = React.useMemo(
+    () => ({ ...project, connectionId }),
+    [project, connectionId],
+  );
 
   return (
     <ProjectQueryResultsPanel
@@ -20,7 +31,7 @@ const QueryResultsPanel: React.FC<TerminalPanelContext> = ({ project }) => {
       onDeleteBookmark={results.deleteBookmark}
       onRunHistoryItem={async (item) => {
         await execute({
-          project,
+          project: queryProject,
           filePath: item.filePath,
           modelName: item.modelName,
           rawSql: item.rawSql,
@@ -33,7 +44,7 @@ const QueryResultsPanel: React.FC<TerminalPanelContext> = ({ project }) => {
         state.rawSql
           ? async () => {
               await execute({
-                project,
+                project: queryProject,
                 filePath: state.filePath,
                 modelName: state.modelName,
                 rawSql: state.rawSql!,

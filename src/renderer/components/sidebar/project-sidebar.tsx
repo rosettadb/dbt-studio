@@ -19,13 +19,21 @@ import {
 import { useTheme } from '@mui/material/styles';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
+import SplitPane, { Pane } from 'split-pane-react';
 import {
   connectionIcon,
   connectionLabel,
   connectionAccentColor,
 } from '../../../connections/registry.renderer';
 import { duckLakeInstanceIdOf } from '../../../shared/duckLakeInstanceIds';
+import { projectTypeOf } from '../../../shared/projectTypes';
 import { FileTreeViewer } from '../index';
+import { ProjectDataSection } from './ProjectDataSection';
+import {
+  SidebarSection,
+  SIDEBAR_SECTION_HEADER_HEIGHT,
+} from './SidebarSection';
+import useLocalStorage from '../../hooks/useLocalStorage';
 import { FileTreeContainer } from '../../screens/projectDetails/styles';
 import { FileNode, Project } from '../../../types/backend';
 import { SourceControlView } from '../sourceControl';
@@ -276,6 +284,24 @@ const ConnectionsTab: React.FC<{ project: Project }> = ({ project }) => {
   );
 };
 
+const DEFAULT_SIDEBAR_SECTIONS = {
+  filesOpen: true,
+  dataOpen: true,
+  dataHeight: 320,
+};
+
+// Draggable line between the Files and Data sections.
+const SectionDivider = (_: number, active: boolean) => (
+  <Box
+    sx={{
+      height: '100%',
+      cursor: 'row-resize',
+      borderTop: 1,
+      borderColor: active ? 'primary.main' : 'divider',
+    }}
+  />
+);
+
 // Explorer Tab Component — the file tree, and below it whatever extensions
 // put in the explorer footer slot.
 const ExplorerTab: React.FC<{ project: Project }> = ({ project }) => {
@@ -305,31 +331,89 @@ const ExplorerTab: React.FC<{ project: Project }> = ({ project }) => {
     [openFile],
   );
 
+  // dbt projects split the explorer into VS Code-style Files and Data
+  // sections; which are open and the Data height survive restarts.
+  const [storedSections, setSections] = useLocalStorage<{
+    filesOpen: boolean;
+    dataOpen: boolean;
+    dataHeight: number;
+  }>('projectSidebarSections', JSON.stringify(DEFAULT_SIDEBAR_SECTIONS));
+  // Fields missing from an older saved value fall back to the defaults.
+  const sections = { ...DEFAULT_SIDEBAR_SECTIONS, ...storedSections };
+  const bothSectionsOpen = sections.filesOpen && sections.dataOpen;
+  let sectionSizes: (number | string)[] = ['auto', sections.dataHeight];
+  if (!sections.filesOpen) {
+    sectionSizes = [SIDEBAR_SECTION_HEADER_HEIGHT, 'auto'];
+  } else if (!sections.dataOpen) {
+    sectionSizes = ['auto', SIDEBAR_SECTION_HEADER_HEIGHT];
+  }
+
+  const fileTree = (
+    <Box sx={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
+      {directories && (
+        <FileTreeViewer
+          statuses={statuses}
+          node={directories}
+          onDeleteFileCallback={closeTabByPath}
+          onFileSelect={handleFileSelect}
+          refreshFiles={refreshProjectFiles}
+          copyPath={async (source, target) => {
+            await projectsServices.copyPath({ source, target });
+            await refreshProjectFiles();
+          }}
+          onNewFileCallback={(filePath) => {
+            if (filePath) openFile(filePath);
+          }}
+          selectedPath={activeFilePath}
+          revealFolderPath={revealedFolderPath}
+          onFolderRevealed={clearRevealedFolder}
+          onRenameCallback={renameTab}
+        />
+      )}
+    </Box>
+  );
+
   return (
     <FileTreeContainer sx={{ gap: 0, p: 0 }}>
-      {/* Tree takes all remaining space */}
-      <Box sx={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
-        {directories && (
-          <FileTreeViewer
-            statuses={statuses}
-            node={directories}
-            onDeleteFileCallback={closeTabByPath}
-            onFileSelect={handleFileSelect}
-            refreshFiles={refreshProjectFiles}
-            copyPath={async (source, target) => {
-              await projectsServices.copyPath({ source, target });
-              await refreshProjectFiles();
+      {projectTypeOf(project).capabilities.dbt ? (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <SplitPane
+            split="horizontal"
+            sizes={sectionSizes}
+            allowResize={bothSectionsOpen}
+            onChange={(newSizes) => {
+              if (!bothSectionsOpen) return;
+              setSections({ ...sections, dataHeight: newSizes[1] });
             }}
-            onNewFileCallback={(filePath) => {
-              if (filePath) openFile(filePath);
-            }}
-            selectedPath={activeFilePath}
-            revealFolderPath={revealedFolderPath}
-            onFolderRevealed={clearRevealedFolder}
-            onRenameCallback={renameTab}
-          />
-        )}
-      </Box>
+            sashRender={SectionDivider}
+          >
+            <Pane minSize={SIDEBAR_SECTION_HEADER_HEIGHT}>
+              <SidebarSection
+                data-testid="project-files-section"
+                title="Files"
+                open={sections.filesOpen}
+                onToggle={() =>
+                  setSections({ ...sections, filesOpen: !sections.filesOpen })
+                }
+              >
+                {fileTree}
+              </SidebarSection>
+            </Pane>
+            <Pane minSize={SIDEBAR_SECTION_HEADER_HEIGHT}>
+              <ProjectDataSection
+                project={project}
+                open={sections.dataOpen}
+                onToggle={() =>
+                  setSections({ ...sections, dataOpen: !sections.dataOpen })
+                }
+              />
+            </Pane>
+          </SplitPane>
+        </Box>
+      ) : (
+        // Tree takes all remaining space
+        fileTree
+      )}
 
       <Slot id={STUDIO_SLOTS.projectExplorerFooter} props={{ project }} />
     </FileTreeContainer>

@@ -21,6 +21,10 @@ import { extractModelNameFromPath } from '../../helpers/utils';
 import { Container, EditorViewport } from './styles';
 import { getOrCreateModel } from '../../lib/monaco/modelStore';
 import { buildCteQuery, detectCtes } from '../../utils/sql/cteDetection';
+import {
+  parseSqlEditorStatements,
+  type ParsedStatement,
+} from '../../../connections/core/sqlStatements.shared';
 import type { EditorTabId, EditorTabState } from '../../../types/editor';
 import useCli from '../../hooks/useCli';
 import { usePaletteCommand } from '../commandPalette/commands';
@@ -64,6 +68,10 @@ type EditorProps = {
     compileModel?: boolean;
   }) => void | Promise<void>;
   extraActions?: React.ReactNode;
+  /** Gets the Monaco instance, e.g. to read the cursor or selection. */
+  editorRef?: React.MutableRefObject<monaco.editor.IStandaloneCodeEditor | null>;
+  /** SQL of the statement that last ran OK; marked with a green check. */
+  succeededStatement?: string;
   /**
    * Language for `.sql` files. `jinja-sql` (default) has the dbt Jinja,
    * completion and Execute code lens providers; `sql` is plain SQL.
@@ -114,6 +122,8 @@ export const Editor: React.FC<EditorProps> = ({
   onExecuteQuery,
   onExecuteCte,
   extraActions,
+  editorRef,
+  succeededStatement,
   sqlLanguage = 'jinja-sql',
   revealPosition,
   onRevealHandled,
@@ -429,6 +439,83 @@ export const Editor: React.FC<EditorProps> = ({
     projectId,
   ]);
 
+  // Green run arrow in the gutter at the start of each statement, like the
+  // workspace SQL editor; clicking one runs that statement.
+  const activeTabPath = activeTab?.path;
+  const showRunGlyphs = !!onExecuteQuery && !!activeTabPath?.endsWith('.sql');
+  React.useEffect(() => {
+    if (!editorInstance || !activeModel || !onExecuteQuery || !activeTabPath) {
+      return undefined;
+    }
+    if (!activeTabPath.endsWith('.sql')) return undefined;
+
+    let statements: ParsedStatement[] = [];
+    const runGlyphs = editorInstance.createDecorationsCollection();
+    const refreshRunGlyphs = () => {
+      statements = parseSqlEditorStatements(activeModel);
+      runGlyphs.set(
+        statements.map((statement) => ({
+          range: new monaco.Range(
+            statement.startLine,
+            1,
+            statement.startLine,
+            1,
+          ),
+          options: {
+            glyphMarginClassName: 'project-sql-run-glyph',
+            glyphMarginHoverMessage: { value: '▶ Run this statement' },
+            // Own lane: git change markers sit in the left lane, and Monaco
+            // merges same-lane glyphs, which hid the arrow on changed lines.
+            glyphMargin: { position: monaco.editor.GlyphMarginLane.Right },
+            // Green check next to the statement that last ran OK
+            linesDecorationsClassName:
+              succeededStatement &&
+              statement.text.trim() === succeededStatement.trim()
+                ? 'run-query-success-line'
+                : undefined,
+          },
+        })),
+      );
+    };
+    refreshRunGlyphs();
+
+    const contentListener = activeModel.onDidChangeContent(refreshRunGlyphs);
+    const mouseListener = editorInstance.onMouseDown((event) => {
+      // Only the arrows' own lane: a click on a git change marker (left
+      // lane) must not run the statement.
+      if (
+        event.target.type !==
+          monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
+        event.target.detail.glyphMarginLane !==
+          monaco.editor.GlyphMarginLane.Right
+      ) {
+        return;
+      }
+      const statement = statements.find(
+        (s) => s.startLine === event.target.position?.lineNumber,
+      );
+      if (!statement) return;
+      onExecuteQuery({
+        sql: statement.text,
+        filePath: activeTabPath,
+        modelName: extractModelNameFromPath(activeTabPath),
+        compileModel: true,
+      });
+    });
+
+    return () => {
+      runGlyphs.clear();
+      contentListener.dispose();
+      mouseListener.dispose();
+    };
+  }, [
+    editorInstance,
+    activeModel,
+    activeTabPath,
+    onExecuteQuery,
+    succeededStatement,
+  ]);
+
   React.useEffect(() => {
     if (!editorInstance || !activeModel || decorationMode === 'clean') {
       decorationsRef.current?.clear();
@@ -642,8 +729,18 @@ export const Editor: React.FC<EditorProps> = ({
             modelKey={activeTabId}
             theme={monacoTheme}
             readOnly={!isFileEditable}
-            options={{ codeLens: true, codeLensFontSize: 11 }}
+            options={{
+              // SQL files with run arrows run from them instead of the
+              // "Execute Query" links, like the workspace SQL editor.
+              codeLens: !showRunGlyphs,
+              codeLensFontSize: 11,
+              // Room for the green run arrows (off by default in Monaco)
+              glyphMargin: showRunGlyphs,
+              // Room for the green check next to a statement that ran OK
+              lineDecorationsWidth: showRunGlyphs ? 18 : 10,
+            }}
             onMount={handleEditorMount}
+            editorRef={editorRef}
           />
         )}
       </EditorViewport>
