@@ -203,7 +203,7 @@ export const ExtensionsSettings: React.FC = () => {
 
       {internal.length > 0 && (
         <SettingsSection
-          title="Included with Studio"
+          title="Core Extensions"
           icon={<ExtensionOutlined fontSize="small" />}
           description="Tools that ship with Studio as extensions. They cannot be removed, and those Studio relies on cannot be switched off."
         >
