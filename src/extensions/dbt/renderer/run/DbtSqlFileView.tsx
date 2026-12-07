@@ -27,26 +27,26 @@ import {
 } from '../../../../extensionApi/studio/controllers';
 import { projectsServices } from '../../../../extensionApi/studio/services';
 import { utils } from '../../../../extensionApi/studio/helpers';
-import { path as nodePath } from '../../../../extensionApi/studio/path';
+import {
+  isInside,
+  path as nodePath,
+} from '../../../../extensionApi/studio/path';
 import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 import type { SupportedConnectionTypes } from '../../../../extensionApi/studio/types';
 import { AI_PROMPTS } from './aiPrompts';
 import { ModelSplitButton } from './ModelSplitButton';
 import useDbt from './useDbt';
 
-// Only dbt templating ({{ ref() }}, {% if %}, {# comment #}) needs a dbt
-// compile before running; plain SQL runs as written, even inside models/.
-const hasDbtTemplating = (sql: string): boolean => /\{\{|\{%|\{#/.test(sql);
-
 /**
- * A `.sql` file of a dbt project: dbt SQL. The same editor as any other
- * file, with what dbt adds: Jinja, the Execute code lenses (which run the
- * compiled model), the AI actions on a model, and the model's run menu.
+ * A `.sql` file of a dbt project. The same editor as any other file, with
+ * what dbt adds: Jinja highlighting, the AI actions and the model's run menu.
  *
- * Like a database console, it also runs SQL itself: the ▶ button runs the
- * selection or the statement at the cursor, and a green arrow in the gutter
- * runs its statement. Queries go to the connection picked in the sidebar's
- * Data section, and the rows land in the Query Results panel.
+ * A file in the project's `models/` folder is a dbt model (Jinja SQL): the
+ * Execute code lenses run the model compiled by dbt. Any other `.sql` file
+ * is plain SQL, run as written like a database console: the ▶ button runs
+ * the selection or the statement at the cursor, and a green arrow in the
+ * gutter runs its statement. Queries go to the connection picked in the
+ * sidebar's Data section, and the rows land in the Query Results panel.
  */
 const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const {
@@ -65,6 +65,8 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const filePath = activeTab?.path;
   const fileContent = activeTab?.content;
   const isSqlFile = !!filePath?.endsWith('.sql');
+  const isModelFile =
+    !!filePath && isInside(nodePath.join(project.path, 'models'), filePath);
 
   const [connectionId] = useProjectSqlConnection(
     project.id,
@@ -105,7 +107,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         toast.info('Pick a connection in the Data section first');
         return;
       }
-      const shouldCompile = !!compileModel && hasDbtTemplating(sql);
+      const shouldCompile = !!compileModel && isModelFile;
       if (!settings?.dbtPath && shouldCompile) {
         toast.info('Please configure dbt path in settings');
         return;
@@ -119,6 +121,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         compileModel: shouldCompile,
         compile: dbtCompileModel,
         limit: queryState.limit,
+        fromPlainSqlFile: !isModelFile,
       });
       if (result?.success && filePathRef.current === queryFilePath) {
         setSucceededStatement(sql);
@@ -130,6 +133,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       settings?.dbtPath,
       queryState.limit,
       dbtCompileModel,
+      isModelFile,
     ],
   );
 
@@ -147,7 +151,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       modelName?: string;
       compileModel?: boolean;
     }) => {
-      const shouldCompile = !!compileModel && hasDbtTemplating(sql);
+      const shouldCompile = !!compileModel && isModelFile;
       if (!settings?.dbtPath && shouldCompile) {
         toast.info('Please configure dbt path in settings');
         return;
@@ -171,6 +175,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       settings?.dbtPath,
       queryState.limit,
       dbtCompileModel,
+      isModelFile,
     ],
   );
 
@@ -369,21 +374,24 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         onExecuteCte={handleExecuteCte}
         editorRef={editorRef}
         succeededStatement={succeededStatement}
+        showRunArrows={!isModelFile}
         extraActions={
           <>
-            <Tooltip title="Run statement at cursor (or selection)">
-              <span>
-                <IconButton
-                  size="small"
-                  data-testid="sql-file-run"
-                  onClick={handleRunAtCursor}
-                  disabled={!connectionId}
-                  sx={{ color: 'success.main' }}
-                >
-                  <PlayArrow fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
+            {!isModelFile && (
+              <Tooltip title="Run statement at cursor (or selection)">
+                <span>
+                  <IconButton
+                    size="small"
+                    data-testid="sql-file-run"
+                    onClick={handleRunAtCursor}
+                    disabled={!connectionId}
+                    sx={{ color: 'success.main' }}
+                  >
+                    <PlayArrow fontSize="small" />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            )}
             {menuItems.length > 0 && (
               <SplitButton
                 title="AI"

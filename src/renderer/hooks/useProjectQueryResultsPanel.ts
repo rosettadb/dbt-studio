@@ -60,6 +60,7 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
         filePath: undefined,
         modelName: undefined,
         lastDurationMs: undefined,
+        fromPlainSqlFile: undefined,
       }));
     } catch (e) {
       // eslint-disable-next-line no-console
@@ -76,6 +77,7 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
         filePath: undefined,
         modelName: undefined,
         lastDurationMs: undefined,
+        fromPlainSqlFile: undefined,
       }));
     }
   }, [projectId]);
@@ -130,6 +132,7 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
         compiledSql: payload.compiledSql ?? current.compiledSql,
         filePath: payload.filePath ?? current.filePath,
         modelName: payload.modelName ?? current.modelName,
+        fromPlainSqlFile: !!payload.fromPlainSqlFile,
       }));
     },
     [],

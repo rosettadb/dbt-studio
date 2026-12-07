@@ -20,6 +20,7 @@ type EditorTabsProps = Pick<FileViewProps, 'project'> &
       | 'extraActions'
       | 'editorRef'
       | 'succeededStatement'
+      | 'showRunArrows'
     >
   >;
 
@@ -37,6 +38,7 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
   extraActions,
   editorRef,
   succeededStatement,
+  showRunArrows,
 }) => {
   const {
     tabs,
@@ -71,6 +73,7 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
       extraActions={extraActions}
       editorRef={editorRef}
       succeededStatement={succeededStatement}
+      showRunArrows={showRunArrows}
     />
   );
 };

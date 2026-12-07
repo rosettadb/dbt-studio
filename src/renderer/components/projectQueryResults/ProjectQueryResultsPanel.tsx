@@ -538,6 +538,15 @@ export const ProjectQueryResultsPanel: React.FC<Props> = ({
   const [addBookmarkModalOpen, setAddBookmarkModalOpen] = React.useState(false);
   const [bookmarkingItem, setBookmarkingItem] =
     React.useState<ProjectQueryHistoryItem | null>(null);
+  // The result with the SQL that ran, shown in the result's header row
+  const resultWithSql = React.useMemo(
+    () =>
+      state.result && {
+        ...state.result,
+        originalSql: state.compiledSql ?? state.rawSql,
+      },
+    [state.result, state.compiledSql, state.rawSql],
+  );
 
   let previewLabel = 'Preview';
   if (state.result) {
@@ -549,13 +558,40 @@ export const ProjectQueryResultsPanel: React.FC<Props> = ({
   }
 
   let previewContent: React.ReactNode = null;
-  if (state.result) {
-    previewContent = <QueryResult results={state.result} />;
+  if (resultWithSql) {
+    previewContent = <QueryResult results={resultWithSql} />;
   } else if (!state.isRunning) {
     previewContent = (
       <Typography color="text.secondary" variant="body2" sx={{ p: 1 }}>
         No query result yet.
       </Typography>
+    );
+  }
+
+  const previewBody = (
+    <Box sx={{ height: '100%', overflow: 'auto', p: 1 }}>
+      {state.isRunning && (
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 2 }}>
+          <CircularProgress size={18} />
+          <Typography variant="body2">Running preview...</Typography>
+        </Stack>
+      )}
+      {state.error && (
+        <Alert severity="error" sx={{ mb: 1 }}>
+          {state.error}
+        </Alert>
+      )}
+      {previewContent}
+    </Box>
+  );
+
+  // A run from a plain SQL file shows only its result, like the SQL editor:
+  // no tabs, limit or run bar.
+  if (state.fromPlainSqlFile) {
+    return (
+      <Box sx={{ height: '100%', bgcolor: 'background.paper' }}>
+        {previewBody}
+      </Box>
     );
   }
 
@@ -704,27 +740,7 @@ export const ProjectQueryResultsPanel: React.FC<Props> = ({
         </Stack>
       </Stack>
       <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {state.activeTab === 'preview' && (
-          <Box sx={{ height: '100%', overflow: 'auto', p: 1 }}>
-            {state.isRunning && (
-              <Stack
-                direction="row"
-                alignItems="center"
-                spacing={1}
-                sx={{ p: 2 }}
-              >
-                <CircularProgress size={18} />
-                <Typography variant="body2">Running preview...</Typography>
-              </Stack>
-            )}
-            {state.error && (
-              <Alert severity="error" sx={{ mb: 1 }}>
-                {state.error}
-              </Alert>
-            )}
-            {previewContent}
-          </Box>
-        )}
+        {state.activeTab === 'preview' && previewBody}
         {state.activeTab === 'sql' && (
           <ProjectQuerySqlTab
             rawSql={state.rawSql}

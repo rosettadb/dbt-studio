@@ -11,8 +11,16 @@ type EditorTabsProps = {
     modelName?: string;
     compileModel?: boolean;
   }) => Promise<void>;
+  onExecuteCte: (payload: {
+    sql: string;
+    filePath: string;
+    cteName: string;
+    modelName?: string;
+    compileModel?: boolean;
+  }) => Promise<void>;
   editorRef: { current: unknown };
   succeededStatement?: string;
+  showRunArrows?: boolean;
   extraActions: React.ReactNode;
 };
 
@@ -22,6 +30,10 @@ const mockExecute = jest.fn();
 const mockToastInfo = jest.fn();
 let mockConnectionId: string | undefined;
 let mockSettings: { dbtPath?: string };
+// A plain SQL file by default; tests of a dbt model switch to MODEL_FILE.
+const PLAIN_FILE = '/shop/analyses/orders.sql';
+const MODEL_FILE = '/shop/models/orders.sql';
+let mockActiveFilePath: string;
 
 jest.mock('react-toastify', () => ({
   toast: {
@@ -48,7 +60,7 @@ jest.mock('../../../src/extensionApi/studio/modals', () => ({
 }));
 jest.mock('../../../src/extensionApi/studio/tabs', () => ({
   useTabs: () => ({
-    activeTab: { path: '/shop/models/orders.sql', content: '' },
+    activeTab: { path: mockActiveFilePath, content: '' },
     updateTabContentByPath: jest.fn(),
     markTabSavedByPath: jest.fn(),
     setTabErrorByPath: jest.fn(),
@@ -117,19 +129,25 @@ const project = {
 
 const View = dbtSqlFileView.Component;
 const renderView = () =>
-  render(
-    <View tab={{ path: '/shop/models/orders.sql' } as any} project={project} />,
-  );
+  render(<View tab={{ path: mockActiveFilePath } as any} project={project} />);
 
 const runButton = () => screen.getByTestId('sql-file-run');
 
-describe('dbt SQL file view: running SQL', () => {
+describe('dbt SQL file view: a plain SQL file (outside models/)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockActiveFilePath = PLAIN_FILE;
     mockConnectionId = 'picked-conn';
     mockSettings = { dbtPath: '/venv/bin/dbt' };
     mockEditor = fakeEditor(FILE);
     mockExecute.mockResolvedValue({ success: true });
+  });
+
+  it('shows the ▶ button and the gutter arrows', () => {
+    renderView();
+
+    expect(runButton()).toBeInTheDocument();
+    expect(mockEditorTabsProps.showRunArrows).toBe(true);
   });
 
   it('▶ runs the statement at the cursor, as written, on the picked connection', async () => {
@@ -148,6 +166,8 @@ describe('dbt SQL file view: running SQL', () => {
         // The statement as the parser gives it, without the semicolon
         rawSql: 'select 1',
         compileModel: false,
+        // The Query Results panel shows only the result
+        fromPlainSqlFile: true,
       }),
     );
   });
@@ -163,7 +183,8 @@ describe('dbt SQL file view: running SQL', () => {
     expect(mockExecute.mock.calls[0][0].rawSql).toBe('select 42');
   });
 
-  it('compiles with dbt only when the SQL has dbt templating', async () => {
+  it('never compiles with dbt, Jinja or not, and needs no dbt path', async () => {
+    mockSettings = {};
     mockEditor = fakeEditor(FILE, { cursorLine: 3 });
     renderView();
 
@@ -172,55 +193,12 @@ describe('dbt SQL file view: running SQL', () => {
     });
 
     expect(mockExecute.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ compileModel: true, compile: mockCompile }),
+      expect.objectContaining({
+        rawSql: 'select {{ ref("orders") }}',
+        compileModel: false,
+      }),
     );
-  });
-
-  it('treats a Jinja comment as templating', async () => {
-    renderView();
-
-    await act(async () => {
-      await mockEditorTabsProps.onExecuteQuery({
-        sql: '{# note #}\nselect 1',
-        filePath: '/shop/models/orders.sql',
-        compileModel: true,
-      });
-    });
-
-    expect(mockExecute.mock.calls[0][0].compileModel).toBe(true);
-  });
-
-  it('asks for the dbt path instead of running templated SQL without it', async () => {
-    mockSettings = {};
-    renderView();
-
-    await act(async () => {
-      await mockEditorTabsProps.onExecuteQuery({
-        sql: 'select {{ ref("orders") }}',
-        filePath: '/shop/models/orders.sql',
-        compileModel: true,
-      });
-    });
-
-    expect(mockExecute).not.toHaveBeenCalled();
-    expect(mockToastInfo).toHaveBeenCalledWith(
-      'Please configure dbt path in settings',
-    );
-  });
-
-  it('runs plain SQL from a gutter arrow without dbt or a dbt path', async () => {
-    mockSettings = {};
-    renderView();
-
-    await act(async () => {
-      await mockEditorTabsProps.onExecuteQuery({
-        sql: 'select 1;',
-        filePath: '/shop/models/orders.sql',
-        compileModel: true,
-      });
-    });
-
-    expect(mockExecute.mock.calls[0][0].compileModel).toBe(false);
+    expect(mockToastInfo).not.toHaveBeenCalled();
   });
 
   it('runs nothing while no connection is picked', async () => {
@@ -231,7 +209,7 @@ describe('dbt SQL file view: running SQL', () => {
     await act(async () => {
       await mockEditorTabsProps.onExecuteQuery({
         sql: 'select 1;',
-        filePath: '/shop/models/orders.sql',
+        filePath: PLAIN_FILE,
       });
     });
 
@@ -253,9 +231,85 @@ describe('dbt SQL file view: running SQL', () => {
     await act(async () => {
       await mockEditorTabsProps.onExecuteQuery({
         sql: 'select nope',
-        filePath: '/shop/models/orders.sql',
+        filePath: PLAIN_FILE,
       });
     });
     expect(mockEditorTabsProps.succeededStatement).toBeUndefined();
+  });
+});
+
+describe('dbt SQL file view: a dbt model (inside models/)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockActiveFilePath = MODEL_FILE;
+    mockConnectionId = 'picked-conn';
+    mockSettings = { dbtPath: '/venv/bin/dbt' };
+    mockEditor = fakeEditor(FILE);
+    mockExecute.mockResolvedValue({ success: true });
+  });
+
+  it('has no ▶ button and no gutter arrows', () => {
+    renderView();
+
+    expect(screen.queryByTestId('sql-file-run')).toBeNull();
+    expect(mockEditorTabsProps.showRunArrows).toBe(false);
+  });
+
+  it('Execute Query compiles the model with dbt and keeps the full panel', async () => {
+    renderView();
+
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteQuery({
+        sql: 'select 1',
+        filePath: MODEL_FILE,
+        modelName: 'orders',
+        compileModel: true,
+      });
+    });
+
+    expect(mockExecute.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        project: expect.objectContaining({ connectionId: 'picked-conn' }),
+        compileModel: true,
+        compile: mockCompile,
+        fromPlainSqlFile: false,
+      }),
+    );
+  });
+
+  it('Execute CTE compiles the model even when the CTE has no Jinja', async () => {
+    renderView();
+
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteCte({
+        sql: 'select * from base',
+        filePath: MODEL_FILE,
+        cteName: 'renamed',
+        modelName: 'orders',
+        compileModel: true,
+      });
+    });
+
+    expect(mockExecute.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ compileModel: true, cteName: 'renamed' }),
+    );
+  });
+
+  it('asks for the dbt path instead of running without it', async () => {
+    mockSettings = {};
+    renderView();
+
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteQuery({
+        sql: 'select 1',
+        filePath: MODEL_FILE,
+        compileModel: true,
+      });
+    });
+
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(mockToastInfo).toHaveBeenCalledWith(
+      'Please configure dbt path in settings',
+    );
   });
 });

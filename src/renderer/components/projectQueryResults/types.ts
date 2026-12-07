@@ -46,6 +46,8 @@ export interface ProjectQueryPreviewPayload {
   result?: QueryResponseType;
   durationMs?: number;
   errorMessage?: string;
+  /** Run from a plain SQL file: the panel shows only the result. */
+  fromPlainSqlFile?: boolean;
 }
 
 export interface ProjectQueryPanelState {
@@ -59,6 +61,8 @@ export interface ProjectQueryPanelState {
   filePath?: string;
   modelName?: string;
   lastDurationMs?: number;
+  /** The last run came from a plain SQL file: show only its result. */
+  fromPlainSqlFile?: boolean;
   history: ProjectQueryHistoryItem[];
   bookmarks: ProjectQueryBookmark[];
 }

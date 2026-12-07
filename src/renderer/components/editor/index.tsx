@@ -73,6 +73,11 @@ type EditorProps = {
   /** SQL of the statement that last ran OK; marked with a green check. */
   succeededStatement?: string;
   /**
+   * Green run arrows in the gutter of `.sql` files, in place of the Execute
+   * code lenses. Needs `onExecuteQuery`, which an arrow click calls.
+   */
+  showRunArrows?: boolean;
+  /**
    * Language for `.sql` files. `jinja-sql` (default) has the dbt Jinja,
    * completion and Execute code lens providers; `sql` is plain SQL.
    */
@@ -124,6 +129,7 @@ export const Editor: React.FC<EditorProps> = ({
   extraActions,
   editorRef,
   succeededStatement,
+  showRunArrows = false,
   sqlLanguage = 'jinja-sql',
   revealPosition,
   onRevealHandled,
@@ -442,12 +448,13 @@ export const Editor: React.FC<EditorProps> = ({
   // Green run arrow in the gutter at the start of each statement, like the
   // workspace SQL editor; clicking one runs that statement.
   const activeTabPath = activeTab?.path;
-  const showRunGlyphs = !!onExecuteQuery && !!activeTabPath?.endsWith('.sql');
+  const showRunGlyphs =
+    showRunArrows && !!onExecuteQuery && !!activeTabPath?.endsWith('.sql');
   React.useEffect(() => {
     if (!editorInstance || !activeModel || !onExecuteQuery || !activeTabPath) {
       return undefined;
     }
-    if (!activeTabPath.endsWith('.sql')) return undefined;
+    if (!showRunGlyphs) return undefined;
 
     let statements: ParsedStatement[] = [];
     const runGlyphs = editorInstance.createDecorationsCollection();
@@ -514,6 +521,7 @@ export const Editor: React.FC<EditorProps> = ({
     activeTabPath,
     onExecuteQuery,
     succeededStatement,
+    showRunGlyphs,
   ]);
 
   React.useEffect(() => {

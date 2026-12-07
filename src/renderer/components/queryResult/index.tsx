@@ -20,6 +20,8 @@ import {
   Description as JsonIcon,
   TableChart as CsvIcon,
   InsertDriveFile as ParquetIcon,
+  BarChart as BarChartIcon,
+  Image as ImageIcon,
 } from '@mui/icons-material';
 import { getDescriptor } from '../../../connections/registry.shared';
 import { isDuckLakeType } from '../../../connections/ducklake/ducklake.shared';
@@ -27,6 +29,7 @@ import {
   QueryResponseType,
   SupportedConnectionTypes,
 } from '../../../types/backend';
+import { QueryResultVisualization } from './queryVisualization/QueryResultVisualization';
 import { CustomTable } from '../customTable';
 import { underscoreToTitleCase } from '../../helpers/utils';
 import { DuckLakeService } from '../../services/duckLake.service';
@@ -58,19 +61,31 @@ type Props = {
     connectionType: SupportedConnectionTypes;
     connectionId?: string;
     duckLakeInstanceId?: string;
+    duckLakeReady?: boolean;
     originalSql?: string;
   };
 };
 
 export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
+  const formatNumber = React.useCallback((n: number) => {
+    try {
+      return new Intl.NumberFormat('de-DE').format(n);
+    } catch {
+      return String(n);
+    }
+  }, []);
   const originalSql =
     (results as any).originalSql ?? exportContext?.originalSql;
+
+  const resolvedOriginalSql = originalSql ?? (results as any).sql;
 
   const isDuckLake =
     !!exportContext &&
     isDuckLakeType(exportContext.connectionType) &&
     !!exportContext.duckLakeInstanceId &&
     !!originalSql;
+
+  const isDuckLakeReady = !isDuckLake || exportContext?.duckLakeReady !== false;
 
   const [columns, setColumns] = React.useState<string[]>(
     results.fields?.map((f) => f.name) ?? [],
@@ -80,6 +95,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
     results.rowCount ?? (results.data ? results.data.length : 0),
   );
   const [loading, setLoading] = React.useState(false);
+  const [viewMode, setViewMode] = React.useState<'table' | 'chart'>('table');
 
   const [page, setPage] = React.useState(0);
   const [perPage, setPerPage] = React.useState(10);
@@ -89,6 +105,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
   const [fetchError, setFetchError] = React.useState<string | null>(null);
 
   const fetchSeqRef = React.useRef(0);
+  const chartContainerRef = React.useRef<HTMLDivElement>(null);
 
   const fetchPage = React.useCallback(
     async (newPage: number, newPerPage: number) => {
@@ -108,6 +125,14 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
           offset: newPage * newPerPage,
         });
         if (seq !== fetchSeqRef.current) return;
+        if (!res?.success) {
+          const message = res?.error || 'Failed to fetch page data';
+          // eslint-disable-next-line no-console
+          console.error('[QueryResult] DuckLake page fetch failed:', message);
+          toast.error(message);
+          setFetchError(message);
+          return;
+        }
         setColumns(res.fields?.map((f) => f.name) ?? []);
         setRows(res.data ?? []);
         if (typeof res.rowCount === 'number') {
@@ -132,10 +157,17 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
     const baseTotal =
       results.rowCount ?? (results.data ? results.data.length : 0);
 
-    if (isDuckLake) {
+    const isCmd =
+      !!results.isCommand ||
+      results.commandType === 'DDL' ||
+      results.commandType === 'DML';
+
+    if (isDuckLake && !isCmd) {
       setTotalCount(baseTotal);
       setPage(0);
-      fetchPage(0, perPage);
+      if (isDuckLakeReady) {
+        fetchPage(0, perPage);
+      }
     } else {
       setRows(results.data ?? []);
       setTotalCount(baseTotal);
@@ -144,7 +176,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
     // We intentionally only respond to new results / connection type;
     // perPage changes are handled via customPagination.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [results, isDuckLake, fetchPage]);
+  }, [results, isDuckLake, isDuckLakeReady, fetchPage]);
 
   const customPagination = React.useMemo(() => {
     if (!isDuckLake) return undefined;
@@ -152,13 +184,17 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
       page,
       setPage: (p: number) => {
         setPage(p);
-        fetchPage(p, perPage);
+        if (isDuckLakeReady) {
+          fetchPage(p, perPage);
+        }
       },
       perPage,
       setPerPage: (n: number) => {
         setPerPage(n);
         setPage(0);
-        fetchPage(0, n);
+        if (isDuckLakeReady) {
+          fetchPage(0, n);
+        }
       },
       count: totalCount,
       order,
@@ -170,6 +206,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
     };
   }, [
     isDuckLake,
+    isDuckLakeReady,
     page,
     perPage,
     totalCount,
@@ -180,10 +217,21 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
   ]);
 
   const hasRows = rows.length > 0 && columns.length > 0;
+  const showingInfo =
+    isDuckLake && totalCount > 0
+      ? `Showing ${formatNumber(
+          Math.min(page * perPage + 1, totalCount),
+        )}–${formatNumber(Math.min((page + 1) * perPage, totalCount))} of ${formatNumber(
+          totalCount,
+        )}`
+      : undefined;
 
   const [exportAnchorEl, setExportAnchorEl] =
     React.useState<null | HTMLElement>(null);
   const exportMenuOpen = Boolean(exportAnchorEl);
+  const [previewAnchorEl, setPreviewAnchorEl] =
+    React.useState<null | HTMLElement>(null);
+  const previewMenuOpen = Boolean(previewAnchorEl);
   // True while a COPY-to-file export is running on the main process
   const [isExporting, setIsExporting] = React.useState(false);
 
@@ -193,6 +241,14 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
 
   const handleExportMenuClose = () => {
     setExportAnchorEl(null);
+  };
+
+  const handlePreviewMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+    setPreviewAnchorEl(event.currentTarget);
+  };
+
+  const handlePreviewMenuClose = () => {
+    setPreviewAnchorEl(null);
   };
 
   // Helper function to normalize SQL for COPY statements
@@ -323,7 +379,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
   };
 
   const canExportParquet =
-    !!originalSql &&
+    !!resolvedOriginalSql &&
     !!exportContext &&
     !!getDescriptor(exportContext.connectionType)?.capabilities.nativeExport &&
     (isDuckLakeType(exportContext.connectionType)
@@ -331,7 +387,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
       : !!exportContext.connectionId);
 
   const handleExportParquet = async () => {
-    if (!canExportParquet || !originalSql) return;
+    if (!canExportParquet || !resolvedOriginalSql) return;
 
     try {
       const result = await window.electron.ipcRenderer.invoke(
@@ -352,7 +408,8 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
       setIsExporting(true);
 
       const escapedPath = result.filePath.replace(/'/g, "''");
-      const exportQuery = `COPY (${normalizeSqlForCopy(originalSql)}) TO '${escapedPath}' (FORMAT PARQUET)`;
+      const baseSql = resolvedOriginalSql;
+      const exportQuery = `COPY (${normalizeSqlForCopy(baseSql)}) TO '${escapedPath}' (FORMAT PARQUET)`;
 
       if (
         isDuckLakeType(exportContext.connectionType) &&
@@ -396,6 +453,132 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
     }
   };
 
+  const handleExportPng = async () => {
+    handleExportMenuClose();
+    if (!chartContainerRef.current) return;
+
+    // Find the chart SVG (exclude MUI icons which are tiny toolbar SVGs)
+    const svgElement = Array.from(
+      chartContainerRef.current.querySelectorAll('svg'),
+    ).find(
+      (svg) =>
+        !svg.classList.contains('MuiSvgIcon-root') &&
+        svg.getBoundingClientRect().width > 100,
+    );
+    if (!svgElement) {
+      toast.error('No chart SVG found to export');
+      return;
+    }
+
+    let svgUrl: string | undefined;
+    try {
+      const svgData = new XMLSerializer().serializeToString(svgElement);
+      const svgBlob = new Blob([svgData], {
+        type: 'image/svg+xml;charset=utf-8',
+      });
+      svgUrl = URL.createObjectURL(svgBlob);
+
+      const img = new Image();
+      const canvas = document.createElement('canvas');
+      const rect = svgElement.getBoundingClientRect();
+
+      await new Promise<void>((resolve, reject) => {
+        img.onload = async () => {
+          try {
+            canvas.width = rect.width * 2;
+            canvas.height = rect.height * 2;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Failed to get canvas context'));
+              return;
+            }
+            ctx.scale(2, 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, rect.width, rect.height);
+            ctx.drawImage(img, 0, 0);
+            const dataUrl = canvas.toDataURL('image/png');
+            const base64data = dataUrl.split(',')[1];
+            const result = await window.electron.ipcRenderer.invoke(
+              'utils:saveBase64File',
+              {
+                data: base64data,
+                options: {
+                  title: 'Export Chart as PNG',
+                  defaultPath: 'chart.png',
+                  filters: [{ name: 'PNG Images', extensions: ['png'] }],
+                },
+              },
+            );
+            if (result.canceled) {
+              resolve();
+              return;
+            }
+            toast.success('Chart exported as PNG successfully');
+            resolve();
+          } catch (writeError) {
+            // eslint-disable-next-line no-console
+            console.error('[PNG Export] Write error:', writeError);
+            toast.error('Failed to save PNG file');
+            reject(writeError);
+          }
+        };
+        img.onerror = () => {
+          // eslint-disable-next-line no-console
+          console.error('[PNG Export] Failed to load SVG image');
+          reject(new Error('Failed to load SVG image'));
+        };
+        img.src = svgUrl!;
+      });
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error('PNG export error:', error);
+      if (!(error instanceof Error && error.message === 'User cancelled')) {
+        toast.error('Chart export failed');
+      }
+    } finally {
+      if (svgUrl) {
+        URL.revokeObjectURL(svgUrl);
+      }
+    }
+  };
+
+  const sqlPreview = React.useMemo(() => {
+    if (!resolvedOriginalSql) return null;
+    const singleLine = resolvedOriginalSql.replace(/\s+/g, ' ').trim();
+    return (
+      <Tooltip
+        title={
+          <Typography
+            variant="body2"
+            sx={{ fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}
+          >
+            {resolvedOriginalSql}
+          </Typography>
+        }
+        placement="bottom-start"
+      >
+        <Typography
+          variant="body2"
+          sx={{
+            fontFamily: 'monospace',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            color: 'text.secondary',
+            fontSize: '0.8rem',
+            opacity: 0.8,
+            cursor: 'default',
+            display: 'block',
+            maxWidth: '100%',
+            minWidth: 0,
+          }}
+        >
+          {singleLine}
+        </Typography>
+      </Tooltip>
+    );
+  }, [resolvedOriginalSql]);
+
   // Only real DDL/DML commands get the success message; a successful SELECT
   // that returns no rows renders the (empty) grid so its columns stay visible.
   const isCommand =
@@ -411,7 +594,6 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
       results.rowCount > 0);
 
   if (isCommand) {
-    const executedSql = originalSql ?? (results as any).sql;
     return (
       <SuccessContainer data-testid="sql-results-pane">
         <IconWrapper>
@@ -436,7 +618,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
                 : `${results.duration!}ms`}
             </Typography>
           )}
-          {executedSql && executedSql.trim() && (
+          {resolvedOriginalSql && resolvedOriginalSql.trim() && (
             <Box
               component="pre"
               sx={{
@@ -456,7 +638,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
                 color: 'text.primary',
               }}
             >
-              {executedSql.trim()}
+              {resolvedOriginalSql.trim()}
             </Box>
           )}
         </Box>
@@ -494,24 +676,290 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
     exportTooltipTitle = 'Export query results';
   }
 
+  const sharedToolbarContent = (
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1,
+        flex: '0 0 auto',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {results.duration !== undefined && (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ opacity: 0.7, flex: '0 0 auto' }}
+        >
+          {results.duration > 1000
+            ? `${(results.duration / 1000).toFixed(2)}s`
+            : `${results.duration}ms`}
+        </Typography>
+      )}
+      {showingInfo && (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ opacity: 0.7, flex: '0 0 auto' }}
+        >
+          {showingInfo}
+        </Typography>
+      )}
+      <Button
+        variant="outlined"
+        size="small"
+        startIcon={viewMode === 'table' ? <CsvIcon /> : <BarChartIcon />}
+        endIcon={<ArrowDropDownIcon />}
+        onClick={handlePreviewMenuOpen}
+        sx={{ minWidth: 90, flex: '0 0 auto' }}
+      >
+        {viewMode === 'table' ? 'Table' : 'Chart'}
+      </Button>
+      <Menu
+        anchorEl={previewAnchorEl}
+        open={previewMenuOpen}
+        onClose={handlePreviewMenuClose}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <MenuItem
+          onClick={() => {
+            setViewMode('table');
+            handlePreviewMenuClose();
+          }}
+          selected={viewMode === 'table'}
+          dense
+        >
+          <ListItemIcon sx={{ minWidth: 28 }}>
+            <CsvIcon sx={{ fontSize: 16 }} />
+          </ListItemIcon>
+          <ListItemText
+            primary="Table"
+            primaryTypographyProps={{ variant: 'body2' }}
+          />
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setViewMode('chart');
+            handlePreviewMenuClose();
+          }}
+          selected={viewMode === 'chart'}
+          dense
+        >
+          <ListItemIcon sx={{ minWidth: 28 }}>
+            <BarChartIcon sx={{ fontSize: 16 }} />
+          </ListItemIcon>
+          <ListItemText
+            primary="Chart"
+            primaryTypographyProps={{ variant: 'body2' }}
+          />
+        </MenuItem>
+      </Menu>
+      <Tooltip title={exportTooltipTitle}>
+        <span>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={
+              isExporting ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : (
+                <DownloadIcon />
+              )
+            }
+            endIcon={<ArrowDropDownIcon />}
+            onClick={handleExportMenuOpen}
+            disabled={!hasRows || isExporting}
+            sx={{ flex: '0 0 auto' }}
+          >
+            {isExporting ? 'Exporting...' : 'Export'}
+          </Button>
+        </span>
+      </Tooltip>
+      <Menu
+        anchorEl={exportAnchorEl}
+        open={exportMenuOpen}
+        onClose={handleExportMenuClose}
+        anchorOrigin={{
+          vertical: 'bottom',
+          horizontal: 'right',
+        }}
+        transformOrigin={{
+          vertical: 'top',
+          horizontal: 'right',
+        }}
+      >
+        {viewMode === 'chart' ? (
+          <MenuItem
+            onClick={handleExportPng}
+            disabled={isExporting}
+            dense
+            sx={{ py: 0.5, minHeight: 32 }}
+          >
+            <ListItemIcon sx={{ minWidth: 28 }}>
+              <ImageIcon sx={{ fontSize: 16 }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Export as PNG"
+              primaryTypographyProps={{
+                variant: 'body2',
+                sx: { fontSize: 12 },
+              }}
+            />
+          </MenuItem>
+        ) : (
+          <>
+            <MenuItem
+              onClick={handleDownloadJson}
+              disabled={isExporting}
+              dense
+              sx={{ py: 0.5, minHeight: 32 }}
+            >
+              <ListItemIcon sx={{ minWidth: 28 }}>
+                <JsonIcon sx={{ fontSize: 16 }} />
+              </ListItemIcon>
+              <ListItemText
+                primary={
+                  isDuckLake ? 'Export JSON (full dataset)' : 'Download JSON'
+                }
+                primaryTypographyProps={{
+                  variant: 'body2',
+                  sx: { fontSize: 12 },
+                }}
+              />
+            </MenuItem>
+            <MenuItem
+              onClick={handleDownloadCsv}
+              disabled={isExporting}
+              dense
+              sx={{ py: 0.5, minHeight: 32 }}
+            >
+              <ListItemIcon sx={{ minWidth: 28 }}>
+                <CsvIcon sx={{ fontSize: 16 }} />
+              </ListItemIcon>
+              <ListItemText
+                primary={
+                  isDuckLake ? 'Export CSV (full dataset)' : 'Download CSV'
+                }
+                primaryTypographyProps={{
+                  variant: 'body2',
+                  sx: { fontSize: 12 },
+                }}
+              />
+            </MenuItem>
+            {canExportParquet && (
+              <MenuItem
+                onClick={handleExportParquet}
+                disabled={isExporting}
+                dense
+                sx={{ py: 0.5, minHeight: 32 }}
+              >
+                <ListItemIcon sx={{ minWidth: 28 }}>
+                  <ParquetIcon sx={{ fontSize: 16 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Export Parquet (full dataset)"
+                  primaryTypographyProps={{
+                    variant: 'body2',
+                    sx: { fontSize: 12 },
+                  }}
+                />
+              </MenuItem>
+            )}
+          </>
+        )}
+      </Menu>
+    </Box>
+  );
+
   return (
     <div
       data-testid="sql-results-pane"
-      style={{ width: '100%', overflow: 'hidden' }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        minHeight: 0,
+        overflow: 'hidden',
+      }}
     >
-      <CustomTable<Record<string, any>>
-        id="query-result"
-        dataTestId="sql-results-table"
-        name=""
-        hideToolbar
-        rows={rows as any}
-        columns={columns.map((column) => ({
-          id: column,
-          label: underscoreToTitleCase(column),
-          render: (value) => {
-            const cellValue = value[column];
-            // Handle null and undefined
-            if (cellValue === null || cellValue === undefined) {
+      {viewMode === 'chart' ? (
+        <Box
+          ref={chartContainerRef}
+          sx={{
+            flexGrow: 1,
+            overflow: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              pr: 2,
+              pl: 2,
+              minHeight: 48,
+            }}
+          >
+            <Box
+              sx={{
+                flex: '1 1 auto',
+                overflow: 'hidden',
+                mr: 2,
+                display: 'flex',
+              }}
+            >
+              {sqlPreview}
+            </Box>
+            <Box sx={{ display: 'flex', flexShrink: 0 }}>
+              {sharedToolbarContent}
+            </Box>
+          </Box>
+          <QueryResultVisualization data={results.data || rows} />
+        </Box>
+      ) : (
+        <CustomTable<Record<string, any>>
+          id="query-result"
+          dataTestId="sql-results-table"
+          name={sqlPreview}
+          showSearch={false}
+          toolbarContent={sharedToolbarContent}
+          rows={rows as any}
+          columns={columns.map((column) => ({
+            id: column,
+            label: underscoreToTitleCase(column),
+            render: (value) => {
+              const cellValue = value[column];
+              // Handle null and undefined
+              if (cellValue === null || cellValue === undefined) {
+                return (
+                  <div
+                    style={{
+                      whiteSpace: 'nowrap',
+                      minHeight: '24px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      color: '#999',
+                      fontStyle: 'italic',
+                    }}
+                  >
+                    NULL
+                  </div>
+                );
+              }
+              let stringValue: string;
+              if (typeof cellValue === 'object') {
+                try {
+                  stringValue = JSON.stringify(cellValue);
+                } catch {
+                  stringValue = String(cellValue);
+                }
+              } else {
+                stringValue = String(cellValue);
+              }
               return (
                 <div
                   style={{
@@ -519,137 +967,18 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
                     minHeight: '24px',
                     display: 'flex',
                     alignItems: 'center',
-                    color: '#999',
-                    fontStyle: 'italic',
                   }}
                 >
-                  NULL
+                  {stringValue}
                 </div>
               );
-            }
-            let stringValue: string;
-            if (typeof cellValue === 'object') {
-              try {
-                stringValue = JSON.stringify(cellValue);
-              } catch {
-                stringValue = String(cellValue);
-              }
-            } else {
-              stringValue = String(cellValue);
-            }
-            return (
-              <div
-                style={{
-                  whiteSpace: 'nowrap',
-                  minHeight: '24px',
-                  display: 'flex',
-                  alignItems: 'center',
-                }}
-              >
-                {stringValue}
-              </div>
-            );
-          },
-        }))}
-        customPagination={customPagination as any}
-        loading={loading}
-        paginationLeftContent={
-          <>
-            <Tooltip title={exportTooltipTitle}>
-              <span>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  startIcon={
-                    isExporting ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <DownloadIcon />
-                    )
-                  }
-                  endIcon={<ArrowDropDownIcon />}
-                  onClick={handleExportMenuOpen}
-                  disabled={!hasRows || isExporting}
-                  sx={{ height: 26 }}
-                >
-                  {isExporting ? 'Exporting...' : 'Export'}
-                </Button>
-              </span>
-            </Tooltip>
-            <Menu
-              anchorEl={exportAnchorEl}
-              open={exportMenuOpen}
-              onClose={handleExportMenuClose}
-              anchorOrigin={{
-                vertical: 'top',
-                horizontal: 'left',
-              }}
-              transformOrigin={{
-                vertical: 'bottom',
-                horizontal: 'left',
-              }}
-            >
-              <MenuItem
-                onClick={handleDownloadJson}
-                disabled={isExporting}
-                dense
-                sx={{ py: 0.5, minHeight: 32 }}
-              >
-                <ListItemIcon sx={{ minWidth: 28 }}>
-                  <JsonIcon sx={{ fontSize: 16 }} />
-                </ListItemIcon>
-                <ListItemText
-                  primary={
-                    isDuckLake ? 'Export JSON (full dataset)' : 'Download JSON'
-                  }
-                  primaryTypographyProps={{
-                    variant: 'body2',
-                    sx: { fontSize: 12 },
-                  }}
-                />
-              </MenuItem>
-              <MenuItem
-                onClick={handleDownloadCsv}
-                disabled={isExporting}
-                dense
-                sx={{ py: 0.5, minHeight: 32 }}
-              >
-                <ListItemIcon sx={{ minWidth: 28 }}>
-                  <CsvIcon sx={{ fontSize: 16 }} />
-                </ListItemIcon>
-                <ListItemText
-                  primary={
-                    isDuckLake ? 'Export CSV (full dataset)' : 'Download CSV'
-                  }
-                  primaryTypographyProps={{
-                    variant: 'body2',
-                    sx: { fontSize: 12 },
-                  }}
-                />
-              </MenuItem>
-              {canExportParquet && (
-                <MenuItem
-                  onClick={handleExportParquet}
-                  disabled={isExporting}
-                  dense
-                  sx={{ py: 0.5, minHeight: 32 }}
-                >
-                  <ListItemIcon sx={{ minWidth: 28 }}>
-                    <ParquetIcon sx={{ fontSize: 16 }} />
-                  </ListItemIcon>
-                  <ListItemText
-                    primary="Export Parquet (full dataset)"
-                    primaryTypographyProps={{
-                      variant: 'body2',
-                      sx: { fontSize: 12 },
-                    }}
-                  />
-                </MenuItem>
-              )}
-            </Menu>
-          </>
-        }
-      />
+            },
+          }))}
+          customPagination={customPagination as any}
+          containerStyle={{ flex: '1 1 auto', minHeight: 0 }}
+          loading={loading}
+        />
+      )}
 
       <Backdrop
         sx={{

@@ -30,6 +30,11 @@ type ExecuteProjectSqlParams = {
   ) => Promise<string | undefined>;
   cteName?: string;
   limit?: number;
+  /**
+   * Run from a plain SQL file (not a dbt model): the Query Results panel
+   * shows only the result, like the SQL editor does.
+   */
+  fromPlainSqlFile?: boolean;
 };
 
 type UseProjectSqlExecutionParams = {
@@ -55,6 +60,7 @@ export const useProjectSqlExecution = ({
       compile,
       cteName,
       limit,
+      fromPlainSqlFile,
     }: ExecuteProjectSqlParams) => {
       const startedAt = Date.now();
       const modelName =
@@ -68,6 +74,7 @@ export const useProjectSqlExecution = ({
         filePath,
         modelName,
         rawSql,
+        fromPlainSqlFile,
       });
 
       let executableSql = querySql ?? rawSql;
