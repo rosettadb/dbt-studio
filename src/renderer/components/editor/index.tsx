@@ -70,8 +70,6 @@ type EditorProps = {
   extraActions?: React.ReactNode;
   /** Gets the Monaco instance, e.g. to read the cursor or selection. */
   editorRef?: React.MutableRefObject<monaco.editor.IStandaloneCodeEditor | null>;
-  /** SQL of the statement that last ran OK; marked with a green check. */
-  succeededStatement?: string;
   /**
    * Green run arrows in the gutter of `.sql` files, in place of the Execute
    * code lenses. Needs `onExecuteQuery`, which an arrow click calls.
@@ -128,7 +126,6 @@ export const Editor: React.FC<EditorProps> = ({
   onExecuteCte,
   extraActions,
   editorRef,
-  succeededStatement,
   showRunArrows = false,
   sqlLanguage = 'jinja-sql',
   revealPosition,
@@ -474,12 +471,6 @@ export const Editor: React.FC<EditorProps> = ({
             // Own lane: git change markers sit in the left lane, and Monaco
             // merges same-lane glyphs, which hid the arrow on changed lines.
             glyphMargin: { position: monaco.editor.GlyphMarginLane.Right },
-            // Green check next to the statement that last ran OK
-            linesDecorationsClassName:
-              succeededStatement &&
-              statement.text.trim() === succeededStatement.trim()
-                ? 'run-query-success-line'
-                : undefined,
           },
         })),
       );
@@ -520,7 +511,6 @@ export const Editor: React.FC<EditorProps> = ({
     activeModel,
     activeTabPath,
     onExecuteQuery,
-    succeededStatement,
     showRunGlyphs,
   ]);
 
@@ -744,8 +734,6 @@ export const Editor: React.FC<EditorProps> = ({
               codeLensFontSize: 11,
               // Room for the green run arrows (off by default in Monaco)
               glyphMargin: showRunGlyphs,
-              // Room for the green check next to a statement that ran OK
-              lineDecorationsWidth: showRunGlyphs ? 18 : 10,
             }}
             onMount={handleEditorMount}
             editorRef={editorRef}

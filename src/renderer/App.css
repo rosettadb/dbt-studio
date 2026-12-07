@@ -84,13 +84,6 @@ a:hover {
   cursor: pointer;
 }
 
-/* Green check next to the statement that last ran without an error. */
-.run-query-success-line {
-  background: url("data:image/svg+xml;utf8,<svg width='16' height='16' fill='none' stroke='limegreen' stroke-width='2' xmlns='http://www.w3.org/2000/svg'><path d='M3 8.5l3 3 7-7'/></svg>")
-    center center no-repeat;
-  background-size: 14px 14px;
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);

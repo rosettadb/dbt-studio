@@ -19,7 +19,6 @@ type EditorTabsProps = {
     compileModel?: boolean;
   }) => Promise<void>;
   editorRef: { current: unknown };
-  succeededStatement?: string;
   showRunArrows?: boolean;
   extraActions: React.ReactNode;
 };
@@ -217,24 +216,6 @@ describe('dbt SQL file view: a plain SQL file (outside models/)', () => {
     expect(mockToastInfo).toHaveBeenCalledWith(
       'Pick a connection in the Data section first',
     );
-  });
-
-  it('marks the statement that ran OK, and not one that failed', async () => {
-    renderView();
-
-    await act(async () => {
-      fireEvent.click(runButton());
-    });
-    expect(mockEditorTabsProps.succeededStatement).toBe('select 1');
-
-    mockExecute.mockResolvedValue({ success: false });
-    await act(async () => {
-      await mockEditorTabsProps.onExecuteQuery({
-        sql: 'select nope',
-        filePath: PLAIN_FILE,
-      });
-    });
-    expect(mockEditorTabsProps.succeededStatement).toBeUndefined();
   });
 });
 

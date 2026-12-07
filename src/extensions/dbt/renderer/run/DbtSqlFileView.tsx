@@ -80,16 +80,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const editorRef = React.useRef<monaco.editor.IStandaloneCodeEditor | null>(
     null,
   );
-  // The statement that last ran OK; the editor marks it with a green check.
-  const [succeededStatement, setSucceededStatement] = React.useState<string>();
-  // The open file, read after a query finishes: a ✔ only goes to the file
-  // the query ran from.
-  const filePathRef = React.useRef(filePath);
-  filePathRef.current = filePath;
-  React.useEffect(() => {
-    setSucceededStatement(undefined);
-  }, [filePath]);
-
   // --- SQL execution from code lenses -----------------------------------
   const handleExecuteQuery = React.useCallback(
     async ({
@@ -112,8 +102,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         toast.info('Please configure dbt path in settings');
         return;
       }
-      setSucceededStatement(undefined);
-      const result = await execute({
+      await execute({
         project: queryProject,
         filePath: queryFilePath,
         rawSql: sql,
@@ -123,9 +112,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         limit: queryState.limit,
         fromPlainSqlFile: !isModelFile,
       });
-      if (result?.success && filePathRef.current === queryFilePath) {
-        setSucceededStatement(sql);
-      }
     },
     [
       execute,
@@ -373,7 +359,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         onExecuteQuery={handleExecuteQuery}
         onExecuteCte={handleExecuteCte}
         editorRef={editorRef}
-        succeededStatement={succeededStatement}
         showRunArrows={!isModelFile}
         extraActions={
           <>
