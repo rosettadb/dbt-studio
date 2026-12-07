@@ -434,6 +434,23 @@ function validateCustomSql(sql: string): void {
           pos += 1;
         }
       }
+    } else if (ch === '$') {
+      // Dollar-quoted literal: $$...$$ or $tag$...$tag$.
+      // A tag contains only letters, digits, and underscores (DuckDB rule).
+      // If the character after the opening $ is not a letter/digit/underscore
+      // or another $, this is not a dollar-quote — advance one character.
+      const tagMatch = /^\$([A-Za-z0-9_]*)\$/.exec(trimmed.slice(pos));
+      if (tagMatch) {
+        const openTag = tagMatch[0]; // e.g. "$$" or "$body$"
+        const closeTag = openTag; // closing tag is identical
+        const bodyStart = pos + openTag.length;
+        const closeIdx = trimmed.indexOf(closeTag, bodyStart);
+        // If no closing tag is found, treat the rest as consumed (DuckDB
+        // would also reject it, but we don't want a false semicolon hit).
+        pos = closeIdx === -1 ? trimmed.length : closeIdx + closeTag.length;
+      } else {
+        pos += 1;
+      }
     } else if (ch === '-' && trimmed[pos + 1] === '-') {
       // Line comment
       const nl = trimmed.indexOf('\n', pos + 2);
