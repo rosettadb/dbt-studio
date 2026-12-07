@@ -408,13 +408,26 @@ function validateCustomSql(sql: string): void {
   while (pos < trimmed.length) {
     const ch = trimmed[pos];
 
-    // Single-quoted string literal — advance past it.
+    // Single-quoted string literal — advance past it, handling '' escapes.
     if (ch === "'") {
       pos += 1;
       while (pos < trimmed.length) {
         if (trimmed[pos] === "'" && trimmed[pos + 1] === "'") {
           pos += 2;
         } else if (trimmed[pos] === "'") {
+          pos += 1;
+          break;
+        } else {
+          pos += 1;
+        }
+      }
+    } else if (ch === '"') {
+      // Double-quoted identifier — advance past it, handling "" escapes.
+      pos += 1;
+      while (pos < trimmed.length) {
+        if (trimmed[pos] === '"' && trimmed[pos + 1] === '"') {
+          pos += 2;
+        } else if (trimmed[pos] === '"') {
           pos += 1;
           break;
         } else {
@@ -430,8 +443,15 @@ function validateCustomSql(sql: string): void {
       const end = trimmed.indexOf('*/', pos + 2);
       pos = end === -1 ? trimmed.length : end + 2;
     } else if (ch === ';') {
-      const rest = trimmed.slice(pos + 1).trim();
-      if (rest.length > 0) {
+      // Advance past the semicolon and skip any trailing whitespace/comments.
+      // If only whitespace and/or comments remain, this is still one statement.
+      let rest = pos + 1;
+      let advanced2 = skipOne(trimmed, rest);
+      while (advanced2 !== -1) {
+        rest = advanced2;
+        advanced2 = skipOne(trimmed, rest);
+      }
+      if (rest < trimmed.length) {
         throw new Error('Only a single statement is allowed.');
       }
       pos = trimmed.length; // nothing left to scan
@@ -586,9 +606,13 @@ class CloudPreviewService {
         }
         validateCustomSql(customSql);
         const rewrittenSql = rewriteCustomSql(customSql, readerFn);
-        // Strip trailing semicolon then wrap in a row cap so a bare
-        // SELECT * FROM tbl cannot return millions of rows over IPC.
-        const finalSql = `SELECT * FROM (${rewrittenSql.trimEnd().replace(/;$/, '')}) AS _custom_sql_result LIMIT ${MAX_PAGE_SIZE}`;
+        // Strip trailing semicolon, then wrap in a row cap.
+        // The inner query ends with \n so a trailing line comment (-- ...)
+        // doesn't swallow the generated closing parenthesis, alias, or LIMIT.
+        // Fetch MAX_PAGE_SIZE + 1 rows so we can detect truncation without
+        // returning the extra row to the caller.
+        const innerSql = rewrittenSql.trimEnd().replace(/;$/, '');
+        const finalSql = `SELECT * FROM (\n${innerSql}\n) AS _custom_sql_result LIMIT ${MAX_PAGE_SIZE + 1}`;
 
         // Extract column names via DESCRIBE before running the query so we
         // always get real names even when result.schema is not populated.
@@ -612,7 +636,11 @@ class CloudPreviewService {
         }
 
         const result = await connection.run(finalSql);
-        const rows = await result.getRows();
+        const allRows = await result.getRows();
+        // Detect truncation: if we got MAX_PAGE_SIZE + 1 rows the real result
+        // is larger than the cap. Drop the sentinel row before returning.
+        const isTruncated = allRows.length > MAX_PAGE_SIZE;
+        const rows = isTruncated ? allRows.slice(0, MAX_PAGE_SIZE) : allRows;
 
         // If DESCRIBE didn't give us columns, try result.schema then row keys
         if (columns.length === 0) {
@@ -655,6 +683,7 @@ class CloudPreviewService {
           data,
           columns,
           totalRows: rows.length,
+          isTruncated,
           page: 0,
           pageSize: rows.length,
           objectPath,

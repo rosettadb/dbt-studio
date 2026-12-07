@@ -624,14 +624,25 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
         {currentTab === 0 && renderDataTab()}
         {currentTab === 1 && renderSchemaTab()}
         {currentTab === 2 && renderStatsTab()}
-        {currentTab === 3 && provider && config && bucketName && objectName && (
-          <SqlQueryPanel
-            provider={provider}
-            config={config}
-            bucketName={bucketName}
-            objectName={objectName}
-            hasServerContext={hasServerContext}
-          />
+        {/* Keep SqlQueryPanel mounted while hidden so the SQL draft and
+            results survive tab switches. Use visibility + display toggling
+            rather than conditional rendering. */}
+        {provider && config && bucketName && objectName && (
+          <Box
+            sx={{
+              display: currentTab === 3 ? 'flex' : 'none',
+              flexDirection: 'column',
+              flex: 1,
+            }}
+          >
+            <SqlQueryPanel
+              provider={provider}
+              config={config}
+              bucketName={bucketName}
+              objectName={objectName}
+              hasServerContext={hasServerContext}
+            />
+          </Box>
         )}
       </Box>
 

@@ -9,7 +9,7 @@
  * not need to be shared with InlineDataPreview's pagination or filter state.
  */
 
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   Box,
   Button,
@@ -35,22 +35,6 @@ import type {
 import { usePreviewData } from '../../controllers/cloudExplorer.controller';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const sanitizeText = (text: string): string => {
-  if (typeof text !== 'string') return String(text);
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[\u200b-\u200f\u2060-\u206f]/g, '')
-    .replace(/[\u2000-\u200a]/g, ' ')
-    .replace(/[^\u0020-\u007e]/g, (char) => {
-      const code = char.charCodeAt(0);
-      if (code >= 0x80 && code <= 0x024f) return char;
-      if (code >= 0x1e00 && code <= 0x1eff) return char;
-      return '?';
-    })
-    .trim();
-};
 
 const PLACEHOLDER_QUERY = 'SELECT *\nFROM tbl\nLIMIT 100';
 
@@ -80,12 +64,30 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
   // Incremented on every Run and on Stop. Each run captures its own id at
   // start; it ignores the result if the id has changed by the time it resolves.
   const runIdRef = useRef(0);
+  // Prevents re-submission while a request is already in-flight (guards
+  // Ctrl/Cmd+Enter racing with the loading-state render cycle).
+  const pendingRef = useRef(false);
 
   const previewMutation = usePreviewData();
   const isRunning = previewMutation.isLoading;
 
+  // When the target object changes, invalidate any in-flight run and clear
+  // stale results so a previous object's rows never appear under the new one.
+  useEffect(() => {
+    runIdRef.current += 1;
+    pendingRef.current = false;
+    setQueryResult(null);
+    setQueryError(undefined);
+    previewMutation.reset();
+    // We intentionally exclude previewMutation from deps — it is a stable
+    // mutation object and including it would cause an infinite loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider, config, bucketName, objectName]);
+
   const handleRun = useCallback(async () => {
     if (!hasServerContext || !sql.trim()) return;
+    if (pendingRef.current) return; // already in-flight
+    pendingRef.current = true;
     runIdRef.current += 1;
     const thisRunId = runIdRef.current;
     setQueryError(undefined);
@@ -108,6 +110,10 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
     } catch (err) {
       if (runIdRef.current !== thisRunId) return;
       setQueryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (runIdRef.current === thisRunId) {
+        pendingRef.current = false;
+      }
     }
   }, [
     hasServerContext,
@@ -121,6 +127,7 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
 
   const handleStop = useCallback(() => {
     runIdRef.current += 1; // invalidate any in-flight run
+    pendingRef.current = false;
     previewMutation.reset();
   }, [previewMutation]);
 
@@ -244,9 +251,13 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
         >
           <Box sx={{ mb: 0.5, display: 'flex', alignItems: 'center', gap: 1 }}>
             <Chip
-              label={`${queryResult.data.length.toLocaleString()} row${queryResult.data.length !== 1 ? 's' : ''}`}
+              label={
+                queryResult.isTruncated
+                  ? `${queryResult.data.length.toLocaleString()} rows (capped at ${queryResult.data.length.toLocaleString()} — result was larger)`
+                  : `${queryResult.data.length.toLocaleString()} row${queryResult.data.length !== 1 ? 's' : ''}`
+              }
               size="small"
-              color="success"
+              color={queryResult.isTruncated ? 'warning' : 'success'}
               variant="outlined"
             />
             {queryResult.executionTimeMs !== undefined && (
@@ -307,7 +318,7 @@ export const SqlQueryPanel: React.FC<SqlQueryPanelProps> = ({
                           : row[col.name];
                         const displayValue =
                           cellValue !== null && cellValue !== undefined
-                            ? sanitizeText(String(cellValue))
+                            ? String(cellValue)
                             : '—';
                         return (
                           <TableCell

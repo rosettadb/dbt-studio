@@ -238,6 +238,7 @@ export type PreviewResult = {
   columns?: Array<{ name: string; type: string; nullable?: boolean }>;
   totalRows?: number;
   isEstimatedCount?: boolean;
+  isTruncated?: boolean;
   page?: number;
   pageSize?: number;
   executionTimeMs?: number;
