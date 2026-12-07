@@ -30,8 +30,9 @@ type Props = {
    */
   defaultSchema?: string;
   /**
-   * The connection or instance, for remembering the last schema and each
-   * schema's layout. Without it nothing is remembered.
+   * The connection or instance, for remembering the last schema, the view
+   * choices and each schema's layout. Without it nothing is remembered
+   * apart from view choices shared by such diagrams.
    */
   storageKey?: string;
   /**
@@ -188,6 +189,7 @@ export const ErDiagramPanel: React.FC<Props> = ({
             ? erLayoutKey(storageKey, shownSchema)
             : undefined
         }
+        viewOptionsKey={storageKey}
       />
     );
   }

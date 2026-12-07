@@ -1,6 +1,9 @@
 import React, { useMemo } from 'react';
 import { Alert, Box, CircularProgress, Typography } from '@mui/material';
-import { useDuckLakeSchema } from '../../../controllers/duckLake.controller';
+import {
+  useDuckLakeInstance,
+  useDuckLakeSchema,
+} from '../../../controllers/duckLake.controller';
 import {
   ErDiagram,
   buildErGraph,
@@ -8,6 +11,7 @@ import {
   erTableId,
   relatedTablesGraph,
 } from '../../erDiagram';
+import { erLayoutKey } from '../../erDiagram/erDiagramStorage';
 
 interface TableErDiagramTabProps {
   instanceId: string;
@@ -25,6 +29,8 @@ export const TableErDiagramTab: React.FC<TableErDiagramTabProps> = ({
   tableName,
 }) => {
   const schemaQuery = useDuckLakeSchema(instanceId);
+  // Usually loaded already by the instance page; only for the file name.
+  const { data: instance } = useDuckLakeInstance(instanceId);
   const focusTableId = erTableId(schemaName, tableName);
 
   const graph = useMemo(() => {
@@ -78,7 +84,14 @@ export const TableErDiagramTab: React.FC<TableErDiagramTabProps> = ({
         <ErDiagram
           graph={graph}
           focusTableId={focusTableId}
-          exportName={tableName}
+          // e.g. solar_lake-main-inverters-er-diagram.png
+          exportName={[instance?.name, schemaName, tableName]
+            .filter(Boolean)
+            .join('-')}
+          // Kept apart from the instance diagram's layout of the schema.
+          layoutKey={erLayoutKey(`ducklake-table:${instanceId}`, focusTableId)}
+          // The same view choices as the instance's ER Diagram tab.
+          viewOptionsKey={`ducklake-instance:${instanceId}`}
         />
       </Box>
     </Box>

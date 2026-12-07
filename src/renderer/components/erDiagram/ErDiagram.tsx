@@ -14,6 +14,7 @@ import ReactFlow, {
   MiniMap,
   Node,
   NodeDragHandler,
+  OnSelectionChangeParams,
   Panel,
   ReactFlowProvider,
   Viewport,
@@ -71,6 +72,13 @@ const FIT_VIEW_OPTIONS = { maxZoom: 1.2 };
 // would pass this many pixels (browsers can't make much larger images).
 const EXPORT_MAX_SIDE = 8000;
 const EXPORT_PADDING = 40;
+
+// How long Find table takes to center on a table, in milliseconds.
+const FIND_TABLE_DURATION = 400;
+// The zoom buttons and Find table move the view in an animation, even one
+// of no length, which ends a frame or so later; the view is saved this many
+// milliseconds after it should have ended.
+const VIEW_SETTLE_DELAY = 100;
 
 // Lowercase, and every run of spaces or characters other than letters,
 // digits, `_`, `.` and `-` becomes one `-`, which also drops the ones
@@ -156,9 +164,14 @@ type Props = {
    * `erLayoutKey`). Without it nothing is remembered.
    */
   layoutKey?: string;
+  /**
+   * The connection or DuckLake instance whose view choices (detail level,
+   * guessed lines, views) are used and remembered.
+   */
+  viewOptionsKey?: string;
 };
 
-type CanvasProps = Props & {
+type CanvasProps = Omit<Props, 'viewOptionsKey'> & {
   options: ErViewOptions;
   onOptionsChange: (options: ErViewOptions) => void;
 };
@@ -172,7 +185,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
   onOptionsChange,
 }) => {
   const theme = useTheme();
-  const { setCenter, getNodes, fitView } = useReactFlow();
+  const { setCenter, getNodes, getViewport, fitView } = useReactFlow();
   const containerRef = useRef<HTMLDivElement>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
@@ -286,6 +299,9 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
       ...node,
       position: movedPositions[node.id] ?? node.position,
       hidden: hidden.tableIds.has(node.id),
+      // React Flow's own selection matches the clicked table, so Enter,
+      // Space and Escape on a focused table work like a click.
+      selected: node.id === shownSelectedId,
       data: {
         // The rows this detail level shows.
         ...(shownTables.get(node.id) ?? node.data),
@@ -411,6 +427,32 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     [],
   );
 
+  // The zoom buttons and Find table move the view without React Flow's
+  // onMoveEnd, so they save the view themselves once it has settled.
+  const viewportSaveTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(viewportSaveTimer.current), []);
+  const saveViewportAfter = useCallback(
+    (moveDuration: number) => {
+      window.clearTimeout(viewportSaveTimer.current);
+      viewportSaveTimer.current = window.setTimeout(
+        () => setViewport(getViewport()),
+        moveDuration + VIEW_SETTLE_DELAY,
+      );
+    },
+    [getViewport],
+  );
+  const saveViewportAfterZoomButton = useCallback(
+    () => saveViewportAfter(0),
+    [saveViewportAfter],
+  );
+
+  // Keyboard selection and Escape go through React Flow's selection.
+  const handleSelectionChange = useCallback(
+    ({ nodes: selectedNodes }: OnSelectionChangeParams) =>
+      setSelectedTableId(selectedNodes[0]?.id ?? null),
+    [],
+  );
+
   // Find table: show it if hidden, click it, and center on it. Its size is
   // known from the layout, so this works even before it was ever drawn.
   const findTable = useCallback(
@@ -430,10 +472,11 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
       setCenter(
         node.position.x + ER_NODE_WIDTH / 2,
         node.position.y + tableHeight(node.data) / 2,
-        { zoom: 1, duration: 400 },
+        { zoom: 1, duration: FIND_TABLE_DURATION },
       );
+      saveViewportAfter(FIND_TABLE_DURATION);
     },
-    [flowNodes, options, onOptionsChange, setCenter],
+    [flowNodes, options, onOptionsChange, setCenter, saveViewportAfter],
   );
 
   // The shown tables and lines, as they look now, at full size.
@@ -497,7 +540,22 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
   );
 
   return (
-    <Box ref={containerRef} sx={{ height: '100%', width: '100%' }}>
+    <Box
+      ref={containerRef}
+      // Focused by a click on empty space, so Tab goes on to the tables.
+      tabIndex={-1}
+      sx={{
+        height: '100%',
+        width: '100%',
+        outline: 'none',
+        // React Flow hides the focus outline of custom table boxes.
+        '& .react-flow__node-erTable:focus-visible': {
+          outline: `2px solid ${theme.palette.primary.main}`,
+          outlineOffset: 2,
+          borderRadius: 1,
+        },
+      }}
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -505,9 +563,18 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         onEdgesChange={onEdgesChange}
         onNodeDragStop={handleNodeDragStop}
         onNodeClick={(_, node) => setSelectedTableId(node.id)}
-        onPaneClick={() => setSelectedTableId(null)}
+        onPaneClick={() => {
+          setSelectedTableId(null);
+          // Dragging the view keeps the click from moving keyboard focus.
+          containerRef.current?.focus({ preventScroll: true });
+        }}
+        onSelectionChange={handleSelectionChange}
+        // Dragging a table moves it without clicking it.
+        selectNodesOnDrag={false}
         nodeTypes={nodeTypes}
         nodesConnectable={false}
+        // Tab goes from table to table, not through the lines first.
+        edgesFocusable={false}
         // Backspace would remove the clicked table from the diagram.
         deleteKeyCode={null}
         minZoom={0.05}
@@ -529,7 +596,13 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
             onExport={exportPng}
           />
         </Panel>
-        <Controls showInteractive={false} fitViewOptions={FIT_VIEW_OPTIONS}>
+        <Controls
+          showInteractive={false}
+          fitViewOptions={FIT_VIEW_OPTIONS}
+          onZoomIn={saveViewportAfterZoomButton}
+          onZoomOut={saveViewportAfterZoomButton}
+          onFitView={saveViewportAfterZoomButton}
+        >
           {/* The span holds the tooltip: ControlButton can't take a ref. */}
           <Tooltip title="Reset layout" placement="right">
             <span>
@@ -564,16 +637,19 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
  * canvas, which reads what was remembered and fits again unless a zoom was.
  * The view choices live out here, so they stay.
  */
-export const ErDiagram: React.FC<Props> = ({
+const ErDiagramWithViewOptions: React.FC<Props> = ({
   graph,
   focusTableId,
   exportName,
   layoutKey,
+  viewOptionsKey,
 }) => {
-  const [options, setOptions] = useState(loadErViewOptions);
+  const [options, setOptions] = useState(() =>
+    loadErViewOptions(viewOptionsKey),
+  );
   useEffect(() => {
-    saveErViewOptions(options);
-  }, [options]);
+    saveErViewOptions(options, viewOptionsKey);
+  }, [options, viewOptionsKey]);
   return (
     <ReactFlowProvider
       key={JSON.stringify([layoutKey, graph.tables.map((table) => table.id)])}
@@ -589,3 +665,16 @@ export const ErDiagram: React.FC<Props> = ({
     </ReactFlowProvider>
   );
 };
+
+/**
+ * A fresh start per connection or instance, so one's view choices are never
+ * shown, or remembered, for another.
+ */
+export const ErDiagram: React.FC<Props> = ({ viewOptionsKey, ...props }) => (
+  <ErDiagramWithViewOptions
+    key={viewOptionsKey ?? ''}
+    viewOptionsKey={viewOptionsKey}
+    // eslint-disable-next-line react/jsx-props-no-spreading
+    {...props}
+  />
+);

@@ -984,6 +984,9 @@ export const DataLakeInstanceDetails: React.FC<
           )}
           {currentTab === 4 && (
             <DataLakeInstanceErDiagram
+              // A fresh panel per instance, so none of another instance's
+              // schema carries over or gets remembered for this one.
+              key={instance.id}
               instanceId={instance.id}
               instanceName={instance.name}
             />

@@ -1,6 +1,6 @@
 /**
  * What the ER diagram remembers between openings, in localStorage:
- * - the view choices, one setting for every diagram
+ * - the view choices, per connection or DuckLake instance
  * - the last schema, per connection or DuckLake instance
  * - zoom, dragged tables and hidden tables, per connection and schema
  * If storage is unavailable or full the diagram still works; it just
@@ -10,7 +10,6 @@ import type { Viewport, XYPosition } from 'reactflow';
 import { DEFAULT_ER_VIEW_OPTIONS, type ErViewOptions } from './erDiagramView';
 
 const PREFIX = 'dbt-studio:er-diagram';
-const VIEW_OPTIONS_KEY = `${PREFIX}:view-options`;
 
 export type ErSavedLayout = {
   viewport?: Viewport;
@@ -40,13 +39,21 @@ const writeJson = (key: string, value: unknown) => {
 export const erLayoutKey = (storageKey: string, schema: string) =>
   JSON.stringify([storageKey, schema]);
 
-export const loadErViewOptions = (): ErViewOptions => ({
+/** Without a storage key, one setting shared by such diagrams. */
+const viewOptionsKey = (storageKey?: string) =>
+  storageKey
+    ? `${PREFIX}:view-options:${storageKey}`
+    : `${PREFIX}:view-options`;
+
+export const loadErViewOptions = (storageKey?: string): ErViewOptions => ({
   ...DEFAULT_ER_VIEW_OPTIONS,
-  ...readJson<Partial<ErViewOptions>>(VIEW_OPTIONS_KEY),
+  ...readJson<Partial<ErViewOptions>>(viewOptionsKey(storageKey)),
 });
 
-export const saveErViewOptions = (options: ErViewOptions) =>
-  writeJson(VIEW_OPTIONS_KEY, options);
+export const saveErViewOptions = (
+  options: ErViewOptions,
+  storageKey?: string,
+) => writeJson(viewOptionsKey(storageKey), options);
 
 export const loadErLastSchema = (storageKey: string) =>
   readJson<string>(`${PREFIX}:last-schema:${storageKey}`);

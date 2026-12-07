@@ -19,6 +19,7 @@ import {
 const mockFlow: { props: any } = { props: null };
 const mockSetCenter = jest.fn();
 const mockFitView = jest.fn();
+const mockGetViewport = jest.fn();
 const mockToPng = jest.fn();
 
 jest.mock('reactflow', () => {
@@ -45,7 +46,25 @@ jest.mock('reactflow', () => {
     },
     ReactFlowProvider: Passthrough,
     Panel: Passthrough,
-    Controls: Passthrough,
+    // The zoom and fit buttons only call back, like React Flow's after it
+    // moved the view.
+    Controls: ({ children, onZoomIn, onZoomOut, onFitView }: any) =>
+      ReactInMock.createElement(
+        ReactInMock.Fragment,
+        null,
+        [
+          ['Zoom in', onZoomIn],
+          ['Zoom out', onZoomOut],
+          ['Fit view', onFitView],
+        ].map(([label, onClick]) =>
+          ReactInMock.createElement(
+            'button',
+            { key: label, type: 'button', onClick },
+            label,
+          ),
+        ),
+        children,
+      ),
     Background: () => null,
     MiniMap: () =>
       ReactInMock.createElement('div', { 'data-testid': 'mini-map' }),
@@ -65,6 +84,7 @@ jest.mock('reactflow', () => {
     useReactFlow: () => ({
       setCenter: mockSetCenter,
       fitView: mockFitView,
+      getViewport: () => mockGetViewport(),
       getNodes: () =>
         mockFlow.props.nodes.map((node: any) => ({
           ...node,
@@ -143,6 +163,7 @@ describe('ErDiagram', () => {
     window.localStorage.clear();
     mockSetCenter.mockClear();
     mockFitView.mockClear();
+    mockGetViewport.mockReset();
     mockToPng.mockReset();
     mockToastSuccess.mockClear();
     mockToastError.mockClear();
@@ -303,6 +324,61 @@ describe('ErDiagram', () => {
 
       expect(nodeOf('notes').data.isDimmed).toBe(false);
       expect(edgeFrom('orders').label).toBeUndefined();
+    });
+  });
+
+  describe('selection by keyboard', () => {
+    const reactFlowSelects = (names: string[]) =>
+      act(() =>
+        mockFlow.props.onSelectionChange({
+          nodes: names.map((name) => nodeOf(name)),
+          edges: [],
+        }),
+      );
+
+    it('highlights a table React Flow selects, like Enter on it does', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      reactFlowSelects(['customers']);
+
+      expect(nodeOf('customers').data.isSelected).toBe(true);
+      expect(nodeOf('notes').data.isDimmed).toBe(true);
+    });
+
+    it('clears the highlight when React Flow clears it, like Escape does', () => {
+      wrap(<ErDiagram graph={graph} />);
+      clickTable('customers');
+
+      reactFlowSelects([]);
+
+      expect(nodeOf('customers').data.isSelected).toBe(false);
+      expect(nodeOf('notes').data.isDimmed).toBe(false);
+    });
+
+    it('tells React Flow which table is clicked, and only that one', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      clickTable('customers');
+
+      expect(nodeOf('customers').selected).toBe(true);
+      expect(nodeOf('orders').selected).toBe(false);
+    });
+
+    it("doesn't click a table by dragging it, and Tab skips the lines", () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      expect(mockFlow.props.selectNodesOnDrag).toBe(false);
+      expect(mockFlow.props.edgesFocusable).toBe(false);
+    });
+
+    it('puts keyboard focus in the diagram on a click on empty space', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      act(() => mockFlow.props.onPaneClick());
+
+      expect(document.activeElement).toBe(
+        screen.getByTestId('flow').parentElement,
+      );
     });
   });
 
@@ -547,6 +623,90 @@ describe('ErDiagram', () => {
       } finally {
         jest.mocked(window.requestAnimationFrame).mockRestore();
       }
+    });
+
+    describe('the view moved without dragging', () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+        mockGetViewport.mockReturnValue({ x: 3, y: 4, zoom: 1.5 });
+      });
+      afterEach(() => jest.useRealTimers());
+
+      it.each(['Zoom in', 'Zoom out', 'Fit view'])(
+        'remembers the view after %s, once it has settled',
+        (button) => {
+          wrap(<ErDiagram graph={graph} layoutKey={layoutKey} />);
+
+          fireEvent.click(screen.getByRole('button', { name: button }));
+          expect(loadErLayout(layoutKey)).toBeNull();
+          act(() => {
+            jest.advanceTimersByTime(100);
+          });
+
+          expect(loadErLayout(layoutKey)?.viewport).toEqual({
+            x: 3,
+            y: 4,
+            zoom: 1.5,
+          });
+        },
+      );
+
+      it('remembers where Find table centered', () => {
+        wrap(<ErDiagram graph={graph} layoutKey={layoutKey} />);
+
+        fireEvent.change(screen.getByPlaceholderText('Find table'), {
+          target: { value: 'not' },
+        });
+        fireEvent.click(screen.getByRole('option', { name: 'notes' }));
+        act(() => {
+          jest.advanceTimersByTime(500);
+        });
+
+        expect(loadErLayout(layoutKey)?.viewport).toEqual({
+          x: 3,
+          y: 4,
+          zoom: 1.5,
+        });
+      });
+    });
+
+    it('keeps view choices per connection', () => {
+      const pressed = (name: string) =>
+        screen.getByRole('button', { name, pressed: true });
+      const first = wrap(<ErDiagram graph={graph} viewOptionsKey="conn-a" />);
+      fireEvent.click(screen.getByRole('button', { name: 'Names only' }));
+      first.unmount();
+
+      const second = wrap(<ErDiagram graph={graph} viewOptionsKey="conn-b" />);
+      expect(pressed('All columns')).toBeInTheDocument();
+      second.unmount();
+
+      wrap(<ErDiagram graph={graph} viewOptionsKey="conn-a" />);
+      expect(pressed('Names only')).toBeInTheDocument();
+    });
+
+    it("doesn't carry view choices to another connection shown in its place", () => {
+      const { rerender } = wrap(
+        <ErDiagram graph={graph} viewOptionsKey="conn-a" />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Names only' }));
+
+      rerender(
+        <ThemeProvider theme={theme}>
+          <ErDiagram graph={graph} viewOptionsKey="conn-b" />
+        </ThemeProvider>,
+      );
+
+      expect(
+        screen.getByRole('button', { name: 'All columns', pressed: true }),
+      ).toBeInTheDocument();
+      expect(
+        JSON.parse(
+          window.localStorage.getItem(
+            'dbt-studio:er-diagram:view-options:conn-b',
+          ) ?? '{}',
+        ).detailLevel,
+      ).toBe('all');
     });
 
     it('remembers view choices for the next diagram', () => {

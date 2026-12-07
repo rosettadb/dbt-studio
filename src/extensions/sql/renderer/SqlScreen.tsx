@@ -781,10 +781,22 @@ const Sql = () => {
   // Counts Show ER diagram clicks, so clicking the schema already shown still
   // starts the panel fresh on it, not on one picked in its dropdown.
   const [erDiagramOpenCount, setErDiagramOpenCount] = useState(0);
-  const showErDiagram = useCallback((schema: string) => {
-    setErDiagramSchema(schema);
-    setErDiagramOpenCount((count) => count + 1);
-  }, []);
+  // The tab and connection the diagram was opened for. The effect below goes
+  // back to the editor only after the switch has drawn once, so the diagram
+  // is shown only while these still match: else it would draw, and remember
+  // its schema, for the new connection.
+  const tabAndConnection = JSON.stringify([activeTabId, activeConnectionId]);
+  const [erDiagramOpenedFor, setErDiagramOpenedFor] = useState('');
+  const shownErDiagramSchema =
+    erDiagramOpenedFor === tabAndConnection ? erDiagramSchema : null;
+  const showErDiagram = useCallback(
+    (schema: string) => {
+      setErDiagramSchema(schema);
+      setErDiagramOpenedFor(tabAndConnection);
+      setErDiagramOpenCount((count) => count + 1);
+    },
+    [tabAndConnection],
+  );
   useEffect(() => {
     setErDiagramSchema(null);
   }, [activeTabId, activeConnectionId]);
@@ -1380,7 +1392,7 @@ const Sql = () => {
 
                     {activeTab &&
                       connectionInput &&
-                      erDiagramSchema !== null && (
+                      shownErDiagramSchema !== null && (
                         <Box
                           sx={{ height: '100%' }}
                           data-testid="sql-er-diagram"
@@ -1394,7 +1406,7 @@ const Sql = () => {
                                 : activeSchema
                             }
                             schemaNames={erDiagramSchemaNames}
-                            initialSchema={erDiagramSchema}
+                            initialSchema={shownErDiagramSchema}
                             // Zoom and moved tables are remembered per
                             // connection and schema; a DuckLake shares them
                             // with its instance page.
@@ -1449,7 +1461,8 @@ const Sql = () => {
                     <Box
                       sx={{
                         height: '100%',
-                        display: erDiagramSchema !== null ? 'none' : 'block',
+                        display:
+                          shownErDiagramSchema !== null ? 'none' : 'block',
                       }}
                     >
                       {activeTab &&

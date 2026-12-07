@@ -27,6 +27,17 @@ describe('erDiagramStorage', () => {
     expect(loadErViewOptions()).toEqual(options);
   });
 
+  it('keeps view choices apart per connection', () => {
+    saveErViewOptions(
+      { ...DEFAULT_ER_VIEW_OPTIONS, detailLevel: 'keys' },
+      'conn-a',
+    );
+
+    expect(loadErViewOptions('conn-a').detailLevel).toBe('keys');
+    expect(loadErViewOptions('conn-b')).toEqual(DEFAULT_ER_VIEW_OPTIONS);
+    expect(loadErViewOptions()).toEqual(DEFAULT_ER_VIEW_OPTIONS);
+  });
+
   it('fills in choices added after they were saved', () => {
     window.localStorage.setItem(
       'dbt-studio:er-diagram:view-options',
