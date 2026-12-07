@@ -41,6 +41,11 @@ const activate = (api: ExtensionMainApi): void => {
   // The pipeline authoring tools of the project agent.
   api.projectAgent.addTools(pipelineToolset);
 
+  // The local runner of this app version (path and version), or null.
+  api.ipc.handle('runner:info', async () => {
+    return RunnerService.getRunnerInfo();
+  });
+
   // The plugins of the local runner, for the pipeline designer.
   api.ipc.handle('runner:plugins:manifest', async () => {
     return loadPluginDefinitions();

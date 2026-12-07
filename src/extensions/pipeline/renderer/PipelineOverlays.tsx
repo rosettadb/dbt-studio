@@ -4,11 +4,8 @@ import { CreatePipelineModal } from './createPipelineModal';
 import { PipelineSelectorModal } from './pipelineSelectorModal';
 import { PushToCloudModal } from '../../../extensionApi/studio/modals';
 import { RunWithEnvModal } from './runWithEnvModal';
-import {
-  useGetConnectionById,
-  useGetSettings,
-} from '../../../extensionApi/studio/controllers';
-import { useListPipelines } from './pipelineControllers';
+import { useGetConnectionById } from '../../../extensionApi/studio/controllers';
+import { useGetRunnerInfo, useListPipelines } from './pipelineControllers';
 import { useTabs } from '../../../extensionApi/studio/tabs';
 import { useRefreshProjectFiles } from '../../../extensionApi/studio/refreshProjectFiles';
 import type { Project } from '../../../extensionApi/studio/types';
@@ -22,7 +19,7 @@ export const PipelineOverlays: React.FC<{ project: Project }> = ({
 }) => {
   const state = usePipelineRunState();
   const { openFile } = useTabs();
-  const { data: settings } = useGetSettings();
+  const { data: runner } = useGetRunnerInfo();
   const { data: connection } = useGetConnectionById(project.connectionId);
   const refreshProjectFiles = useRefreshProjectFiles();
   const { refetch: refetchPipelines } = useListPipelines(project.id);
@@ -75,7 +72,7 @@ export const PipelineOverlays: React.FC<{ project: Project }> = ({
           onCreated={openFile}
           onSelect={(pipeline) => {
             pipelineRunStore.closeSelector();
-            if (!settings?.runnerPath) {
+            if (!runner) {
               toast.error('Local runner is not installed.');
               return;
             }
