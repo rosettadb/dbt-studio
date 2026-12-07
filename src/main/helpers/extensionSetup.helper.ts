@@ -62,7 +62,7 @@ export async function setupExtensions(
 export async function buildPreviewQuery(
   connection: any,
   objectPath: string,
-  previewType: 'sample' | 'schema' | 'stats',
+  previewType: 'sample' | 'schema' | 'stats' | 'custom-sql',
   limit: number,
 ): Promise<string> {
   const { getReaderFunction } = await import('./fileType.helper');

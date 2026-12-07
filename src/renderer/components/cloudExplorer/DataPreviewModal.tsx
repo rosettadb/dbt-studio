@@ -25,6 +25,8 @@ import type {
   PreviewResult,
   FilterCondition,
   ColumnStat,
+  CloudProvider,
+  CloudStorageConfig,
 } from '../../../types/frontend';
 import { PreviewContent } from './PreviewContent';
 
@@ -43,6 +45,11 @@ export interface DataPreviewModalProps {
   statsData: ColumnStat[] | null;
   statsLoading: boolean;
   statsError?: string;
+  // Cloud context — forwarded to SqlQueryPanel via PreviewContent
+  provider?: CloudProvider;
+  config?: CloudStorageConfig | null;
+  bucketName?: string;
+  objectName?: string;
   // Callbacks delegated back to InlineDataPreview
   hasServerContext: boolean;
   onPageChange: (page: number, pageSize?: number) => Promise<void>;
@@ -66,6 +73,10 @@ export const DataPreviewModal: React.FC<DataPreviewModalProps> = ({
   statsData,
   statsLoading,
   statsError,
+  provider,
+  config,
+  bucketName,
+  objectName,
   hasServerContext,
   onPageChange,
   onApplyFilter,
@@ -119,6 +130,10 @@ export const DataPreviewModal: React.FC<DataPreviewModalProps> = ({
           statsLoading={statsLoading}
           statsError={statsError}
           hasServerContext={hasServerContext}
+          provider={provider}
+          config={config}
+          bucketName={bucketName}
+          objectName={objectName}
           onPageChange={onPageChange}
           onApplyFilter={onApplyFilter}
           onClearFilter={onClearFilter}
