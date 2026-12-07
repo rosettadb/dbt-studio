@@ -351,6 +351,131 @@ async function dropSecrets(connection: any): Promise<void> {
 
 const MAX_PAGE_SIZE = 1000;
 
+// ─── Custom SQL helpers ───────────────────────────────────────────────────────
+
+/**
+ * Scans `sql` token-by-token, enforces SELECT-only, and returns the index of
+ * the terminating `;` within `sql.trim()` (or `trimmed.length` if absent).
+ * The caller slices to that index before wrapping, which strips the semicolon
+ * and any trailing comments so they don't break the generated subquery.
+ *
+ * Token rules mirror DuckDB's lexer:
+ *   identifiers    [A-Za-z_][A-Za-z0-9_$]*   ($ valid in continuation only)
+ *   quoted idents  "..." with "" escapes
+ *   string lits    '...' with '' escapes
+ *   dollar quotes  $$...$$ / $tag$...$tag$    (tag: letter/_ start, no digits)
+ *   comments       -- ... and /* ... *\/
+ *
+ * Identifiers are consumed as whole tokens so a trailing $ (e.g. x$$) is
+ * never confused with a dollar-quote opener.
+ */
+function validateCustomSql(sql: string): number {
+  const t = sql.trim();
+  if (!t) throw new Error('Query is empty.');
+
+  const isIdentStart = (c: string) =>
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
+  const isIdentCont = (c: string) =>
+    isIdentStart(c) || (c >= '0' && c <= '9') || c === '$';
+
+  // Skip a run of whitespace or one comment at i; return new pos or -1.
+  const skipTrivia = (i: number): number => {
+    if (i >= t.length) return -1;
+    if (/\s/.test(t[i])) {
+      let j = i + 1;
+      while (j < t.length && /\s/.test(t[j])) j += 1;
+      return j;
+    }
+    if (t[i] === '-' && t[i + 1] === '-') {
+      const nl = t.indexOf('\n', i + 2);
+      return nl === -1 ? t.length : nl + 1;
+    }
+    if (t[i] === '/' && t[i + 1] === '*') {
+      const end = t.indexOf('*/', i + 2);
+      return end === -1 ? t.length : end + 2;
+    }
+    return -1;
+  };
+
+  // Find the first keyword by skipping leading trivia.
+  let pos = 0;
+  for (let next = skipTrivia(pos); next !== -1; next = skipTrivia(pos))
+    pos = next;
+
+  if (t.slice(pos, pos + 6).toUpperCase() !== 'SELECT')
+    throw new Error(
+      'Only SELECT statements are allowed in the SQL query panel.',
+    );
+
+  // Scan for a second statement, consuming tokens so delimiters inside
+  // literals and comments are never mistaken for statement separators.
+  pos = 0;
+  while (pos < t.length) {
+    const ch = t[pos];
+
+    if (isIdentStart(ch)) {
+      // Consume the whole identifier including any embedded $ continuation chars.
+      while (pos < t.length && isIdentCont(t[pos])) pos += 1;
+    } else if (ch === "'" || ch === '"') {
+      // Single-quoted string or double-quoted identifier — same scan, same escapes.
+      pos += 1;
+      while (pos < t.length) {
+        if (t[pos] === ch && t[pos + 1] === ch) {
+          pos += 2;
+        } else if (t[pos] === ch) {
+          pos += 1;
+          break;
+        } else {
+          pos += 1;
+        }
+      }
+    } else if (ch === '$') {
+      // Dollar-quoted literal — only reachable at a token boundary because
+      // identifiers above consume any trailing $ continuation chars.
+      // Tag must start with a letter or _ (DuckDB's dolq_start rule).
+      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(t.slice(pos));
+      if (m) {
+        const close = t.indexOf(m[0], pos + m[0].length);
+        pos = close === -1 ? t.length : close + m[0].length;
+      } else {
+        pos += 1;
+      }
+    } else if (ch === '-' && t[pos + 1] === '-') {
+      const nl = t.indexOf('\n', pos + 2);
+      pos = nl === -1 ? t.length : nl + 1;
+    } else if (ch === '/' && t[pos + 1] === '*') {
+      const end = t.indexOf('*/', pos + 2);
+      pos = end === -1 ? t.length : end + 2;
+    } else if (ch === ';') {
+      // Only trivia may follow the semicolon.
+      let rest = pos + 1;
+      for (let next = skipTrivia(rest); next !== -1; next = skipTrivia(rest))
+        rest = next;
+      if (rest < t.length)
+        throw new Error('Only a single statement is allowed.');
+      return pos;
+    } else {
+      pos += 1;
+    }
+  }
+
+  return t.length;
+}
+
+/**
+ * Wraps the query in a CTE so `tbl` resolves to the reader function.
+ * Slices to `stmtEnd` (returned by validateCustomSql) to drop any trailing
+ * semicolon and comments before embedding in the subquery.
+ */
+function rewriteCustomSql(
+  sql: string,
+  readerFn: string,
+  stmtEnd: number,
+): string {
+  const body = sql.trim().slice(0, stmtEnd);
+  return `WITH tbl AS (SELECT * FROM ${readerFn})\n${body}`;
+}
+
 class CloudPreviewService {
   static async previewCloudData({
     provider,
@@ -362,6 +487,7 @@ class CloudPreviewService {
     pageSize = 25,
     filterConditions = [],
     knownTotalRows,
+    customSql,
   }: PreviewOptions): Promise<PreviewResult> {
     // Validate and cap pagination
     const parsedPage = Math.max(0, Math.floor(page));
@@ -464,6 +590,103 @@ class CloudPreviewService {
           data: columnStats as any,
           columns,
           totalRows: 0,
+          objectPath,
+          previewType,
+          detectedFormat,
+          executionTimeMs: Date.now() - startTime,
+        };
+      }
+
+      if (previewType === 'custom-sql') {
+        if (!customSql) {
+          return {
+            success: false,
+            error: 'No SQL query provided.',
+            objectPath,
+            previewType,
+          };
+        }
+        const stmtEnd = validateCustomSql(customSql);
+        const rewrittenSql = rewriteCustomSql(customSql, readerFn, stmtEnd);
+        // Wrap in a row cap. rewriteCustomSql already stripped the terminator
+        // and any trailing comments, so innerSql is clean for subquery use.
+        // The inner query is surrounded by newlines so a trailing line comment
+        // cannot swallow the generated closing parenthesis.
+        const innerSql = rewrittenSql;
+        const finalSql = `SELECT * FROM (\n${innerSql}\n) AS _custom_sql_result LIMIT ${MAX_PAGE_SIZE + 1}`;
+
+        // Extract column names via DESCRIBE before running the query so we
+        // always get real names even when result.schema is not populated.
+        try {
+          const describeResult = await connection.run(`DESCRIBE ${finalSql}`);
+          const describeRows = await describeResult.getRows();
+          columns = describeRows.map((row: any) => {
+            if (Array.isArray(row)) {
+              return {
+                name: String(row[0] ?? 'unknown'),
+                type: String(row[1] ?? 'unknown'),
+              };
+            }
+            return {
+              name: String(row.column_name ?? row.name ?? 'unknown'),
+              type: String(row.column_type ?? row.type ?? 'unknown'),
+            };
+          });
+        } catch {
+          // DESCRIBE failed — fall back to running the query and reading schema from it
+        }
+
+        const result = await connection.run(finalSql);
+        const allRows = await result.getRows();
+        // Detect truncation: if we got MAX_PAGE_SIZE + 1 rows the real result
+        // is larger than the cap. Drop the sentinel row before returning.
+        const isTruncated = allRows.length > MAX_PAGE_SIZE;
+        const rows = isTruncated ? allRows.slice(0, MAX_PAGE_SIZE) : allRows;
+
+        // If DESCRIBE didn't give us columns, try result.schema then row keys
+        if (columns.length === 0) {
+          if (result.schema?.fields) {
+            columns = result.schema.fields.map((field: any) => ({
+              name: field.name,
+              type: field.type?.toString() || 'unknown',
+            }));
+          } else if (rows.length > 0) {
+            const firstRow = rows[0];
+            if (Array.isArray(firstRow)) {
+              columns = firstRow.map((_: any, i: number) => ({
+                name: `Column ${i + 1}`,
+                type: 'unknown',
+              }));
+            } else if (typeof firstRow === 'object' && firstRow !== null) {
+              columns = Object.keys(firstRow).map((key) => ({
+                name: key,
+                type: 'unknown',
+              }));
+            }
+          }
+        }
+
+        data = rows.map((row: any) => {
+          if (Array.isArray(row))
+            return row.map((cell: any) => convertDuckDBValue(cell));
+          if (typeof row === 'object' && row !== null) {
+            const convertedRow: any = {};
+            Object.keys(row).forEach((key) => {
+              convertedRow[key] = convertDuckDBValue(row[key]);
+            });
+            return convertedRow;
+          }
+          return convertDuckDBValue(row);
+        });
+
+        return {
+          success: true,
+          data,
+          columns,
+          totalRows: rows.length,
+          isTruncated,
+          page: 0,
+          pageSize: rows.length,
           objectPath,
           previewType,
           detectedFormat,

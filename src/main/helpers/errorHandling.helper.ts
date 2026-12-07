@@ -12,7 +12,7 @@ export function handleProviderError(
   provider: CloudProvider,
   errorMessage: string,
   objectPath: string,
-  previewType: 'sample' | 'schema' | 'stats',
+  previewType: 'sample' | 'schema' | 'stats' | 'custom-sql',
 ): PreviewResult {
   // Handle GCS authentication errors
   if (provider === 'gcs' && errorMessage.includes('HTTP 403')) {

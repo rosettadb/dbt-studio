@@ -3,6 +3,7 @@ import { AccountTree } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import type { ProjectMenuItem } from '../../../extensionApi/renderer';
 import { pipelineRunStore } from './pipelineRunStore';
+import { getRunnerInfo } from './pipelineServices';
 
 const PipelineMenuIcon: React.FC = () => <AccountTree sx={{ fontSize: 16 }} />;
 
@@ -28,8 +29,8 @@ export const pipelineRunLocallyItem: ProjectMenuItem = {
   icon: PipelineMenuIcon,
   localOnly: true,
   dividerBefore: true,
-  onSelect: ({ settings }) => {
-    if (!settings?.runnerPath) {
+  onSelect: async () => {
+    if (!(await getRunnerInfo())) {
       toast.info('The local runner is not available on this machine');
       return;
     }

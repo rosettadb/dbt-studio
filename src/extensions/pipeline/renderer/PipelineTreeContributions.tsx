@@ -18,6 +18,7 @@ import {
   getPipelineRelativePath,
 } from './getPipelineRelativeName';
 import { pipelineRunStore } from './pipelineRunStore';
+import { useGetRunnerInfo } from './pipelineControllers';
 
 const isPipelineRow = (row: FileTreeRow): boolean =>
   !row.isFolder && isPipelineFile(row.path);
@@ -81,9 +82,9 @@ const LocalRunAction: React.FC<FileTreeRow> = ({
   projectPath,
 }) => {
   const { data: settings } = useGetSettings();
+  const { data: runner } = useGetRunnerInfo();
   const isDbtV2 = useIsDbtV2();
-  const isAvailable =
-    settings?.env !== 'cloud' && !isDbtV2 && !!settings?.runnerPath;
+  const isAvailable = settings?.env !== 'cloud' && !isDbtV2 && !!runner;
   if (!isAvailable) return null;
 
   return (

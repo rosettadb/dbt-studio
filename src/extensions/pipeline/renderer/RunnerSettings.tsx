@@ -33,6 +33,7 @@ import {
 } from '../../../extensionApi/studio/settingsLayout';
 import {
   useCheckRunnerRequirements,
+  useGetRunnerInfo,
   useCheckKisqlVersion,
   useInstallKisql,
   useUninstallKisql,
@@ -74,8 +75,10 @@ interface RunnerSettingsProps {
   settings: SettingsType;
 }
 
-export const RunnerSettings: React.FC<RunnerSettingsProps> = ({ settings }) => {
+export const RunnerSettings: React.FC<RunnerSettingsProps> = () => {
   const navigate = useNavigate();
+  // Where the runner is comes from main, worked out from the app version.
+  const { data: runner } = useGetRunnerInfo();
   const [showKisqlUninstallConfirmation, setShowKisqlUninstallConfirmation] =
     useState(false);
   const [
@@ -195,13 +198,13 @@ export const RunnerSettings: React.FC<RunnerSettingsProps> = ({ settings }) => {
         <SettingsRow
           label="Status"
           description={
-            settings.runnerPath ||
+            runner?.path ||
             'The local runner is not available on this machine. It comes with the dbt Studio installer.'
           }
         >
-          {settings.runnerPath ? (
+          {runner?.path ? (
             <SettingsStatus tone="success">
-              Installed · {settings.runnerVersion || 'Unknown'}
+              Installed · {runner.version || 'Unknown'}
             </SettingsStatus>
           ) : (
             <SettingsStatus tone="warning">Not installed</SettingsStatus>

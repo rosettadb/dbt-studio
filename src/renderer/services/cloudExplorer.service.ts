@@ -133,12 +133,13 @@ class CloudExplorerService {
     config: CloudStorageConfig;
     bucketName: string;
     objectName: string;
-    previewType?: 'sample' | 'schema' | 'stats';
+    previewType?: 'sample' | 'schema' | 'stats' | 'custom-sql';
     pageSize?: number;
     page?: number;
     whereClause?: string;
     filterConditions?: FilterCondition[];
     knownTotalRows?: number;
+    customSql?: string;
   }): Promise<PreviewResult> {
     const { data } = await client.post<typeof params, PreviewResult>(
       'cloudExplorer:previewData',

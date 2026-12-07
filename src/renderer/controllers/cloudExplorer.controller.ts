@@ -218,12 +218,13 @@ export const usePreviewData = () => {
       config: CloudStorageConfig;
       bucketName: string;
       objectName: string;
-      previewType?: 'sample' | 'schema' | 'stats';
+      previewType?: 'sample' | 'schema' | 'stats' | 'custom-sql';
       pageSize?: number;
       page?: number;
       whereClause?: string;
       filterConditions?: FilterCondition[];
       knownTotalRows?: number;
+      customSql?: string;
     }) => cloudExplorerService.previewData(params),
   );
 };
