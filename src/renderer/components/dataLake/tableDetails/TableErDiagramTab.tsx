@@ -88,8 +88,12 @@ export const TableErDiagramTab: React.FC<TableErDiagramTabProps> = ({
           exportName={[instance?.name, schemaName, tableName]
             .filter(Boolean)
             .join('-')}
-          // Kept apart from the instance diagram's layout of the schema.
-          layoutKey={erLayoutKey(`ducklake-table:${instanceId}`, focusTableId)}
+          // Kept apart from the instance diagram's layout of the schema. The
+          // schema and table stay separate: "a.b" + "c" and "a" + "b.c" differ.
+          layoutKey={erLayoutKey(
+            `ducklake-table:${instanceId}`,
+            JSON.stringify([schemaName, tableName]),
+          )}
           // The same view choices as the instance's ER Diagram tab.
           viewOptionsKey={`ducklake-instance:${instanceId}`}
         />

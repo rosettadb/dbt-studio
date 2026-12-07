@@ -535,6 +535,46 @@ describe('ErDiagram', () => {
       expect(mockFlow.props.fitView).toBe(true);
     });
 
+    it('remembers a table moved with the arrow keys', () => {
+      wrap(<ErDiagram graph={graph} layoutKey={layoutKey} />);
+
+      act(() =>
+        mockFlow.props.onNodesChange([
+          {
+            id: id('orders'),
+            type: 'position',
+            dragging: false,
+            position: { x: 7, y: 8 },
+          },
+        ]),
+      );
+      // Escape, or clicking another table, draws the tables again.
+      clickTable('customers');
+
+      expect(nodeOf('orders').position).toEqual({ x: 7, y: 8 });
+      expect(loadErLayout(layoutKey)?.positions).toEqual({
+        [id('orders')]: { x: 7, y: 8 },
+      });
+    });
+
+    it('leaves the moves in the middle of a drag to the drag end', () => {
+      wrap(<ErDiagram graph={graph} layoutKey={layoutKey} />);
+
+      act(() =>
+        mockFlow.props.onNodesChange([
+          {
+            id: id('orders'),
+            type: 'position',
+            dragging: true,
+            position: { x: 7, y: 8 },
+          },
+          { id: id('orders'), type: 'position', dragging: false },
+        ]),
+      );
+
+      expect(loadErLayout(layoutKey)).toBeNull();
+    });
+
     it('saves dragged tables, hidden tables and zoom', () => {
       wrap(<ErDiagram graph={graph} layoutKey={layoutKey} />);
 

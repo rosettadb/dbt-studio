@@ -24,14 +24,16 @@ jest.mock('../../../../../src/renderer/components/erDiagram/ErDiagram', () => ({
 }));
 
 describe('TableErDiagramTab', () => {
-  const renderTab = () =>
+  const renderTab = (schemaName = 'main', tableName = 'inverters') =>
     render(
       <TableErDiagramTab
         instanceId="inst-1"
-        schemaName="main"
-        tableName="inverters"
+        schemaName={schemaName}
+        tableName={tableName}
       />,
     );
+  const layoutKeyShown = () =>
+    screen.getByTestId('diagram').getAttribute('data-layout-key');
 
   it('names the export after the instance, schema and table', () => {
     renderTab();
@@ -45,13 +47,22 @@ describe('TableErDiagramTab', () => {
   it("remembers its layout apart from the instance diagram's", () => {
     renderTab();
 
-    const layoutKey = screen
-      .getByTestId('diagram')
-      .getAttribute('data-layout-key');
-    expect(layoutKey).toBe(
-      erLayoutKey('ducklake-table:inst-1', 'main.inverters'),
+    expect(layoutKeyShown()).toBe(
+      erLayoutKey('ducklake-table:inst-1', '["main","inverters"]'),
     );
-    expect(layoutKey).not.toBe(erLayoutKey('ducklake-instance:inst-1', 'main'));
+    expect(layoutKeyShown()).not.toBe(
+      erLayoutKey('ducklake-instance:inst-1', 'main'),
+    );
+  });
+
+  it('keeps tables apart whose schema and name join the same way', () => {
+    const { unmount } = renderTab('a.b', 'c');
+    const first = layoutKeyShown();
+    unmount();
+
+    renderTab('a', 'b.c');
+
+    expect(layoutKeyShown()).not.toBe(first);
   });
 
   it("uses the instance's view choices", () => {

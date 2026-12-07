@@ -13,7 +13,9 @@ import ReactFlow, {
   MarkerType,
   MiniMap,
   Node,
+  NodeChange,
   NodeDragHandler,
+  NodePositionChange,
   OnSelectionChangeParams,
   Panel,
   ReactFlowProvider,
@@ -414,6 +416,28 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     );
   }, [fitRequested, nodes, flowNodes, fitView]);
 
+  // A table moved with the arrow keys is remembered like a dragged one.
+  // React Flow reports it as a move that isn't a drag; a drag's moves come
+  // with dragging set, and its end with no position.
+  const handleNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      onNodesChange(changes);
+      const keyboardMoves = changes.filter(
+        (change): change is NodePositionChange & { position: XYPosition } =>
+          change.type === 'position' && !change.dragging && !!change.position,
+      );
+      if (keyboardMoves.length === 0) return;
+      setMovedPositions((moved) => {
+        const next = { ...moved };
+        keyboardMoves.forEach((change) => {
+          next[change.id] = change.position;
+        });
+        return next;
+      });
+    },
+    [onNodesChange],
+  );
+
   const handleNodeDragStop = useCallback<NodeDragHandler>(
     (_, __, draggedNodes) => {
       setMovedPositions((moved) => {
@@ -559,7 +583,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
       <ReactFlow
         nodes={nodes}
         edges={edges}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDragStop={handleNodeDragStop}
         onNodeClick={(_, node) => setSelectedTableId(node.id)}
