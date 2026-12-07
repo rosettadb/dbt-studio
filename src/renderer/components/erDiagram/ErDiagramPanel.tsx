@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
@@ -12,13 +12,33 @@ import {
 } from '@mui/material';
 import { ErDiagram } from './ErDiagram';
 import { buildErGraph, type ErTableInput } from './buildErGraph';
+import {
+  erLayoutKey,
+  loadErLastSchema,
+  saveErLastSchema,
+} from './erDiagramStorage';
 
 type Props = {
   tables: ErTableInput[];
   /** Every schema of the connection, also the ones without tables. */
   schemaNames?: string[];
-  /** Schema shown first; defaults to the first schema by name. */
+  /** Schema shown first, e.g. the one the user clicked. */
   initialSchema?: string;
+  /**
+   * Schema shown when there is no `initialSchema` and none was remembered;
+   * else the first schema by name.
+   */
+  defaultSchema?: string;
+  /**
+   * The connection or instance, for remembering the last schema and each
+   * schema's layout. Without it nothing is remembered.
+   */
+  storageKey?: string;
+  /**
+   * The connection or instance name, put before the schema in the exported
+   * file's name: `<prefix>-<schema>-er-diagram.png`.
+   */
+  exportPrefix?: string;
   isLoading?: boolean;
   error?: string | null;
   /** Shown at the start of the header row, e.g. a title. */
@@ -54,12 +74,16 @@ export const LARGE_SCHEMA_TABLES = 300;
 
 /**
  * The ER diagram of one schema with its legend, counts and schema picker.
- * Fills its parent's height. Shows `initialSchema` until another is picked.
+ * Fills its parent's height. Shows `initialSchema` until another is picked;
+ * without one, the schema shown last time.
  */
 export const ErDiagramPanel: React.FC<Props> = ({
   tables,
   schemaNames: allSchemaNames,
   initialSchema,
+  defaultSchema,
+  storageKey,
+  exportPrefix,
   isLoading,
   error,
   headerStart,
@@ -79,11 +103,18 @@ export const ErDiagramPanel: React.FC<Props> = ({
   const [pickedSchema, setSchema] = useState('');
   // The large schema the user chose to draw anyway.
   const [largeSchemaDrawn, setLargeSchemaDrawn] = useState<string | null>(null);
+  const [lastSchema] = useState(() =>
+    storageKey ? loadErLastSchema(storageKey) : null,
+  );
 
-  const wantedSchema = pickedSchema || initialSchema || '';
-  const shownSchema = schemaNames.includes(wantedSchema)
-    ? wantedSchema
-    : schemaNames[0];
+  const shownSchema: string | undefined =
+    [pickedSchema, initialSchema, lastSchema, defaultSchema].find(
+      (name) => !!name && schemaNames.includes(name),
+    ) ?? schemaNames[0];
+
+  useEffect(() => {
+    if (storageKey && shownSchema) saveErLastSchema(storageKey, shownSchema);
+  }, [storageKey, shownSchema]);
 
   const graph = useMemo(
     () => buildErGraph(tables.filter((t) => t.schema === shownSchema)),
@@ -146,7 +177,19 @@ export const ErDiagramPanel: React.FC<Props> = ({
       </Box>
     );
   } else {
-    body = <ErDiagram graph={graph} />;
+    body = (
+      <ErDiagram
+        graph={graph}
+        exportName={
+          exportPrefix ? `${exportPrefix}-${shownSchema}` : shownSchema
+        }
+        layoutKey={
+          storageKey && shownSchema
+            ? erLayoutKey(storageKey, shownSchema)
+            : undefined
+        }
+      />
+    );
   }
 
   return (
@@ -181,8 +224,12 @@ export const ErDiagramPanel: React.FC<Props> = ({
               </Box>
             )}
             <Typography variant="body2" color="text.secondary">
-              {graph.tables.length} tables · {graph.relationships.length}{' '}
-              relationships
+              {graph.tables.length}{' '}
+              {graph.tables.length === 1 ? 'table' : 'tables'} ·{' '}
+              {graph.relationships.length}{' '}
+              {graph.relationships.length === 1
+                ? 'relationship'
+                : 'relationships'}
               {guessedCount > 0 && ` (${guessedCount} matched by name)`}
             </Typography>
             <TextField

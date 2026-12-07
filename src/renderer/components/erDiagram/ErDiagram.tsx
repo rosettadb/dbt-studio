@@ -1,26 +1,63 @@
-import React, { useEffect, useMemo } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ReactFlow, {
   Background,
+  ControlButton,
   Controls,
   Edge,
   MarkerType,
+  MiniMap,
   Node,
+  NodeDragHandler,
+  Panel,
+  ReactFlowProvider,
+  Viewport,
+  XYPosition,
+  getNodesBounds,
   useEdgesState,
   useNodesState,
+  useReactFlow,
 } from 'reactflow';
 import dagre from 'dagre';
+import { toPng } from 'html-to-image';
+import { toast } from 'react-toastify';
 import 'reactflow/dist/style.css';
-import { Box, useTheme } from '@mui/material';
+import { Box, Tooltip, useTheme } from '@mui/material';
+import { RestartAlt } from '@mui/icons-material';
 import type { ErGraph, ErTable } from './buildErGraph';
 import {
   ER_HEADER_HEIGHT,
   ER_NODE_WIDTH,
   ER_ROW_HEIGHT,
+  ER_TABLE_SELF_TARGET_HANDLE_ID,
+  ER_TABLE_SOURCE_HANDLE_ID,
+  ER_TABLE_TARGET_HANDLE_ID,
+  ER_TABLE_COLOR,
+  ER_VIEW_COLOR,
   ErTableNode,
   type ErTableNodeData,
+  erSelfTargetHandleId,
   erSourceHandleId,
   erTargetHandleId,
 } from './ErTableNode';
+import { ErDiagramToolbar } from './ErDiagramToolbar';
+import {
+  type ErViewOptions,
+  columnsForDetailLevel,
+  hiddenErElements,
+  relatedErElements,
+} from './erDiagramView';
+import {
+  loadErLayout,
+  loadErViewOptions,
+  saveErLayout,
+  saveErViewOptions,
+} from './erDiagramStorage';
 
 const nodeTypes = { erTable: ErTableNode };
 
@@ -29,6 +66,21 @@ const GAP = 60;
 // Fitting never zooms in past 120%, so small schemas open at the same
 // readable size as a mid-sized one instead of blown up.
 const FIT_VIEW_OPTIONS = { maxZoom: 1.2 };
+
+// The exported picture is drawn at full size, and shrunk only when a side
+// would pass this many pixels (browsers can't make much larger images).
+const EXPORT_MAX_SIDE = 8000;
+const EXPORT_PADDING = 40;
+
+// Lowercase, and every run of spaces or characters other than letters,
+// digits, `_`, `.` and `-` becomes one `-`, which also drops the ones
+// Windows doesn't allow in file names: "DBT connection g-main" →
+// "dbt-connection-g-main".
+const exportFileName = (name: string) =>
+  `${name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_.]+/gu, '-')
+    .replace(/^-+|-+$/g, '')}-er-diagram.png`;
 
 const tableHeight = (table: ErTable) =>
   ER_HEADER_HEIGHT + table.columns.length * ER_ROW_HEIGHT + 2;
@@ -97,70 +149,410 @@ type Props = {
   graph: ErGraph;
   /** Table to highlight, e.g. the one whose page this is on. */
   focusTableId?: string;
+  /** Start of the exported file's name, e.g. the schema: `<name>-er-diagram.png`. */
+  exportName?: string;
+  /**
+   * Where zoom, dragged tables and hidden tables are remembered (see
+   * `erLayoutKey`). Without it nothing is remembered.
+   */
+  layoutKey?: string;
 };
 
-const ErDiagramCanvas: React.FC<Props> = ({ graph, focusTableId }) => {
+type CanvasProps = Props & {
+  options: ErViewOptions;
+  onOptionsChange: (options: ErViewOptions) => void;
+};
+
+const ErDiagramCanvas: React.FC<CanvasProps> = ({
+  graph,
+  focusTableId,
+  exportName,
+  layoutKey,
+  options,
+  onOptionsChange,
+}) => {
   const theme = useTheme();
+  const { setCenter, getNodes, fitView } = useReactFlow();
+  const containerRef = useRef<HTMLDivElement>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
-
-  const layoutedNodes = useMemo<Node<ErTableNodeData>[]>(
-    () =>
-      layoutTables(graph).map((node) => ({
-        ...node,
-        data: { ...node.data, isFocus: node.id === focusTableId },
-      })),
-    [graph, focusTableId],
+  // What was remembered last time, read once. New tables get their
+  // automatic place. Entries for tables missing from this load are kept
+  // apart and saved back, so a load that lists fewer tables loses nothing.
+  const [savedLayout] = useState(() => {
+    const saved = layoutKey ? loadErLayout(layoutKey) : null;
+    if (!saved) return null;
+    const tableIds = new Set(graph.tables.map((table) => table.id));
+    const positions = Object.entries(saved.positions ?? {});
+    const hiddenIds = saved.hiddenTableIds ?? [];
+    return {
+      viewport: saved.viewport,
+      positions: Object.fromEntries(
+        positions.filter(([id]) => tableIds.has(id)),
+      ),
+      hiddenTableIds: hiddenIds.filter((id) => tableIds.has(id)),
+      otherPositions: Object.fromEntries(
+        positions.filter(([id]) => !tableIds.has(id)),
+      ),
+      otherHiddenTableIds: hiddenIds.filter((id) => !tableIds.has(id)),
+    };
+  });
+  // Cleared by Reset layout, which starts the schema over.
+  const otherTablesLayout = useRef({
+    positions: savedLayout?.otherPositions ?? {},
+    hiddenTableIds: savedLayout?.otherHiddenTableIds ?? [],
+  });
+  // Where the user dragged tables; the rest keep their automatic place.
+  const [movedPositions, setMovedPositions] = useState<
+    Record<string, XYPosition>
+  >(() => savedLayout?.positions ?? {});
+  // Tables the user hid one by one.
+  const [hiddenTableIds, setHiddenTableIds] = useState<Set<string>>(
+    () => new Set(savedLayout?.hiddenTableIds),
   );
+  const [viewport, setViewport] = useState<Viewport | undefined>(
+    savedLayout?.viewport,
+  );
+  // Set by Reset layout: fit the view once the tables are back in place.
+  const [fitRequested, setFitRequested] = useState(false);
+
+  // Saved when a drag or zoom ends or a table is hidden, never mid-move.
+  // Not on opening, so a schema only looked at leaves nothing stored.
+  const isFirstLayoutRun = useRef(true);
+  useEffect(() => {
+    if (isFirstLayoutRun.current) {
+      isFirstLayoutRun.current = false;
+      return;
+    }
+    if (!layoutKey) return;
+    saveErLayout(layoutKey, {
+      viewport,
+      positions: { ...otherTablesLayout.current.positions, ...movedPositions },
+      hiddenTableIds: [
+        ...otherTablesLayout.current.hiddenTableIds,
+        ...Array.from(hiddenTableIds),
+      ],
+    });
+  }, [layoutKey, viewport, movedPositions, hiddenTableIds]);
+  // The clicked table: it and its links stay bright, the rest fades.
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+
+  // The tables with only the rows the detail level shows.
+  const shownGraph = useMemo(
+    () => columnsForDetailLevel(graph, options.detailLevel),
+    [graph, options.detailLevel],
+  );
+  // Laid out with all columns at every detail level, so Keys only and
+  // Names only keep the same arrangement: boxes only get shorter in place,
+  // which can't make them overlap. Laying out is the slow part, so it runs
+  // only when the tables change.
+  const autoLayout = useMemo(() => layoutTables(graph), [graph]);
+  // Hidden, not removed, so switching something off moves no table.
+  const hidden = useMemo(
+    () => hiddenErElements(graph, options, hiddenTableIds),
+    [graph, options, hiddenTableIds],
+  );
+  // A hidden table can't stay clicked.
+  const shownSelectedId =
+    selectedTableId && !hidden.tableIds.has(selectedTableId)
+      ? selectedTableId
+      : null;
+  const related = useMemo(
+    () =>
+      shownSelectedId
+        ? relatedErElements(graph, shownSelectedId, hidden.relationshipIds)
+        : null,
+    [graph, shownSelectedId, hidden],
+  );
+
+  const hideTable = useCallback((tableId: string) => {
+    setHiddenTableIds((ids) => new Set(ids).add(tableId));
+    // Or Show all would bring it back still clicked.
+    setSelectedTableId((id) => (id === tableId ? null : id));
+  }, []);
+
+  const flowNodes = useMemo<Node<ErTableNodeData>[]>(() => {
+    const selfLoopColumns = new Map<string, Set<string>>();
+    graph.relationships.forEach((r) => {
+      if (r.parentTableId !== r.childTableId) return;
+      const columns = selfLoopColumns.get(r.childTableId) ?? new Set();
+      columns.add(r.childColumn);
+      selfLoopColumns.set(r.childTableId, columns);
+    });
+    const shownTables = new Map(
+      shownGraph.tables.map((table) => [table.id, table]),
+    );
+    return autoLayout.map((node) => ({
+      ...node,
+      position: movedPositions[node.id] ?? node.position,
+      hidden: hidden.tableIds.has(node.id),
+      data: {
+        // The rows this detail level shows.
+        ...(shownTables.get(node.id) ?? node.data),
+        isFocus: node.id === focusTableId,
+        selfLoopColumns: selfLoopColumns.get(node.id),
+        isSelected: node.id === shownSelectedId,
+        isDimmed: !!related && !related.tableIds.has(node.id),
+        onHide: hideTable,
+      },
+    }));
+  }, [
+    graph,
+    shownGraph,
+    autoLayout,
+    movedPositions,
+    hidden,
+    focusTableId,
+    shownSelectedId,
+    related,
+    hideTable,
+  ]);
 
   const flowEdges = useMemo<Edge[]>(() => {
     const realColor = theme.palette.primary.main;
     const guessedColor = theme.palette.text.secondary;
+    // A line attaches to its column's row, or to the table's header when
+    // the detail level hides that row.
+    const shownColumns = new Map(
+      shownGraph.tables.map((table) => [
+        table.id,
+        new Set(table.columns.map((column) => column.name)),
+      ]),
+    );
+    const isShown = (tableId: string, column: string) =>
+      !!shownColumns.get(tableId)?.has(column);
     return graph.relationships.map((r) => {
       const color = r.inferred ? guessedColor : realColor;
+      const isRelated = !!related?.relationshipIds.has(r.id);
+      // A table pointing at itself loops on its right side.
+      const isSelfLoop = r.parentTableId === r.childTableId;
+      let targetHandle: string;
+      if (isShown(r.childTableId, r.childColumn)) {
+        targetHandle = isSelfLoop
+          ? erSelfTargetHandleId(r.childColumn)
+          : erTargetHandleId(r.childColumn);
+      } else {
+        targetHandle = isSelfLoop
+          ? ER_TABLE_SELF_TARGET_HANDLE_ID
+          : ER_TABLE_TARGET_HANDLE_ID;
+      }
       return {
         id: r.id,
         source: r.parentTableId,
-        sourceHandle: erSourceHandleId(r.parentColumn),
+        sourceHandle: isShown(r.parentTableId, r.parentColumn)
+          ? erSourceHandleId(r.parentColumn)
+          : ER_TABLE_SOURCE_HANDLE_ID,
         target: r.childTableId,
-        targetHandle: erTargetHandleId(r.childColumn),
+        targetHandle,
+        hidden: hidden.relationshipIds.has(r.id),
         type: 'smoothstep',
         // The arrow points at the table that holds the key.
         markerStart: { type: MarkerType.ArrowClosed, color },
         style: {
           stroke: color,
-          strokeWidth: 1.5,
+          strokeWidth: isRelated ? 2.5 : 1.5,
           strokeDasharray: r.inferred ? '6 4' : undefined,
+          opacity: related && !isRelated ? 0.15 : 1,
         },
+        // The clicked table's lines say which columns they join.
+        label: isRelated ? `${r.childColumn} → ${r.parentColumn}` : undefined,
+        labelStyle: { fontSize: 11, fill: theme.palette.text.primary },
+        labelBgStyle: { fill: theme.palette.background.paper },
+        labelBgPadding: [4, 2] as [number, number],
+        zIndex: isRelated ? 1 : 0,
       };
     });
-  }, [graph, theme.palette.primary.main, theme.palette.text.secondary]);
+  }, [
+    graph,
+    shownGraph,
+    hidden,
+    related,
+    theme.palette.primary.main,
+    theme.palette.text.secondary,
+    theme.palette.text.primary,
+    theme.palette.background.paper,
+  ]);
 
-  // Apart, so a theme change recolours the lines without moving tables the
-  // user dragged.
+  // Apart, so a theme change recolours the lines without touching tables.
   useEffect(() => {
-    setNodes(layoutedNodes);
-  }, [layoutedNodes, setNodes]);
+    setNodes(flowNodes);
+  }, [flowNodes, setNodes]);
   useEffect(() => {
     setEdges(flowEdges);
   }, [flowEdges, setEdges]);
 
+  const resetLayout = useCallback(() => {
+    otherTablesLayout.current = { positions: {}, hiddenTableIds: [] };
+    setMovedPositions({});
+    setHiddenTableIds(new Set());
+    setSelectedTableId(null);
+    setViewport(undefined);
+    setFitRequested(true);
+  }, []);
+  useEffect(() => {
+    // Wait until React Flow has the tables in their automatic place.
+    if (!fitRequested || nodes !== flowNodes) return;
+    setFitRequested(false);
+    window.requestAnimationFrame(() =>
+      fitView({ ...FIT_VIEW_OPTIONS, duration: 300 }),
+    );
+  }, [fitRequested, nodes, flowNodes, fitView]);
+
+  const handleNodeDragStop = useCallback<NodeDragHandler>(
+    (_, __, draggedNodes) => {
+      setMovedPositions((moved) => {
+        const next = { ...moved };
+        draggedNodes.forEach((node) => {
+          next[node.id] = node.position;
+        });
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Find table: show it if hidden, click it, and center on it. Its size is
+  // known from the layout, so this works even before it was ever drawn.
+  const findTable = useCallback(
+    (tableId: string) => {
+      const node = flowNodes.find((n) => n.id === tableId);
+      if (!node) return;
+      setHiddenTableIds((ids) => {
+        if (!ids.has(tableId)) return ids;
+        const next = new Set(ids);
+        next.delete(tableId);
+        return next;
+      });
+      if (!options.showViews && node.data.isView) {
+        onOptionsChange({ ...options, showViews: true });
+      }
+      setSelectedTableId(tableId);
+      setCenter(
+        node.position.x + ER_NODE_WIDTH / 2,
+        node.position.y + tableHeight(node.data) / 2,
+        { zoom: 1, duration: 400 },
+      );
+    },
+    [flowNodes, options, onOptionsChange, setCenter],
+  );
+
+  // The shown tables and lines, as they look now, at full size.
+  const exportPng = useCallback(async () => {
+    const viewportElement = containerRef.current?.querySelector<HTMLElement>(
+      '.react-flow__viewport',
+    );
+    const shownNodes = getNodes().filter((node) => !node.hidden);
+    if (!viewportElement || shownNodes.length === 0) return;
+    const bounds = getNodesBounds(shownNodes);
+    const scale = Math.min(
+      1,
+      EXPORT_MAX_SIDE /
+        (Math.max(bounds.width, bounds.height) + EXPORT_PADDING * 2),
+    );
+    const width = Math.ceil((bounds.width + EXPORT_PADDING * 2) * scale);
+    const height = Math.ceil((bounds.height + EXPORT_PADDING * 2) * scale);
+    try {
+      const dataUrl = await toPng(viewportElement, {
+        backgroundColor: theme.palette.background.default,
+        width,
+        height,
+        pixelRatio: 1,
+        style: {
+          width: `${width}px`,
+          height: `${height}px`,
+          transform: `translate(${(EXPORT_PADDING - bounds.x) * scale}px, ${
+            (EXPORT_PADDING - bounds.y) * scale
+          }px) scale(${scale})`,
+        },
+      });
+      // The Save window picks the folder; the popup says where it went.
+      const result = await window.electron.ipcRenderer.invoke(
+        'utils:saveBase64File',
+        {
+          data: dataUrl.split(',')[1],
+          options: {
+            title: 'Export ER diagram as PNG',
+            defaultPath: exportFileName(exportName ?? 'diagram'),
+            filters: [{ name: 'PNG Images', extensions: ['png'] }],
+          },
+        },
+      );
+      if (result.canceled) return;
+      toast.success(`ER diagram saved to ${result.filePath}`);
+    } catch (error) {
+      toast.error(
+        `Could not export the diagram: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }, [getNodes, exportName, theme.palette.background.default]);
+
+  const findTableOptions = useMemo(
+    () =>
+      [...graph.tables]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((table) => ({ id: table.id, name: table.name })),
+    [graph],
+  );
+
   return (
-    <Box sx={{ height: '100%', width: '100%' }}>
+    <Box ref={containerRef} sx={{ height: '100%', width: '100%' }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
+        onNodeDragStop={handleNodeDragStop}
+        onNodeClick={(_, node) => setSelectedTableId(node.id)}
+        onPaneClick={() => setSelectedTableId(null)}
         nodeTypes={nodeTypes}
         nodesConnectable={false}
+        // Backspace would remove the clicked table from the diagram.
+        deleteKeyCode={null}
         minZoom={0.05}
-        fitView
+        // The remembered zoom and position, or fit everything the first time.
+        fitView={!savedLayout?.viewport}
+        defaultViewport={savedLayout?.viewport}
+        onMoveEnd={(_, movedViewport) => setViewport(movedViewport)}
         fitViewOptions={FIT_VIEW_OPTIONS}
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} fitViewOptions={FIT_VIEW_OPTIONS} />
+        <Panel position="top-right">
+          <ErDiagramToolbar
+            options={options}
+            onOptionsChange={onOptionsChange}
+            tables={findTableOptions}
+            onFindTable={findTable}
+            hiddenCount={hiddenTableIds.size}
+            onShowAll={() => setHiddenTableIds(new Set())}
+            onExport={exportPng}
+          />
+        </Panel>
+        <Controls showInteractive={false} fitViewOptions={FIT_VIEW_OPTIONS}>
+          {/* The span holds the tooltip: ControlButton can't take a ref. */}
+          <Tooltip title="Reset layout" placement="right">
+            <span>
+              <ControlButton aria-label="Reset layout" onClick={resetLayout}>
+                <RestartAlt style={{ maxWidth: 14, maxHeight: 14 }} />
+              </ControlButton>
+            </span>
+          </Tooltip>
+        </Controls>
         <Background color={theme.palette.text.disabled} gap={16} />
+        <MiniMap
+          pannable
+          zoomable
+          nodeColor={(node) =>
+            node.data?.isView ? ER_VIEW_COLOR : ER_TABLE_COLOR
+          }
+          maskColor={
+            theme.palette.mode === 'dark'
+              ? 'rgba(0, 0, 0, 0.6)'
+              : 'rgba(255, 255, 255, 0.6)'
+          }
+          style={{ backgroundColor: theme.palette.background.paper }}
+        />
       </ReactFlow>
     </Box>
   );
@@ -169,12 +561,31 @@ const ErDiagramCanvas: React.FC<Props> = ({ graph, focusTableId }) => {
 /**
  * React Flow fits the view only when it first shows its tables, so a new set
  * of tables (another schema, or a refresh that added one) starts a fresh
- * canvas that fits again.
+ * canvas, which reads what was remembered and fits again unless a zoom was.
+ * The view choices live out here, so they stay.
  */
-export const ErDiagram: React.FC<Props> = ({ graph, focusTableId }) => (
-  <ErDiagramCanvas
-    key={graph.tables.map((table) => table.id).join('\0')}
-    graph={graph}
-    focusTableId={focusTableId}
-  />
-);
+export const ErDiagram: React.FC<Props> = ({
+  graph,
+  focusTableId,
+  exportName,
+  layoutKey,
+}) => {
+  const [options, setOptions] = useState(loadErViewOptions);
+  useEffect(() => {
+    saveErViewOptions(options);
+  }, [options]);
+  return (
+    <ReactFlowProvider
+      key={JSON.stringify([layoutKey, graph.tables.map((table) => table.id)])}
+    >
+      <ErDiagramCanvas
+        graph={graph}
+        focusTableId={focusTableId}
+        exportName={exportName}
+        layoutKey={layoutKey}
+        options={options}
+        onOptionsChange={setOptions}
+      />
+    </ReactFlowProvider>
+  );
+};

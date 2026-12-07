@@ -983,7 +983,10 @@ export const DataLakeInstanceDetails: React.FC<
             </Typography>
           )}
           {currentTab === 4 && (
-            <DataLakeInstanceErDiagram instanceId={instance.id} />
+            <DataLakeInstanceErDiagram
+              instanceId={instance.id}
+              instanceName={instance.name}
+            />
           )}
         </Box>
       </Box>

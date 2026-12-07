@@ -1395,6 +1395,18 @@ const Sql = () => {
                             }
                             schemaNames={erDiagramSchemaNames}
                             initialSchema={erDiagramSchema}
+                            // Zoom and moved tables are remembered per
+                            // connection and schema; a DuckLake shares them
+                            // with its instance page.
+                            storageKey={
+                              activeConnectionId?.startsWith('ducklake-')
+                                ? `ducklake-instance:${activeConnectionId.replace(
+                                    'ducklake-',
+                                    '',
+                                  )}`
+                                : `connection:${activeConnectionId}`
+                            }
+                            exportPrefix={activeConnectionDisplayName}
                             // While a refresh runs the tables are empty; show
                             // loading, not "No tables in this schema."
                             isLoading={

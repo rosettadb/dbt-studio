@@ -75,7 +75,11 @@ export const TableErDiagramTab: React.FC<TableErDiagramTabProps> = ({
         }}
         data-testid="table-er-diagram"
       >
-        <ErDiagram graph={graph} focusTableId={focusTableId} />
+        <ErDiagram
+          graph={graph}
+          focusTableId={focusTableId}
+          exportName={tableName}
+        />
       </Box>
     </Box>
   );
