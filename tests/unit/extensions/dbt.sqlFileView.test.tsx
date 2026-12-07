@@ -29,9 +29,10 @@ const mockExecute = jest.fn();
 const mockToastInfo = jest.fn();
 let mockConnectionId: string | undefined;
 let mockSettings: { dbtPath?: string };
-// A plain SQL file by default; tests of a dbt model switch to MODEL_FILE.
-const PLAIN_FILE = '/shop/analyses/orders.sql';
+// A plain SQL file by default; tests of dbt files switch to their own path.
+const PLAIN_FILE = '/shop/scratch/orders.sql';
 const MODEL_FILE = '/shop/models/orders.sql';
+const ANALYSIS_FILE = '/shop/analyses/orders.sql';
 let mockActiveFilePath: string;
 
 jest.mock('react-toastify', () => ({
@@ -132,7 +133,7 @@ const renderView = () =>
 
 const runButton = () => screen.getByTestId('sql-file-run');
 
-describe('dbt SQL file view: a plain SQL file (outside models/)', () => {
+describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockActiveFilePath = PLAIN_FILE;
@@ -292,5 +293,64 @@ describe('dbt SQL file view: a dbt model (inside models/)', () => {
     expect(mockToastInfo).toHaveBeenCalledWith(
       'Please configure dbt path in settings',
     );
+  });
+});
+
+describe('dbt SQL file view: an analysis (inside analyses/)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockActiveFilePath = ANALYSIS_FILE;
+    mockConnectionId = 'picked-conn';
+    mockSettings = { dbtPath: '/venv/bin/dbt' };
+    mockEditor = fakeEditor(FILE);
+    mockExecute.mockResolvedValue({ success: true });
+  });
+
+  it('runs like a model: no ▶ or arrows, and Execute Query compiles it with dbt', async () => {
+    renderView();
+
+    expect(screen.queryByTestId('sql-file-run')).toBeNull();
+    expect(mockEditorTabsProps.showRunArrows).toBe(false);
+
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteQuery({
+        sql: 'select {{ ref("orders") }}',
+        filePath: ANALYSIS_FILE,
+        modelName: 'orders',
+        compileModel: true,
+      });
+    });
+
+    expect(mockExecute.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        compileModel: true,
+        compile: mockCompile,
+        fromPlainSqlFile: false,
+      }),
+    );
+  });
+});
+
+describe('dbt SQL file view: macros, tests and snapshots', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockConnectionId = 'picked-conn';
+    mockSettings = { dbtPath: '/venv/bin/dbt' };
+    mockEditor = fakeEditor(FILE);
+  });
+
+  it.each([
+    '/shop/macros/cents_to_dollars.sql',
+    '/shop/tests/assert_positive_total.sql',
+    '/shop/snapshots/orders_snapshot.sql',
+  ])('%s has no run controls at all', (filePath) => {
+    mockActiveFilePath = filePath;
+    renderView();
+
+    expect(screen.queryByTestId('sql-file-run')).toBeNull();
+    expect(mockEditorTabsProps.showRunArrows).toBe(false);
+    // No handlers, so the editor shows no Execute Query / CTE links
+    expect(mockEditorTabsProps.onExecuteQuery).toBeUndefined();
+    expect(mockEditorTabsProps.onExecuteCte).toBeUndefined();
   });
 });

@@ -41,11 +41,12 @@ import useDbt from './useDbt';
  * A `.sql` file of a dbt project. The same editor as any other file, with
  * what dbt adds: Jinja highlighting, the AI actions and the model's run menu.
  *
- * A file in the project's `models/` folder is a dbt model (Jinja SQL): the
- * Execute code lenses run the model compiled by dbt. Any other `.sql` file
- * is plain SQL, run as written like a database console: the ▶ button runs
- * the selection or the statement at the cursor, and a green arrow in the
- * gutter runs its statement. Queries go to the connection picked in the
+ * A file in the project's `models/` or `analyses/` folder is dbt Jinja SQL:
+ * the Execute code lenses run it compiled by dbt. Files in `macros/`,
+ * `tests/` and `snapshots/` are dbt definitions, not queries, so they get no
+ * run controls. Any other `.sql` file is plain SQL, run as written like a
+ * database console: the ▶ button runs the selection or the statement at the
+ * cursor, and a green arrow in the gutter runs its statement. Queries go to the connection picked in the
  * sidebar's Data section, and the rows land in the Query Results panel.
  */
 const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
@@ -65,8 +66,18 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const filePath = activeTab?.path;
   const fileContent = activeTab?.content;
   const isSqlFile = !!filePath?.endsWith('.sql');
-  const isModelFile =
-    !!filePath && isInside(nodePath.join(project.path, 'models'), filePath);
+  const isInProjectFolder = (folders: string[]) =>
+    !!filePath &&
+    folders.some((folder) =>
+      isInside(nodePath.join(project.path, folder), filePath),
+    );
+  const isCompiledWithDbt = isInProjectFolder(['models', 'analyses']);
+  const isDbtDefinitionFile = isInProjectFolder([
+    'macros',
+    'tests',
+    'snapshots',
+  ]);
+  const isPlainSqlFile = !isCompiledWithDbt && !isDbtDefinitionFile;
 
   const [connectionId] = useProjectSqlConnection(
     project.id,
@@ -97,7 +108,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         toast.info('Pick a connection in the Data section first');
         return;
       }
-      const shouldCompile = !!compileModel && isModelFile;
+      const shouldCompile = !!compileModel && isCompiledWithDbt;
       if (!settings?.dbtPath && shouldCompile) {
         toast.info('Please configure dbt path in settings');
         return;
@@ -110,7 +121,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         compileModel: shouldCompile,
         compile: dbtCompileModel,
         limit: queryState.limit,
-        fromPlainSqlFile: !isModelFile,
+        fromPlainSqlFile: isPlainSqlFile,
       });
     },
     [
@@ -119,7 +130,8 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       settings?.dbtPath,
       queryState.limit,
       dbtCompileModel,
-      isModelFile,
+      isCompiledWithDbt,
+      isPlainSqlFile,
     ],
   );
 
@@ -137,7 +149,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       modelName?: string;
       compileModel?: boolean;
     }) => {
-      const shouldCompile = !!compileModel && isModelFile;
+      const shouldCompile = !!compileModel && isCompiledWithDbt;
       if (!settings?.dbtPath && shouldCompile) {
         toast.info('Please configure dbt path in settings');
         return;
@@ -161,7 +173,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       settings?.dbtPath,
       queryState.limit,
       dbtCompileModel,
-      isModelFile,
+      isCompiledWithDbt,
     ],
   );
 
@@ -356,13 +368,13 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       <EditorTabs
         project={project}
         sqlLanguage="jinja-sql"
-        onExecuteQuery={handleExecuteQuery}
-        onExecuteCte={handleExecuteCte}
+        onExecuteQuery={isDbtDefinitionFile ? undefined : handleExecuteQuery}
+        onExecuteCte={isDbtDefinitionFile ? undefined : handleExecuteCte}
         editorRef={editorRef}
-        showRunArrows={!isModelFile}
+        showRunArrows={isPlainSqlFile}
         extraActions={
           <>
-            {!isModelFile && (
+            {isPlainSqlFile && (
               <Tooltip title="Run statement at cursor (or selection)">
                 <span>
                   <IconButton
