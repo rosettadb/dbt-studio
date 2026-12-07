@@ -341,7 +341,31 @@ const ExplorerTab: React.FC<{ project: Project }> = ({ project }) => {
   // Fields missing from an older saved value fall back to the defaults.
   const sections = { ...DEFAULT_SIDEBAR_SECTIONS, ...storedSections };
   const bothSectionsOpen = sections.filesOpen && sections.dataOpen;
-  let sectionSizes: (number | string)[] = ['auto', sections.dataHeight];
+  const showsSections = projectTypeOf(project).capabilities.dbt;
+  // The height both sections share. A Data height saved in a taller window
+  // is capped to it, so the Files header always fits.
+  const sectionsBoxRef = React.useRef<HTMLDivElement>(null);
+  const [sectionsBoxHeight, setSectionsBoxHeight] = React.useState(0);
+  React.useEffect(() => {
+    const sectionsBox = sectionsBoxRef.current;
+    if (!sectionsBox) return undefined;
+    const resizeObserver = new ResizeObserver(() =>
+      setSectionsBoxHeight(sectionsBox.clientHeight),
+    );
+    resizeObserver.observe(sectionsBox);
+    return () => resizeObserver.disconnect();
+  }, [showsSections]);
+  const dataHeight =
+    sectionsBoxHeight > 0
+      ? Math.max(
+          SIDEBAR_SECTION_HEADER_HEIGHT,
+          Math.min(
+            sections.dataHeight,
+            sectionsBoxHeight - SIDEBAR_SECTION_HEADER_HEIGHT,
+          ),
+        )
+      : sections.dataHeight;
+  let sectionSizes: (number | string)[] = ['auto', dataHeight];
   if (!sections.filesOpen) {
     sectionSizes = [SIDEBAR_SECTION_HEADER_HEIGHT, 'auto'];
   } else if (!sections.dataOpen) {
@@ -375,8 +399,8 @@ const ExplorerTab: React.FC<{ project: Project }> = ({ project }) => {
 
   return (
     <FileTreeContainer sx={{ gap: 0, p: 0 }}>
-      {projectTypeOf(project).capabilities.dbt ? (
-        <Box sx={{ flex: 1, minHeight: 0 }}>
+      {showsSections ? (
+        <Box ref={sectionsBoxRef} sx={{ flex: 1, minHeight: 0 }}>
           <SplitPane
             split="horizontal"
             sizes={sectionSizes}

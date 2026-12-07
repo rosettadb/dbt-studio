@@ -65,18 +65,18 @@ export const SidebarSection: React.FC<Props> = ({
       </ButtonBase>
       {open && actions}
     </Box>
-    {open && (
-      <Box
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
-        {children}
-      </Box>
-    )}
+    {/* Hidden, not removed, while folded: the file tree keeps its opened
+        folders for when the section unfolds */}
+    <Box
+      sx={{
+        flex: 1,
+        minHeight: 0,
+        display: open ? 'flex' : 'none',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      }}
+    >
+      {children}
+    </Box>
   </Box>
 );

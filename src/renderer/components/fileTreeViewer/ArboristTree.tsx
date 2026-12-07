@@ -90,7 +90,8 @@ export const ArboristTree: React.FC<ArboristTreeProps> = ({
   // eslint-disable-next-line no-undef
   const expandTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Measure container height
+  // Measure container height, and again whenever the container resizes: a
+  // window resize, a dragged sidebar divider, or a folded section reopening
   React.useEffect(() => {
     const updateHeight = () => {
       if (containerRef.current) {
@@ -102,8 +103,10 @@ export const ArboristTree: React.FC<ArboristTreeProps> = ({
     };
 
     updateHeight();
-    window.addEventListener('resize', updateHeight);
-    return () => window.removeEventListener('resize', updateHeight);
+    if (!containerRef.current) return undefined;
+    const resizeObserver = new ResizeObserver(updateHeight);
+    resizeObserver.observe(containerRef.current);
+    return () => resizeObserver.disconnect();
   }, []);
 
   const treeData = useMemo(() => {

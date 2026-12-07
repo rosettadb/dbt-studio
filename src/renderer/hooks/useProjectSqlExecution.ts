@@ -48,6 +48,9 @@ export const useProjectSqlExecution = ({
   onSuccess,
   onError,
 }: UseProjectSqlExecutionParams = {}) => {
+  // Counts runs, so a slow older run finishing late can be told apart from
+  // the newest one.
+  const latestRunIdRef = React.useRef(0);
   const executeProjectSql = React.useCallback(
     async ({
       project,
@@ -63,6 +66,8 @@ export const useProjectSqlExecution = ({
       fromPlainSqlFile,
     }: ExecuteProjectSqlParams) => {
       const startedAt = Date.now();
+      latestRunIdRef.current += 1;
+      const runId = latestRunIdRef.current;
       const modelName =
         explicitModelName ||
         (filePath ? extractModelNameFromPath(filePath) : undefined) ||
@@ -142,6 +147,7 @@ export const useProjectSqlExecution = ({
             result,
             durationMs,
             errorMessage,
+            supersededByNewerRun: runId !== latestRunIdRef.current,
           });
           toast.error(`Query failed: ${errorMessage}`);
           return result;
@@ -159,6 +165,7 @@ export const useProjectSqlExecution = ({
             duration: durationMs,
           },
           durationMs,
+          supersededByNewerRun: runId !== latestRunIdRef.current,
         });
 
         return result;
@@ -174,6 +181,7 @@ export const useProjectSqlExecution = ({
           compiledSql,
           durationMs: Date.now() - startedAt,
           errorMessage,
+          supersededByNewerRun: runId !== latestRunIdRef.current,
         });
         toast.error(`Query failed: ${errorMessage}`);
         return undefined;

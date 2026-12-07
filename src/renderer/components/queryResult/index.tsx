@@ -30,6 +30,7 @@ import {
   SupportedConnectionTypes,
 } from '../../../types/backend';
 import { QueryResultVisualization } from './queryVisualization/QueryResultVisualization';
+import { drawChartLegend } from './queryVisualization/drawChartLegend';
 import { CustomTable } from '../customTable';
 import { underscoreToTitleCase } from '../../helpers/utils';
 import { DuckLakeService } from '../../services/duckLake.service';
@@ -496,6 +497,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, rect.width, rect.height);
             ctx.drawImage(img, 0, 0);
+            drawChartLegend(ctx, svgElement);
             const dataUrl = canvas.toDataURL('image/png');
             const base64data = dataUrl.split(',')[1];
             const result = await window.electron.ipcRenderer.invoke(

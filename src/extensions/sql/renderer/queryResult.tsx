@@ -29,7 +29,10 @@ import {
   QueryResponseType,
   SupportedConnectionTypes,
 } from '../../../extensionApi/studio/types';
-import { QueryResultVisualization } from '../../../extensionApi/studio/queryResultVisualization';
+import {
+  QueryResultVisualization,
+  drawChartLegend,
+} from '../../../extensionApi/studio/queryResultVisualization';
 import { CustomTable } from '../../../extensionApi/studio/customTable';
 import { underscoreToTitleCase } from '../../../extensionApi/studio/helpersUtils';
 import { DuckLakeService } from '../../../extensionApi/studio/duckLakeService';
@@ -482,6 +485,7 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, rect.width, rect.height);
             ctx.drawImage(img, 0, 0);
+            drawChartLegend(ctx, svgElement);
             const dataUrl = canvas.toDataURL('image/png');
             const base64data = dataUrl.split(',')[1];
             // eslint-disable-next-line no-console

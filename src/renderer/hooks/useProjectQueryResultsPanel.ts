@@ -160,6 +160,12 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
             undefined,
           status: 'success',
         };
+        const history = [historyItem, ...current.history].slice(
+          0,
+          HISTORY_LIMIT,
+        );
+        // A newer run is on screen (or still running): keep it there
+        if (payload.supersededByNewerRun) return { ...current, history };
 
         return {
           ...current,
@@ -170,7 +176,7 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
           rawSql: payload.rawSql,
           compiledSql: payload.compiledSql,
           lastDurationMs: payload.durationMs,
-          history: [historyItem, ...current.history].slice(0, HISTORY_LIMIT),
+          history,
         };
       });
     },
@@ -195,6 +201,12 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
           status: 'error',
           errorMessage: payload.errorMessage,
         };
+        const history = [historyItem, ...current.history].slice(
+          0,
+          HISTORY_LIMIT,
+        );
+        // A newer run is on screen (or still running): keep it there
+        if (payload.supersededByNewerRun) return { ...current, history };
 
         return {
           ...current,
@@ -205,7 +217,7 @@ export const useProjectQueryResultsPanel = (projectId?: string) => {
           rawSql: payload.rawSql,
           compiledSql: payload.compiledSql,
           lastDurationMs: payload.durationMs,
-          history: [historyItem, ...current.history].slice(0, HISTORY_LIMIT),
+          history,
         };
       });
     },

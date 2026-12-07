@@ -48,7 +48,8 @@ export const useProjectSqlConnection = (
 
   // Projects nobody picked for use their own connection, and so does a
   // project whose picked connection has since been deleted.
-  const { data: connections } = useGetConnections();
+  // DuckLake connections included, like the Data section's list
+  const { data: connections } = useGetConnections(true);
   const pickedStillExists =
     !connections || connections.some((c) => c.id === pickedConnectionId);
   const connectionId =

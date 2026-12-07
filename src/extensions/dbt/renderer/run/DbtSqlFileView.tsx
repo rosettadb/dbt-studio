@@ -91,6 +91,13 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const editorRef = React.useRef<monaco.editor.IStandaloneCodeEditor | null>(
     null,
   );
+  // dbt selects a model by its path under models/ (staging.orders), which
+  // the editor passes; anything else, like an analysis, by its file name.
+  const dbtNameOf = (queryFilePath: string, modelName?: string) =>
+    modelName && isInside(nodePath.join(project.path, 'models'), queryFilePath)
+      ? modelName
+      : nodePath.parse(queryFilePath).name;
+
   // --- SQL execution from code lenses -----------------------------------
   const handleExecuteQuery = React.useCallback(
     async ({
@@ -117,7 +124,9 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         project: queryProject,
         filePath: queryFilePath,
         rawSql: sql,
-        modelName,
+        modelName: shouldCompile
+          ? dbtNameOf(queryFilePath, modelName)
+          : modelName,
         compileModel: shouldCompile,
         compile: dbtCompileModel,
         limit: queryState.limit,
@@ -159,7 +168,9 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         filePath: queryFilePath,
         rawSql: sql,
         querySql: sql,
-        modelName,
+        modelName: shouldCompile
+          ? dbtNameOf(queryFilePath, modelName)
+          : modelName,
         label: `CTE ${cteName}`,
         compileModel: shouldCompile,
         compile: dbtCompileModel,
@@ -187,9 +198,18 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       return model.getValueInRange(selection);
     }
     const cursorLine = editor.getPosition()?.lineNumber ?? 1;
-    const statement = parseSqlEditorStatements(model).find(
+    const cursorColumn = editor.getPosition()?.column ?? 1;
+    const onCursorLine = parseSqlEditorStatements(model).filter(
       (s) => s.startLine <= cursorLine && s.endLine >= cursorLine,
     );
+    // Statements sharing the line (select 1; select 2;): the last one that
+    // starts at or before the cursor.
+    const statement =
+      onCursorLine
+        .filter(
+          (s) => s.startLine < cursorLine || s.startColumn <= cursorColumn,
+        )
+        .pop() ?? onCursorLine[0];
     return statement?.text ?? model.getValue();
   };
 

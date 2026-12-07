@@ -11,6 +11,10 @@ import { useSchemaForConnection } from '../../hooks/useSchemaForConnection';
 import { useProjectSqlConnection } from '../../hooks/useProjectSqlConnection';
 import { useGetConnections } from '../../controllers';
 import type { Project } from '../../../types/backend';
+import {
+  isDuckLakeType,
+  type DuckLakeConnectionConfig,
+} from '../../../connections/ducklake/ducklake.shared';
 import { SidebarSection } from './SidebarSection';
 
 type Props = {
@@ -27,18 +31,30 @@ export const ProjectDataSection: React.FC<Props> = ({
   onToggle,
 }) => {
   const navigate = useNavigate();
-  const { data: connections = [] } = useGetConnections();
+  // A dbt project made from a DuckLake instance saves a "ducklake"
+  // connection, which the default list leaves out. Only this project's own
+  // is added, not every DuckLake project's.
+  const { data: allConnections = [] } = useGetConnections(true);
+  const connections = allConnections.filter(
+    (c) => !isDuckLakeType(c.connection.type) || c.id === project.connectionId,
+  );
   const [connectionId, setConnectionId] = useProjectSqlConnection(
     project.id,
     project.connectionId,
   );
   const connection = connections.find((c) => c.id === connectionId);
+  // A DuckLake connection's tables come from its instance; queries still run
+  // on the saved connection.
+  const schemaSourceId =
+    connection && isDuckLakeType(connection.connection.type)
+      ? `ducklake-${(connection.connection as DuckLakeConnectionConfig).instanceId}`
+      : connectionId;
   // Cached per connection, so folding the section does not reload it.
   const {
     data: schema,
     isLoading: isLoadingSchema,
     refetch: refetchSchema,
-  } = useSchemaForConnection(connectionId);
+  } = useSchemaForConnection(schemaSourceId);
   const [schemaFilter, setSchemaFilter] = React.useState('');
 
   return (

@@ -131,11 +131,15 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
     }, [databaseName]);
 
     // Opens the schemas once per database, when they have loaded; folding
-    // one afterwards (or filtering) leaves the user's choice alone.
+    // one afterwards (or filtering) leaves the user's choice alone. Built from
+    // all schemas, so a filter typed before loading doesn't leave some shut.
     const expandedSchemasOfRef = React.useRef<string>();
-    const schemaKeys = Object.keys(schemaMap).map((schemaName) =>
-      schemaTreeKey(databaseName, schemaName),
-    );
+    const schemaKeys = Array.from(
+      new Set([
+        ...dedupedTables.map((table) => table.schema),
+        ...(schemaNames ?? []),
+      ]),
+    ).map((schemaName) => schemaTreeKey(databaseName, schemaName));
     const hasSchemas = schemaKeys.length > 0;
     React.useEffect(() => {
       if (!expandSchemas || !hasSchemas) return;

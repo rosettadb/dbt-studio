@@ -3,9 +3,20 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { ProjectSidebar } from '../../../../src/renderer/components/sidebar/project-sidebar';
 
+// The pane sizes the sidebar hands the split, last render first
+let mockSplitSizes: (number | string)[] = [];
 jest.mock('split-pane-react', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => children,
+  default: ({
+    children,
+    sizes,
+  }: {
+    children: React.ReactNode;
+    sizes: (number | string)[];
+  }) => {
+    mockSplitSizes = sizes;
+    return children;
+  },
   Pane: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('../../../../src/renderer/components', () => ({
@@ -114,14 +125,67 @@ describe('Project sidebar: Files and Data sections', () => {
     renderSidebar('dbt');
 
     fireEvent.click(header('Files'));
-    expect(screen.queryByTestId('file-tree')).toBeNull();
+    expect(screen.getByTestId('file-tree')).not.toBeVisible();
     expect(savedSections()).toEqual(
       expect.objectContaining({ filesOpen: false, dataOpen: true }),
     );
 
     fireEvent.click(header('Data'));
-    expect(screen.queryByTestId('data-body')).toBeNull();
+    expect(screen.getByTestId('data-body')).not.toBeVisible();
     expect(savedSections().dataOpen).toBe(false);
+  });
+
+  it('keeps a folded section in place, so the file tree keeps its state', () => {
+    renderSidebar('dbt');
+    const fileTree = screen.getByTestId('file-tree');
+
+    fireEvent.click(header('Files'));
+    fireEvent.click(header('Files'));
+
+    // The same element, not a new tree with every folder closed again
+    expect(screen.getByTestId('file-tree')).toBe(fileTree);
+    expect(fileTree).toBeVisible();
+  });
+
+  describe('a Data height saved in a taller window', () => {
+    const originalResizeObserver = (global as any).ResizeObserver;
+
+    beforeEach(() => {
+      // The sidebar is 400px high, and says so as soon as it is observed
+      jest.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(400);
+      (global as any).ResizeObserver = function ResizeObserverMock(
+        onResize: () => void,
+      ) {
+        return { observe: () => onResize(), disconnect: jest.fn() };
+      };
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      (global as any).ResizeObserver = originalResizeObserver;
+    });
+
+    it('is capped so the Files header still fits, and stays saved', () => {
+      localStorage.setItem(
+        'projectSidebarSections',
+        JSON.stringify({ filesOpen: true, dataOpen: true, dataHeight: 700 }),
+      );
+      renderSidebar('dbt');
+
+      // 400px minus the 28px Files header
+      expect(mockSplitSizes).toEqual(['auto', 372]);
+      expect(savedSections().dataHeight).toBe(700);
+    });
+
+    it('is used as saved when it fits', () => {
+      localStorage.setItem(
+        'projectSidebarSections',
+        JSON.stringify({ filesOpen: true, dataOpen: true, dataHeight: 200 }),
+      );
+      renderSidebar('dbt');
+
+      expect(mockSplitSizes).toEqual(['auto', 200]);
+    });
   });
 
   it('opens with the saved sections', () => {

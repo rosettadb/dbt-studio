@@ -111,11 +111,11 @@ const fakeModel = (text: string) => ({
 
 const fakeEditor = (
   text: string,
-  { cursorLine = 1, selected = false } = {},
+  { cursorLine = 1, cursorColumn = 1, selected = false } = {},
 ) => ({
   getModel: () => fakeModel(text),
   getSelection: () => ({ isEmpty: () => !selected }),
-  getPosition: () => ({ lineNumber: cursorLine }),
+  getPosition: () => ({ lineNumber: cursorLine, column: cursorColumn }),
 });
 
 const FILE = 'select 1;\n\nselect {{ ref("orders") }};\n';
@@ -170,6 +170,29 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
         fromPlainSqlFile: true,
       }),
     );
+  });
+
+  it('▶ runs the statement the cursor is in when two share a line', async () => {
+    // The cursor in "select 2", which starts at column 11
+    mockEditor = fakeEditor('select 1; select 2;\n', { cursorColumn: 14 });
+    renderView();
+
+    await act(async () => {
+      fireEvent.click(runButton());
+    });
+
+    expect(mockExecute.mock.calls[0][0].rawSql).toBe('select 2');
+  });
+
+  it('▶ runs the first statement when the cursor is in it, on a shared line', async () => {
+    mockEditor = fakeEditor('select 1; select 2;\n', { cursorColumn: 3 });
+    renderView();
+
+    await act(async () => {
+      fireEvent.click(runButton());
+    });
+
+    expect(mockExecute.mock.calls[0][0].rawSql).toBe('select 1');
   });
 
   it('▶ runs the selection when there is one', async () => {
@@ -312,22 +335,42 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     expect(screen.queryByTestId('sql-file-run')).toBeNull();
     expect(mockEditorTabsProps.showRunArrows).toBe(false);
 
+    // The editor finds no model name outside models/
     await act(async () => {
       await mockEditorTabsProps.onExecuteQuery({
         sql: 'select {{ ref("orders") }}',
         filePath: ANALYSIS_FILE,
-        modelName: 'orders',
+        modelName: '',
         compileModel: true,
       });
     });
 
     expect(mockExecute.mock.calls[0][0]).toEqual(
       expect.objectContaining({
+        // dbt selects an analysis by its file name
+        modelName: 'orders',
         compileModel: true,
         compile: mockCompile,
         fromPlainSqlFile: false,
       }),
     );
+  });
+
+  it('uses the file name even when a parent folder is named models', async () => {
+    renderView();
+
+    // What the editor finds for /work/models/shop/analyses/orders.sql
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteCte({
+        sql: 'select * from base',
+        filePath: ANALYSIS_FILE,
+        cteName: 'base',
+        modelName: 'shop.analyses.orders',
+        compileModel: true,
+      });
+    });
+
+    expect(mockExecute.mock.calls[0][0].modelName).toBe('orders');
   });
 });
 

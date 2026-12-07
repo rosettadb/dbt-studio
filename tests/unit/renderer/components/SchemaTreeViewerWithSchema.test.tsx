@@ -294,4 +294,37 @@ describe('SchemaTreeViewerWithSchema', () => {
     rerender(renderWithFilter('orders'));
     expect(schemaItem()).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('opens every schema even when a filter was typed before they loaded', () => {
+    const twoSchemas = [
+      ...tables,
+      { ...tables[0], name: 'staff', schema: 'hr' },
+    ];
+    const renderTreeWith = (schema: Table[], filter: string) => (
+      <ThemeProvider theme={createTheme()}>
+        <SchemaTreeViewerWithSchema
+          databaseName="test_db"
+          type="postgres"
+          schema={schema}
+          isLoading={schema.length === 0}
+          filter={filter}
+          hideDatabaseLevel
+          expandSchemas
+        />
+      </ThemeProvider>
+    );
+    const schemaItem = (schemaName: string) =>
+      screen
+        .getAllByTestId('schema-tree-schema')
+        .find((row) => row.getAttribute('data-schema') === schemaName)!
+        .closest('[role="treeitem"]');
+
+    // "orders" typed while loading: only "sales" matches when they load
+    const { rerender } = render(renderTreeWith([], 'orders'));
+    rerender(renderTreeWith(twoSchemas, 'orders'));
+    rerender(renderTreeWith(twoSchemas, ''));
+
+    expect(schemaItem('sales')).toHaveAttribute('aria-expanded', 'true');
+    expect(schemaItem('hr')).toHaveAttribute('aria-expanded', 'true');
+  });
 });

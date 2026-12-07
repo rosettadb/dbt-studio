@@ -48,6 +48,11 @@ export interface ProjectQueryPreviewPayload {
   errorMessage?: string;
   /** Run from a plain SQL file: the panel shows only the result. */
   fromPlainSqlFile?: boolean;
+  /**
+   * A newer run started before this one finished: it only goes into
+   * History, so the panel keeps showing the newer run.
+   */
+  supersededByNewerRun?: boolean;
 }
 
 export interface ProjectQueryPanelState {

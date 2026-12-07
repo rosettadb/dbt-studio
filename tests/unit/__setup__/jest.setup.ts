@@ -29,6 +29,14 @@ if (!(global as any).structuredClone) {
     v8.deserialize(v8.serialize(value));
 }
 
+// jsdom has no ResizeObserver; Electron does. A test that needs sizes
+// replaces this with its own.
+if (!(global as any).ResizeObserver) {
+  (global as any).ResizeObserver = function ResizeObserverStub() {
+    return { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
+  };
+}
+
 (global as any).fetch = jest.fn();
 process.env.NODE_ENV = 'test';
 
