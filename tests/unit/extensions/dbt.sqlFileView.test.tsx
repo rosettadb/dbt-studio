@@ -358,7 +358,7 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     await runArgs.compile(project, runArgs.modelName);
     expect(mockCompile).toHaveBeenCalledWith(
       project,
-      'path:analyses/orders.sql',
+      '"path:analyses/orders.sql"',
     );
   });
 
@@ -381,7 +381,40 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     await runArgs.compile(project, runArgs.modelName);
     expect(mockCompile).toHaveBeenCalledWith(
       project,
-      'path:analyses/orders.sql',
+      '"path:analyses/orders.sql"',
+    );
+  });
+});
+
+describe('dbt SQL file view: an analysis in a folder with spaces and ( )', () => {
+  const FILE_IN_SPACED_FOLDER = '/shop/analyses/my reports (2026)/orders.sql';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockActiveFilePath = FILE_IN_SPACED_FOLDER;
+    mockConnectionId = 'picked-conn';
+    mockSettings = { dbtPath: '/venv/bin/dbt' };
+    mockEditor = fakeEditor(FILE);
+    mockExecute.mockResolvedValue({ success: true });
+  });
+
+  it('quotes the path, so the shell hands it to dbt as one argument', async () => {
+    renderView();
+
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteQuery({
+        sql: 'select {{ ref("orders") }}',
+        filePath: FILE_IN_SPACED_FOLDER,
+        modelName: '',
+        compileModel: true,
+      });
+    });
+
+    const runArgs = mockExecute.mock.calls[0][0];
+    await runArgs.compile(project, runArgs.modelName);
+    expect(mockCompile).toHaveBeenCalledWith(
+      project,
+      '"path:analyses/my reports (2026)/orders.sql"',
     );
   });
 });

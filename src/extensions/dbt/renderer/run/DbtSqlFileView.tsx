@@ -103,7 +103,9 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
     ) {
       return { modelName, compile: dbtCompileModel };
     }
-    const fileSelector = `path:${toPosix(nodePath.relative(project.path, queryFilePath))}`;
+    // Quoted: the dbt command runs through a shell (bash, or cmd on
+    // Windows), where a space or ( in the path would break it apart.
+    const fileSelector = `"path:${toPosix(nodePath.relative(project.path, queryFilePath))}"`;
     return {
       modelName: nodePath.parse(queryFilePath).name,
       compile: (compileProject: Parameters<typeof dbtCompileModel>[0]) =>

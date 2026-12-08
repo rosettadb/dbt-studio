@@ -97,10 +97,10 @@ describe('dbt compile: reading the compiled SQL', () => {
   it('passes the selector to dbt, e.g. an analysis by its file path', async () => {
     dbtPrints("12:00:00  Compiled node 'orders' is:", 'select 1 as id');
 
-    await compile('path:analyses/orders.sql');
+    await compile('"path:analyses/orders.sql"');
 
     expect(mockRunCommand).toHaveBeenCalledWith(
-      'cd "/shop" && "/venv/bin/dbt" compile --select path:analyses/orders.sql',
+      'cd "/shop" && "/venv/bin/dbt" compile --select "path:analyses/orders.sql"',
     );
   });
 
