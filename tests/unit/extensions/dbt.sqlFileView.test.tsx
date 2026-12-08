@@ -345,14 +345,20 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
       });
     });
 
-    expect(mockExecute.mock.calls[0][0]).toEqual(
+    const runArgs = mockExecute.mock.calls[0][0];
+    expect(runArgs).toEqual(
       expect.objectContaining({
-        // dbt selects an analysis by its file name
+        // Shown by its file name
         modelName: 'orders',
         compileModel: true,
-        compile: mockCompile,
         fromPlainSqlFile: false,
       }),
+    );
+    // Compiled by its file path, which a model named "orders" doesn't match
+    await runArgs.compile(project, runArgs.modelName);
+    expect(mockCompile).toHaveBeenCalledWith(
+      project,
+      'path:analyses/orders.sql',
     );
   });
 
@@ -370,7 +376,13 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
       });
     });
 
-    expect(mockExecute.mock.calls[0][0].modelName).toBe('orders');
+    const runArgs = mockExecute.mock.calls[0][0];
+    expect(runArgs.modelName).toBe('orders');
+    await runArgs.compile(project, runArgs.modelName);
+    expect(mockCompile).toHaveBeenCalledWith(
+      project,
+      'path:analyses/orders.sql',
+    );
   });
 });
 

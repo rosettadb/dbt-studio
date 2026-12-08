@@ -30,6 +30,7 @@ import { utils } from '../../../../extensionApi/studio/helpers';
 import {
   isInside,
   path as nodePath,
+  toPosix,
 } from '../../../../extensionApi/studio/path';
 import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 import type { SupportedConnectionTypes } from '../../../../extensionApi/studio/types';
@@ -91,12 +92,24 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const editorRef = React.useRef<monaco.editor.IStandaloneCodeEditor | null>(
     null,
   );
-  // dbt selects a model by its path under models/ (staging.orders), which
-  // the editor passes; anything else, like an analysis, by its file name.
-  const dbtNameOf = (queryFilePath: string, modelName?: string) =>
-    modelName && isInside(nodePath.join(project.path, 'models'), queryFilePath)
-      ? modelName
-      : nodePath.parse(queryFilePath).name;
+  // How dbt compiles the file. A model goes by its path under models/
+  // (staging.orders), which the editor passes. Anything else, like an
+  // analysis, goes by its file path, which matches only that file even when
+  // a model has the same name; it is still shown by its file name.
+  const dbtCompileOf = (queryFilePath: string, modelName?: string) => {
+    if (
+      modelName &&
+      isInside(nodePath.join(project.path, 'models'), queryFilePath)
+    ) {
+      return { modelName, compile: dbtCompileModel };
+    }
+    const fileSelector = `path:${toPosix(nodePath.relative(project.path, queryFilePath))}`;
+    return {
+      modelName: nodePath.parse(queryFilePath).name,
+      compile: (compileProject: Parameters<typeof dbtCompileModel>[0]) =>
+        dbtCompileModel(compileProject, fileSelector),
+    };
+  };
 
   // --- SQL execution from code lenses -----------------------------------
   const handleExecuteQuery = React.useCallback(
@@ -124,11 +137,10 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         project: queryProject,
         filePath: queryFilePath,
         rawSql: sql,
-        modelName: shouldCompile
-          ? dbtNameOf(queryFilePath, modelName)
-          : modelName,
+        ...(shouldCompile
+          ? dbtCompileOf(queryFilePath, modelName)
+          : { modelName, compile: dbtCompileModel }),
         compileModel: shouldCompile,
-        compile: dbtCompileModel,
         limit: queryState.limit,
         fromPlainSqlFile: isPlainSqlFile,
       });
@@ -168,12 +180,11 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         filePath: queryFilePath,
         rawSql: sql,
         querySql: sql,
-        modelName: shouldCompile
-          ? dbtNameOf(queryFilePath, modelName)
-          : modelName,
+        ...(shouldCompile
+          ? dbtCompileOf(queryFilePath, modelName)
+          : { modelName, compile: dbtCompileModel }),
         label: `CTE ${cteName}`,
         compileModel: shouldCompile,
-        compile: dbtCompileModel,
         cteName,
         limit: queryState.limit,
       });

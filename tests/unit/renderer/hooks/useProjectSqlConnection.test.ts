@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { useProjectSqlConnection } from '../../../../src/renderer/hooks/useProjectSqlConnection';
 
-let mockConnections: { id: string }[] | undefined;
+let mockConnections: { id: string; connection: { type: string } }[] | undefined;
+const saved = (id: string, type = 'postgres') => ({ id, connection: { type } });
 
 jest.mock('../../../../src/renderer/controllers', () => ({
   useGetConnections: () => ({ data: mockConnections }),
@@ -10,7 +11,7 @@ jest.mock('../../../../src/renderer/controllers', () => ({
 describe('useProjectSqlConnection', () => {
   beforeEach(() => {
     localStorage.clear();
-    mockConnections = [{ id: 'project-conn' }, { id: 'other-conn' }];
+    mockConnections = [saved('project-conn'), saved('other-conn')];
   });
 
   it("uses the project's own connection until one is picked", () => {
@@ -60,6 +61,49 @@ describe('useProjectSqlConnection', () => {
     );
 
     expect(result.current[0]).toBe('project-conn');
+  });
+
+  describe("a DuckLake connection, offered only while it is the project's own", () => {
+    beforeEach(() => {
+      mockConnections = [
+        saved('lake-shop', 'ducklake'),
+        saved('warehouse'),
+        saved('other-conn'),
+      ];
+      localStorage.setItem(
+        'projectSqlConnections',
+        JSON.stringify({ p1: 'lake-shop' }),
+      );
+    });
+
+    it('keeps the pick while the project still uses it', () => {
+      const { result } = renderHook(() =>
+        useProjectSqlConnection('p1', 'lake-shop'),
+      );
+
+      expect(result.current[0]).toBe('lake-shop');
+    });
+
+    it("falls back to the project's new connection after it changes", () => {
+      const { result } = renderHook(() =>
+        useProjectSqlConnection('p1', 'warehouse'),
+      );
+
+      expect(result.current[0]).toBe('warehouse');
+    });
+
+    it('still keeps a regular connection picked over it', () => {
+      localStorage.setItem(
+        'projectSqlConnections',
+        JSON.stringify({ p1: 'other-conn' }),
+      );
+
+      const { result } = renderHook(() =>
+        useProjectSqlConnection('p1', 'warehouse'),
+      );
+
+      expect(result.current[0]).toBe('other-conn');
+    });
   });
 
   it('keeps the pick while the connection list is still loading', () => {

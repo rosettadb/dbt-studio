@@ -1,5 +1,6 @@
 import React from 'react';
 import { useGetConnections } from '../controllers';
+import { isDuckLakeType } from '../../connections/ducklake/ducklake.shared';
 
 // The connection a dbt project's .sql files run against, picked in the
 // sidebar's Data section. The sidebar and the SQL file view both read it, so
@@ -47,11 +48,17 @@ export const useProjectSqlConnection = (
   );
 
   // Projects nobody picked for use their own connection, and so does a
-  // project whose picked connection has since been deleted.
-  // DuckLake connections included, like the Data section's list
+  // project whose picked connection has since been deleted. A DuckLake
+  // connection is only offered while it is the project's own, so a pick of
+  // one stops counting once the project moves to another connection.
   const { data: connections } = useGetConnections(true);
   const pickedStillExists =
-    !connections || connections.some((c) => c.id === pickedConnectionId);
+    !connections ||
+    connections.some(
+      (c) =>
+        c.id === pickedConnectionId &&
+        (!isDuckLakeType(c.connection.type) || c.id === projectConnectionId),
+    );
   const connectionId =
     pickedConnectionId && pickedStillExists
       ? pickedConnectionId
