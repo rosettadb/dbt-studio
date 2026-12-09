@@ -3,8 +3,10 @@ import {
   consoleCommands,
   settingsPages,
   setupItems,
+  slotRegistry,
   statusBarItems,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import { STUDIO_SLOTS } from '../../../src/extensionApi/renderer';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { dbtManifest } from '../../../src/extensions/dbt/manifest.shared';
 import { dbtRenderer } from '../../../src/extensions/dbt/renderer';
@@ -77,6 +79,27 @@ jest.mock(
       id: 'runHistory',
       label: 'RUN HISTORY',
       useState: () => ({ visible: false }),
+      Component: () => null,
+    },
+  }),
+);
+jest.mock(
+  '../../../src/extensions/dbt/renderer/run/plainSqlResults/PlainSqlResultsPanel',
+  () => ({
+    plainSqlResultsPanel: {
+      id: 'dbt.plainSqlResults',
+      label: 'SQL RESULTS',
+      useState: () => ({ visible: false }),
+      Component: () => null,
+    },
+  }),
+);
+jest.mock(
+  '../../../src/extensions/dbt/renderer/data/ProjectDataSection',
+  () => ({
+    projectDataSection: {
+      id: 'dbt.project-data-section',
+      order: 100,
       Component: () => null,
     },
   }),
@@ -157,6 +180,17 @@ describe('dbt extension, UI half', () => {
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),
     ).toMatchObject({ order: 600 });
 
+    // Plain .sql files: the Data section under the file tree, and their
+    // results in a tab right after Studio's Query Results (500).
+    expect(
+      slotRegistry(STUDIO_SLOTS.projectExplorerFooter).get(
+        'dbt.project-data-section',
+      ),
+    ).toMatchObject({ order: 100 });
+    expect(
+      listTerminalPanels().find((panel) => panel.id === 'dbt.plainSqlResults'),
+    ).toMatchObject({ order: 550 });
+
     // A .sql file is dbt SQL in a dbt project, and nowhere else: there it
     // goes to whichever view handles it, ending at the plain editor.
     const sqlTab = { path: '/projects/shop/models/orders.sql' } as any;
@@ -208,6 +242,14 @@ describe('dbt extension, UI half', () => {
     expect(resolveFileView(sqlTab, dbtProject).id).toBe('plain');
     expect(
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),
+    ).toBeUndefined();
+    expect(
+      slotRegistry(STUDIO_SLOTS.projectExplorerFooter).get(
+        'dbt.project-data-section',
+      ),
+    ).toBeUndefined();
+    expect(
+      listTerminalPanels().find((panel) => panel.id === 'dbt.plainSqlResults'),
     ).toBeUndefined();
     expect(consoleCommands.get('dbt')).toBeUndefined();
     expect(settingsPages.get('dbt')).toBeUndefined();
