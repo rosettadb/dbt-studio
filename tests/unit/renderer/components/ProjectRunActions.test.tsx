@@ -4,11 +4,21 @@ import { ThemeProvider, createTheme } from '@mui/material';
 import type { Project } from '../../../../src/types/backend';
 import type { ProjectRunOption } from '../../../../src/types/projectTypes';
 import type { PtySessionInfo } from '../../../../src/types/pty';
+import type {
+  ProjectMenuGroup,
+  ProjectMenuItem,
+} from '../../../../src/extensionApi/renderer';
+import {
+  projectMenuGroups,
+  projectMenuItems,
+} from '../../../../src/extensionHost/renderer/contributions.renderer';
 import { ProjectRunActions } from '../../../../src/renderer/components/projectRun';
 import { RunActionBar } from '../../../../src/renderer/components/runActions/RunActionBar';
 
 let mockEnv: 'local' | 'cloud' = 'local';
-let mockTypeOptions: ProjectRunOption[] | null = null;
+// What the "dbt" group of the tests offers; null adds no group at all.
+let groupOptions: ProjectRunOption[] | null = null;
+let added: Array<{ dispose: () => void }> = [];
 let mockSessions: Partial<PtySessionInfo>[] = [];
 const mockUpdateProject = jest.fn();
 const mockRunProjectCommand = jest.fn();
@@ -18,20 +28,11 @@ jest.mock('../../../../src/renderer/hooks', () => ({
   useAppContext: () => ({ env: mockEnv }),
 }));
 
+const mockSettings = { rosettaPath: '/bin/rosetta' };
+
 jest.mock('../../../../src/renderer/controllers', () => ({
   useUpdateProject: () => ({ mutate: mockUpdateProject, isLoading: false }),
-}));
-
-jest.mock('../../../../src/renderer/components/projectTypes', () => ({
-  projectTypeUiOf: () => ({
-    RunOptions: mockTypeOptions
-      ? ({
-          children,
-        }: {
-          children: (options: ProjectRunOption[]) => React.ReactNode;
-        }) => children(mockTypeOptions ?? [])
-      : undefined,
-  }),
+  useGetSettings: () => ({ data: mockSettings }),
 }));
 
 jest.mock(
@@ -65,30 +66,70 @@ const baseProject: Project = {
 const dbtRun = jest.fn();
 const dbtTest = jest.fn();
 const dbtOptions = (): ProjectRunOption[] => [
-  { id: 'rosetta.raw-layer', label: 'Raw Layer', run: jest.fn() },
-  { id: 'dbt.run', label: 'Run', run: dbtRun },
+  { id: 'dbt.build', label: 'Build', run: jest.fn() },
+  { id: 'dbt.run', label: 'Run', run: dbtRun, isDefault: true },
   { id: 'dbt.test', label: 'Test', run: dbtTest },
 ];
 
-const renderFor = (project: Project) =>
-  render(
+type GroupProps = React.ComponentProps<ProjectMenuGroup['Component']>;
+
+// A group as an extension adds it: a component that hands over its options.
+const addGroup = (
+  id: string,
+  options: () => ProjectRunOption[],
+  rest: { order?: number; when?: (project: Project) => boolean } = {},
+) => {
+  const Component: React.FC<GroupProps> = ({ children }) => (
+    <>{children(options())}</>
+  );
+  added.push(projectMenuGroups.add({ id, ...rest, Component }));
+};
+
+const addItem = (item: Partial<ProjectMenuItem> & { id: string }) =>
+  added.push(
+    projectMenuItems.add({
+      name: item.id,
+      subTitle: '',
+      icon: () => null,
+      onSelect: jest.fn(),
+      ...item,
+    }),
+  );
+
+const renderFor = (project: Project) => {
+  if (groupOptions)
+    addGroup('dbt.commands', () => groupOptions ?? [], { order: 0 });
+  return render(
     <ThemeProvider theme={createTheme()}>
       <RunActionBar />
       <ProjectRunActions project={project} />
     </ThemeProvider>,
   );
+};
+
+const optionIds = () => {
+  fireEvent.click(screen.getByTestId('run-action-menu-button'));
+  return screen
+    .getAllByRole('menuitem')
+    .map((item) => item.getAttribute('data-testid'));
+};
 
 const button = () => screen.getByTestId('run-action-button');
 
 describe('ProjectRunActions', () => {
   beforeEach(() => {
     mockEnv = 'local';
-    mockTypeOptions = dbtOptions();
+    groupOptions = dbtOptions();
     mockSessions = [];
     jest.clearAllMocks();
   });
 
-  it('runs dbt "Run" until the user picks something else', () => {
+  afterEach(() => {
+    added.forEach((entry) => entry.dispose());
+    added = [];
+  });
+
+  it('runs the default option until the user picks something else', () => {
     renderFor(baseProject);
 
     expect(button().textContent).toBe('Run');
@@ -126,7 +167,7 @@ describe('ProjectRunActions', () => {
     expect(button().textContent).toBe('Run');
   });
 
-  it('lists the project commands after the type options and runs one in a terminal', () => {
+  it('lists the project commands after what extensions added and runs one in a terminal', () => {
     const project = {
       ...baseProject,
       runCommands: [apiCommand],
@@ -143,7 +184,7 @@ describe('ProjectRunActions', () => {
       .getAllByRole('menuitem')
       .map((item) => item.getAttribute('data-testid'));
     expect(ids).toEqual([
-      'run-action-option-rosetta.raw-layer',
+      'run-action-option-dbt.build',
       'run-action-option-dbt.run',
       'run-action-option-dbt.test',
       'run-action-option-custom.api',
@@ -197,7 +238,7 @@ describe('ProjectRunActions', () => {
   });
 
   it('offers to add a command when the project has nothing to run', () => {
-    mockTypeOptions = null;
+    groupOptions = null;
     renderFor(baseProject);
 
     expect(button().textContent).toBe('Add Run Command');
@@ -209,10 +250,126 @@ describe('ProjectRunActions', () => {
 
   it('shows no Run button for a project with nothing to run in the cloud', () => {
     mockEnv = 'cloud';
-    mockTypeOptions = null;
+    groupOptions = null;
     renderFor(baseProject);
 
     expect(screen.queryByTestId('run-action-bar')).toBeNull();
+  });
+
+  it('puts the entries and groups of all extensions in one list, by order', () => {
+    addItem({ id: 'rosetta.layer.raw', order: -300 });
+    addItem({ id: 'pipeline.run-local', order: 200 });
+    addGroup(
+      'jobs',
+      () => [{ id: 'jobs.run', label: 'Run Job', run: jest.fn() }],
+      {
+        order: 100,
+      },
+    );
+    renderFor(baseProject);
+
+    expect(optionIds()).toEqual([
+      'run-action-option-rosetta.layer.raw',
+      'run-action-option-dbt.build',
+      'run-action-option-dbt.run',
+      'run-action-option-dbt.test',
+      'run-action-option-jobs.run',
+      'run-action-option-pipeline.run-local',
+      'run-action-option-project.edit-commands',
+    ]);
+  });
+
+  it('leaves out what says it is not for this project', () => {
+    groupOptions = null;
+    const isShop = (project: Project) => project.name === 'Shop';
+    addGroup('dbt.commands', dbtOptions, {
+      when: (project) => !isShop(project),
+    });
+    addItem({ id: 'mine', when: isShop });
+    addItem({ id: 'not-mine', when: (project) => !isShop(project) });
+    renderFor(baseProject);
+
+    expect(optionIds()).toEqual([
+      'run-action-option-mine',
+      'run-action-option-project.edit-commands',
+    ]);
+  });
+
+  it('shows the entries of the environment Studio runs things in', () => {
+    mockEnv = 'cloud';
+    addItem({ id: 'local', localOnly: true });
+    addItem({ id: 'cloud', cloudOnly: true });
+    addItem({ id: 'both' });
+    renderFor(baseProject);
+
+    const ids = optionIds();
+    expect(ids).toContain('run-action-option-cloud');
+    expect(ids).toContain('run-action-option-both');
+    expect(ids).not.toContain('run-action-option-local');
+  });
+
+  it('runs a picked entry with the project and the settings', () => {
+    const onSelect = jest.fn();
+    addItem({
+      id: 'rosetta.layer.raw',
+      name: 'Raw Layer',
+      order: -300,
+      onSelect,
+    });
+    const project = {
+      ...baseProject,
+      selectedRunOptionId: 'rosetta.layer.raw',
+    };
+    renderFor(project);
+
+    expect(button().textContent).toBe('Raw Layer');
+    fireEvent.click(button());
+
+    expect(onSelect).toHaveBeenCalledWith({ project, settings: mockSettings });
+  });
+
+  it('starts with the entry that says it is the default', () => {
+    groupOptions = null;
+    addItem({ id: 'first', name: 'First', order: 1 });
+    addItem({ id: 'second', name: 'Second', order: 2, isDefault: true });
+    renderFor(baseProject);
+
+    expect(button().textContent).toBe('Second');
+  });
+
+  it('starts with the first entry when none is the default', () => {
+    groupOptions = null;
+    addItem({ id: 'first', name: 'First', order: 1 });
+    addItem({ id: 'second', name: 'Second', order: 2 });
+    renderFor(baseProject);
+
+    expect(button().textContent).toBe('First');
+  });
+
+  it('shows progress, and starts nothing, while a busy entry runs', () => {
+    addItem({ id: 'rosetta.layer.raw', order: -300, useIsBusy: () => true });
+    renderFor(baseProject);
+
+    // dbt "Run" is what the button would run, and it waits.
+    expect(button().textContent).toBe('Run');
+    expect(button().getAttribute('data-running')).toBe('true');
+    expect(button()).toBeDisabled();
+  });
+
+  it('keeps an independent option out of the waiting', () => {
+    groupOptions = [
+      { id: 'dbt.run', label: 'Run', run: dbtRun, isRunning: true },
+      {
+        id: 'dbt.docs-serve',
+        label: 'Serve Docs',
+        run: jest.fn(),
+        independent: true,
+      },
+    ];
+    renderFor({ ...baseProject, selectedRunOptionId: 'dbt.docs-serve' });
+
+    expect(button().textContent).toBe('Serve Docs');
+    expect(button().getAttribute('data-running')).toBe('false');
   });
 
   it('saves the edited commands on the project', () => {

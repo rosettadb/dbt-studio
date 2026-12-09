@@ -251,16 +251,6 @@ describe('Settings IPC Integration', () => {
     });
   });
 
-  describe('version:rosetta:check', () => {
-    it('should check rosetta versions', async () => {
-      const result = await mockIpc.invoke('version:rosetta:check');
-
-      expect(result).toBeDefined();
-      // Result structure depends on SettingsService implementation
-      expect(typeof result).toBe('object');
-    });
-  });
-
   describe('settings:duckdb:metadata', () => {
     it('should retrieve DuckDB metadata', async () => {
       const metadata = await mockIpc.invoke('settings:duckdb:metadata');

@@ -123,6 +123,13 @@ export abstract class Connection<T extends ConnectionInput = ConnectionInput> {
 
   readonly secretMaterializers: readonly SecretMaterializer[] = [];
 
+  /**
+   * What the connection declares for extensions, keyed by extension id
+   * (`rosetta.dbt`: how a dbt project uses it). Studio only carries it; the
+   * extension it is for reads it.
+   */
+  readonly integrations: Readonly<Record<string, unknown>> = {};
+
   /** App-lifetime cleanup. */
   dispose(): void {}
 }

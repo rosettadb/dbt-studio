@@ -13,6 +13,7 @@ import { registerRunnerHandlers, stopRunner } from './runnerHandlers';
 import { registerPipelineTemplatesHandlers } from './pipelineTemplatesHandlers';
 import { extractRequiredEnvVars, listPipelines } from './pipelineProjects';
 import { pipelineToolset } from './pipelineToolset';
+import { bindStudioTools } from './studioTools';
 
 /**
  * Main-process half of the Pipelines extension: running a pipeline with the
@@ -20,6 +21,9 @@ import { pipelineToolset } from './pipelineToolset';
  * pipelines of a project.
  */
 const activate = (api: ExtensionMainApi): void => {
+  // Where dbt and the Rosetta CLI are comes from their extensions.
+  bindStudioTools(api);
+
   // Behind the splash screen: make sure the local runner is in place.
   api.startup.addTask({
     id: 'pipeline.runner-setup',
@@ -36,6 +40,11 @@ const activate = (api: ExtensionMainApi): void => {
 
   // The pipeline authoring tools of the project agent.
   api.projectAgent.addTools(pipelineToolset);
+
+  // The local runner of this app version (path and version), or null.
+  api.ipc.handle('runner:info', async () => {
+    return RunnerService.getRunnerInfo();
+  });
 
   // The plugins of the local runner, for the pipeline designer.
   api.ipc.handle('runner:plugins:manifest', async () => {

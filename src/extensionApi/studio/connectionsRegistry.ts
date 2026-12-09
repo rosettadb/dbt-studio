@@ -2,5 +2,6 @@
 export {
   connectionIcon,
   connectionLabel,
+  envFieldValueFor,
   getConnectionUi,
 } from '../../connections/registry.renderer';

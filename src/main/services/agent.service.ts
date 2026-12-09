@@ -15,7 +15,7 @@ import { getVercelModel } from './ai/agentAdapter';
 import { buildMCPToolset } from './ai/mcp/mcpToolAdapter';
 import { discoverSkills } from './ai/skills/skillsDiscovery';
 import { buildSkillsPrompt } from './ai/skills/skillsPrompt';
-import { dbtTools } from './ai/tools/dbt.tools';
+import { listProjectAgentProfileTools } from './ai/agents/projectAgentProfiles';
 import { filesystemTools } from './ai/tools/filesystem.tools';
 import { TerminalConfirmGate } from './ai/tools/terminalConfirmGate';
 import {
@@ -25,7 +25,7 @@ import {
 } from './ai/tokenEstimator';
 import MainDatabaseService from './mainDatabase.service';
 import ProjectsService from './projects.service';
-import { projectTypeOf } from '../../shared/projectTypes';
+import { DEFAULT_PROJECT_TYPE, projectTypeOf } from '../../shared/projectTypes';
 import SelectedFileContextProvider from './selectedFileContextProvider.service';
 import { buildSessionContextBlock } from './ai/sessionContext.service';
 import type {
@@ -56,10 +56,6 @@ import {
   projectToolsetToolNames,
 } from './ai/agents/projectToolsets';
 import { STUDIO_KEYSTORE_TOOL_NAMES } from './ai/tools/studio/keystore.tools';
-import {
-  buildProjectChartsContext,
-  DBT_CHARTS_TOOL_NAMES,
-} from './ai/tools/studio/charts.tools';
 import ChatImageAttachmentService from './ai/chatImageAttachment.service';
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from '../../types/chatAttachments';
 
@@ -243,42 +239,34 @@ const agentContexts = new Map<
 
 // ─── Tool Categorization ─────────────────────────────────────────────────────
 
+// Studio's own tools. Those of a project type (dbt) come with its profile,
+// and those of extensions with their toolsets; each says which only read.
 const TOOL_CATEGORIES = {
-  analysis: [
-    'readDbtModel',
-    'listDbtModels',
-    'getDbtLogs',
-    'listDirectory',
-    'readFile',
-    'pathExists',
-    'studio_charts_validate',
-  ],
-  action: [
-    'writeDbtModel',
-    'runDbtCommand',
-    'writeFile',
-    'studio_keystore_register_placeholder',
-    'studio_charts_refresh_preview',
-  ],
+  analysis: ['listDirectory', 'readFile', 'pathExists'],
+  action: ['writeFile', 'studio_keystore_register_placeholder'],
 };
 
 export function getToolsForMode(
   mode: 'chat' | 'agent',
   aiSettings: AISettingsConfig,
 ) {
+  const profileTools = listProjectAgentProfileTools();
   const allTools = {
-    ...dbtTools,
+    // The tools of the project types (the dbt tools of dbt projects)
+    ...Object.fromEntries(profileTools.map((info) => [info.name, true])),
     ...filesystemTools,
-    // The tools extensions gave the project agent (pipelines)
+    // The tools extensions gave the project agent (pipelines, dbt Charts)
     ...Object.fromEntries(
       projectToolsetToolNames().map((name) => [name, true]),
     ),
     ...STUDIO_KEYSTORE_TOOL_NAMES,
-    ...DBT_CHARTS_TOOL_NAMES,
   };
 
   if (mode === 'chat') {
-    const contributedAnalysisTools = projectToolsetReadOnlyNames();
+    const contributedAnalysisTools = [
+      ...profileTools.filter((info) => info.readOnly).map((info) => info.name),
+      ...projectToolsetReadOnlyNames(),
+    ];
     // Chat Mode: only analysis tools
     return Object.fromEntries(
       Object.entries(allTools).filter(
@@ -1248,6 +1236,8 @@ COMBINED SUMMARY:`,
 
       let projectHasDbt = true;
       let projectTypeUnknown = false;
+      // Decides the toolsets of extensions the project agent gets.
+      let projectTypeId: string | undefined = DEFAULT_PROJECT_TYPE;
       if (screenKey === 'project' && projectPath) {
         try {
           const project =
@@ -1258,13 +1248,16 @@ COMBINED SUMMARY:`,
                 );
           if (project) {
             projectHasDbt = projectTypeOf(project).capabilities.dbt;
+            projectTypeId = projectTypeOf(project).id;
           } else {
             projectHasDbt = false;
             projectTypeUnknown = true;
+            projectTypeId = undefined;
           }
         } catch (err) {
           projectHasDbt = false;
           projectTypeUnknown = true;
+          projectTypeId = undefined;
           console.warn(
             '[AgentService] Could not resolve the project type:',
             err,
@@ -1274,7 +1267,6 @@ COMBINED SUMMARY:`,
 
       let sessionContextBlock = '';
       let projectToolsetContexts: Array<{ tag: string; text: string }> = [];
-      let projectChartsContext: string | undefined;
       const projectAiContext =
         screenKey === 'project' && request.includeProjectAiContext
           ? await readProjectAgentContext(projectPath)
@@ -1282,16 +1274,8 @@ COMBINED SUMMARY:`,
       if (screenKey === 'project' && projectPath) {
         projectToolsetContexts = await buildProjectToolsetContexts(
           projectPath,
-          { hasDbt: projectHasDbt || projectTypeUnknown },
+          { hasDbt: projectHasDbt || projectTypeUnknown, type: projectTypeId },
         );
-        try {
-          projectChartsContext = await buildProjectChartsContext(projectPath);
-        } catch (err) {
-          console.warn(
-            '[AgentService] Failed to build dbt Charts context:',
-            err,
-          );
-        }
         try {
           // Derive the selected file path from contextItems (type 'file' entries)
           // The file path is stored in the metadata JSON field as { path: string }
@@ -1320,15 +1304,16 @@ COMBINED SUMMARY:`,
       // SQL, Notebooks, and Analytics agents should only have read access to the project
       const agentEnabledTools = { ...enabledTools };
       if (!isProjectAgent) {
-        delete agentEnabledTools.writeDbtModel;
-        delete agentEnabledTools.runDbtCommand;
+        listProjectAgentProfileTools()
+          .filter((info) => !info.readOnly)
+          .forEach((info) => {
+            delete agentEnabledTools[info.name];
+          });
         delete agentEnabledTools.writeFile;
         projectToolsetToolNames().forEach((name) => {
           delete agentEnabledTools[name];
         });
         delete agentEnabledTools.studio_keystore_register_placeholder;
-        delete agentEnabledTools.studio_charts_validate;
-        delete agentEnabledTools.studio_charts_refresh_preview;
       }
 
       if (isProjectAgent) {
@@ -1340,11 +1325,11 @@ COMBINED SUMMARY:`,
           toolMode: request.toolMode || 'agent',
           projectAiContext,
           toolsetContexts: projectToolsetContexts,
-          projectChartsContext,
           sessionContextBlock,
           connectionMeta: projectConnectionMeta,
           hasDbt: projectHasDbt,
           projectTypeUnknown,
+          projectType: projectTypeId,
         });
       } else {
         // The agent of every other screen comes from the extension that
@@ -1783,31 +1768,12 @@ COMBINED SUMMARY:`,
       // Return static list of available tools
       // Note: ToolLoopAgent doesn't expose tools directly
       const tools: AgentTool[] = [
-        {
-          name: 'readDbtModel',
-          description: 'Read a dbt model, macro, schema, or config file',
+        // The tools of the project types (the dbt tools of dbt projects)
+        ...listProjectAgentProfileTools().map((info) => ({
+          name: info.name,
+          description: info.listDescription ?? info.description,
           category: 'dbt',
-        },
-        {
-          name: 'writeDbtModel',
-          description: 'Write or update a dbt model SQL or YAML file',
-          category: 'dbt',
-        },
-        {
-          name: 'runDbtCommand',
-          description: 'Execute a dbt CLI command',
-          category: 'dbt',
-        },
-        {
-          name: 'listDbtModels',
-          description: 'List all dbt models in the project',
-          category: 'dbt',
-        },
-        {
-          name: 'getDbtLogs',
-          description: 'Read recent dbt run logs',
-          category: 'dbt',
-        },
+        })),
         {
           name: 'listDirectory',
           description: 'List files and directories',
@@ -1828,7 +1794,7 @@ COMBINED SUMMARY:`,
           description: 'Check if a file or directory exists',
           category: 'filesystem',
         },
-        // The tools extensions gave the project agent (pipelines)
+        // The tools extensions gave the project agent (pipelines, dbt Charts)
         ...listProjectToolsets().flatMap((toolset) =>
           toolset.tools.map((info) => ({
             name: info.name,
@@ -1840,16 +1806,6 @@ COMBINED SUMMARY:`,
           name: 'studio_keystore_register_placeholder',
           description:
             'Register a placeholder keystore entry for a required env var',
-          category: 'dbt',
-        },
-        {
-          name: 'studio_charts_validate',
-          description: 'Validate a dbt Charts board',
-          category: 'dbt',
-        },
-        {
-          name: 'studio_charts_refresh_preview',
-          description: 'Reload the open dbt Charts preview',
           category: 'dbt',
         },
       ];

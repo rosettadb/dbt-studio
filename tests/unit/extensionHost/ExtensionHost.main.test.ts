@@ -174,6 +174,35 @@ describe('main extension host', () => {
     });
   });
 
+  it('never switches off a locked extension, whatever was saved', async () => {
+    // Switched off by an earlier Studio version, before it was locked.
+    const earlier = newHost();
+    earlier.registerBuiltin(manifest('dbt'), { activate: jest.fn() });
+    await earlier.start();
+    await earlier.setEnabled('acme.dbt', false);
+
+    const module = { activate: jest.fn(), deactivate: jest.fn() };
+    const host = newHost();
+    host.registerBuiltin(manifest('dbt'), module, { locked: true });
+    await host.start();
+
+    expect(module.activate).toHaveBeenCalledTimes(1);
+    expect(stateOf(host, 'acme.dbt')).toMatchObject({
+      enabled: true,
+      state: 'active',
+      locked: true,
+    });
+
+    await expect(host.setEnabled('acme.dbt', false)).rejects.toThrow(
+      'cannot be switched off',
+    );
+    expect(module.deactivate).not.toHaveBeenCalled();
+    expect(stateOf(host, 'acme.dbt')).toMatchObject({
+      enabled: true,
+      state: 'active',
+    });
+  });
+
   it('waits for a restart when the extension says it cannot switch live', async () => {
     const module = { activate: jest.fn(), deactivate: jest.fn() };
     const host = newHost();
@@ -339,6 +368,26 @@ describe('main extension host', () => {
         state: 'failed',
         enabled: false,
       });
+    });
+
+    it('ignores Chrome DevTools extensions installed in the extensions folder', async () => {
+      const devtoolsFolder = path.join(
+        userData,
+        'extensions',
+        'fmkadmapgofadopljbjfkapdkoienihi',
+      );
+      fs.ensureDirSync(devtoolsFolder);
+      fs.writeJsonSync(path.join(devtoolsFolder, 'manifest.json'), {
+        name: 'React Developer Tools',
+        manifest_version: 3,
+      });
+      const host = newHost();
+
+      await host.start();
+
+      expect(
+        stateOf(host, 'fmkadmapgofadopljbjfkapdkoienihi'),
+      ).toBeUndefined();
     });
 
     it('refuses a package that is not an extension', async () => {

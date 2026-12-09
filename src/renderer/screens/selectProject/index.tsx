@@ -58,7 +58,7 @@ import { icons } from '../../../../assets';
 import { AppLayout } from '../../layouts';
 import { Project } from '../../../types/backend';
 import {
-  DEFAULT_PROJECT_TYPE,
+  defaultNewProjectType,
   defaultTemplateItems,
   projectTypeOf,
 } from '../../../shared/projectTypes';
@@ -165,10 +165,11 @@ const SelectProject: React.FC = () => {
     name: '',
     createTemplateFolders: true,
   });
-  const [newProjectType, setNewProjectType] =
-    React.useState<ProjectType>(DEFAULT_PROJECT_TYPE);
+  const [newProjectType, setNewProjectType] = React.useState<ProjectType>(
+    defaultNewProjectType,
+  );
   const [newProjectInclude, setNewProjectInclude] = React.useState<string[]>(
-    () => defaultTemplateItems(DEFAULT_PROJECT_TYPE),
+    () => defaultTemplateItems(defaultNewProjectType()),
   );
   const [connectionType, setConnectionType] = React.useState<
     'standard' | 'datalake'
@@ -405,8 +406,8 @@ const SelectProject: React.FC = () => {
       toast.success(`Project ${project.name} created successfully!`);
       setIsAddingProject(false);
       setNewProject({ name: '', createTemplateFolders: true });
-      setNewProjectType(DEFAULT_PROJECT_TYPE);
-      setNewProjectInclude(defaultTemplateItems(DEFAULT_PROJECT_TYPE));
+      setNewProjectType(defaultNewProjectType());
+      setNewProjectInclude(defaultTemplateItems(defaultNewProjectType()));
       setSelectedConnection('');
       setConnectionType('standard');
       navigate('/app/dbt-project', { state: projectScreenState });

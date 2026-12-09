@@ -4,6 +4,8 @@ import { AnalyticsPagesService } from '../../../src/extensions/analytics/rendere
 import { ExtensionHostMain } from '../../../src/extensionHost/main/ExtensionHost.main';
 import {
   dashboardCards,
+  navigationItems,
+  screens,
   workspaceTabRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
@@ -19,6 +21,10 @@ jest.mock('remark-gfm', () => () => undefined);
 jest.mock('rehype-raw', () => () => undefined);
 jest.mock('rehype-highlight', () => () => undefined);
 jest.mock('rehype-sanitize', () => () => undefined);
+// The assistant pane has its own tests and does not load under jest as is.
+jest.mock('../../../src/renderer/components/chat', () => ({
+  ChatWindow: () => null,
+}));
 // The markdown text of a page builds on those packages at load.
 jest.mock(
   '../../../src/extensions/analytics/renderer/bi/markdown/MarkdownText',
@@ -68,25 +74,28 @@ describe('Analytics extension', () => {
     });
   });
 
-  it('adds its tab to the SQL Editor and Notebooks screens and its Home card, and takes them back', async () => {
+  it('adds its sidebar entry, screen and Home card, and takes them back', async () => {
     const host = new ExtensionHostRenderer();
     host.registerBuiltin(analyticsManifest, analyticsRenderer);
 
     await host.apply([description('active')]);
 
-    ['sql', 'notebooks'].forEach((screenId) => {
-      const tab = workspaceTabRegistry(screenId).get('analytics');
-      expect(tab).toMatchObject({ label: 'Analytics', order: 100 });
-      // The assistant of the tab is the Analytics one, on the open page
-      expect(tab?.assistant?.('page-1')).toEqual({
-        screenKey: 'analytics',
-        pageId: 'page-1',
-      });
-      expect(tab?.assistant?.(null)).toEqual({
-        screenKey: 'analytics',
-        pageId: undefined,
-      });
+    expect(navigationItems.get('analytics')).toMatchObject({
+      path: '/app/analytics',
+      label: 'Analytics',
+      testId: 'nav-item-analytics',
+      // Right under Notebooks (400), before Object Explorer (500)
+      order: 450,
     });
+    expect(screens.get('analytics')).toMatchObject({
+      paths: ['analytics'],
+      // The top bar shows the AI assistant button on this screen
+      assistant: true,
+    });
+    // Analytics is its own screen now, not a tab of the SQL Editor or
+    // Notebooks screens.
+    expect(workspaceTabRegistry('sql').get('analytics')).toBeUndefined();
+    expect(workspaceTabRegistry('notebooks').get('analytics')).toBeUndefined();
     expect(dashboardCards.get('analytics')).toMatchObject({
       title: 'Analytics',
       category: 'BI & Viz',
@@ -105,12 +114,12 @@ describe('Analytics extension', () => {
 
     await host.apply([description('disabled')]);
 
-    expect(workspaceTabRegistry('sql').get('analytics')).toBeUndefined();
-    expect(workspaceTabRegistry('notebooks').get('analytics')).toBeUndefined();
+    expect(navigationItems.get('analytics')).toBeUndefined();
+    expect(screens.get('analytics')).toBeUndefined();
     expect(dashboardCards.get('analytics')).toBeUndefined();
   });
 
-  it('opens the SQL Editor on the Analytics tab from the Home card', async () => {
+  it('opens the Analytics screen from the Home card', async () => {
     const host = new ExtensionHostRenderer();
     host.registerBuiltin(analyticsManifest, analyticsRenderer);
     await host.apply([description('active')]);
@@ -122,9 +131,7 @@ describe('Analytics extension', () => {
       ?.onSelect?.({ navigate, openSidebar, hasProjects: false });
 
     expect(openSidebar).toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith('/app/sql', {
-      state: { tab: 'analytics' },
-    });
+    expect(navigate).toHaveBeenCalledWith('/app/analytics');
 
     await host.apply([description('disabled')]);
   });
@@ -162,7 +169,7 @@ describe('Analytics extension', () => {
       'agent:analytics:query-results-response',
     ]);
 
-    // The AI agent of the Analytics tab
+    // The AI agent of the Analytics screen
     const base: any = { model: 'm' };
     const context: any = {
       conversationId: 3,

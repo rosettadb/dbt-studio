@@ -51,6 +51,13 @@ export interface ExtensionDescription {
   error?: string;
   /** A restart is needed before the last change fully applies. */
   restartPending?: boolean;
+  /**
+   * Always on: an extension that ships with Studio and that the rest of
+   * Studio relies on (dbt, the Rosetta CLI). It cannot be switched off. Set
+   * by Studio's own list of internal extensions, never by a manifest, so an
+   * installed extension cannot claim it.
+   */
+  locked?: boolean;
 }
 
 export const MANIFEST_FILE = 'package.json';

@@ -4,7 +4,7 @@ import fs from 'fs-extra';
 import {
   extraForAdapter,
   readTargetAdapterType,
-} from '../../../../src/main/utils/dbtChartsAdapters';
+} from '../../../../src/extensions/dbt-charts/main/dbtChartsAdapters';
 
 describe('extraForAdapter', () => {
   it.each([

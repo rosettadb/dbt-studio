@@ -14,7 +14,7 @@ import { AnalyticsPagesService } from './analyticsPages.service';
 import { TOOL_FLAGS } from '../../../extensionApi/studioMain/toolRegistry';
 import { evidenceComponentRef } from './analyticsAgent.prompts';
 import { composeAgentRuntime } from '../../../extensionApi/studioMain/composeAgentRuntime';
-import { createDbtTools } from '../../../extensionApi/studioMain/dbtTools';
+import { createDbtTools } from './dbtTools';
 import { createFilesystemTools } from '../../../extensionApi/studioMain/filesystemTools';
 import { EnrichedConnectionMeta } from '../../../extensionApi/studioMain/agentTypes';
 

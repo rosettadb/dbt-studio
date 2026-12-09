@@ -1,6 +1,10 @@
 import { credentialStore, getCredential } from './mocks';
 import databaseStore from '../../../../src/main/database';
 import ConnectorsService from '../../../../src/main/services/connectors.service';
+import {
+  generateJdbcUrl,
+  generateProfilesYml,
+} from './dbtFiles';
 import { allFixtures, DBT_TYPES, FIXTURES } from './fixtures';
 
 jest.mock('pg', () => {
@@ -96,9 +100,9 @@ describe('no fixture secret leaks into generated files', () => {
     it(`${type} (${label})`, async () => {
       const outputs: string[] = [];
       if (type !== 'ducklake') {
-        outputs.push(await ConnectorsService.generateProfilesYml('proj', conn));
+        outputs.push(await generateProfilesYml('proj', conn));
       }
-      outputs.push(await ConnectorsService.generateJdbcUrl(conn));
+      outputs.push(await generateJdbcUrl(conn));
       expect(outputs.join('\n')).not.toContain('FIXTURE-SECRET');
     });
   });

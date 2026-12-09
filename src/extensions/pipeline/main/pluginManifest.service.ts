@@ -1,6 +1,6 @@
 import fs from 'fs-extra';
 import path from 'path';
-import SettingsService from '../../../extensionApi/studioMain/settingsService';
+import RunnerService from './runner.service';
 import {
   parsePluginManifest,
   type PluginDefinition,
@@ -9,16 +9,16 @@ import {
 let lastLoaded: PluginDefinition[] = [];
 
 /**
- * Reads the plugin manifest that ships with the local runner
- * (<runnerHome>/plugins.json). Without a runner, or with an unreadable
- * manifest, there are no plugins.
+ * Reads the plugin manifest that ships with this app version's local runner
+ * (<runnerHome>/plugins.json), fresh from disk on every call. Without a
+ * runner, or with an unreadable manifest, there are no plugins.
  */
 export async function loadPluginDefinitions(): Promise<PluginDefinition[]> {
   try {
-    const settings = await SettingsService.loadSettings();
-    lastLoaded = settings.runnerHome
+    const runnerHome = await RunnerService.getRunnerHome();
+    lastLoaded = runnerHome
       ? parsePluginManifest(
-          await fs.readJson(path.join(settings.runnerHome, 'plugins.json')),
+          await fs.readJson(path.join(runnerHome, 'plugins.json')),
         )
       : [];
   } catch {

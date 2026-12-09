@@ -10,8 +10,6 @@ import taskManagerService from './taskManager.service';
 import { connectionStorage } from './connectionStorage.service';
 import * as rosettaCloudServices from './rosettaCloud.service';
 import { DuckLakeService } from './duckLake.service';
-import * as lineageService from './lineage.service';
-import * as languageIntelligenceService from './languageIntelligence.service';
 import * as agentService from './agent.service';
 import * as icebergService from './iceberg.service';
 
@@ -28,8 +26,6 @@ export {
   utilsService,
   rosettaCloudServices,
   DuckLakeService,
-  lineageService,
-  languageIntelligenceService,
   agentService,
   icebergService,
 };

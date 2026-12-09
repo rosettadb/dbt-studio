@@ -6,23 +6,16 @@ import {
   LinearProgress,
   Typography,
 } from '@mui/material';
-import { AccountTreeOutlined } from '@mui/icons-material';
 import { toast } from 'react-toastify';
+import type { SetupInstall } from '../../../extensionApi/renderer';
 import { settingsServices } from '../../services';
-import {
-  getInstalledDbtCore,
-  installLatestPackage,
-  installPackageVersion,
-  listDbtCoreVersions,
-} from '../../services/dbtVersions.service';
-import { flowfileInstall } from '../../services/flowfile.service';
 import { InstallResult } from '../../../types/backend';
 import { SettingsStatus } from '../settings/SettingsLayout';
-import { DbtLine } from '../dbtSetup';
 import { PythonMonoIcon } from '../icon/PythonMonoIcon';
-import { DbtMonoIcon } from '../icon/DbtMonoIcon';
 
-type RowKey = 'python' | 'dbt' | 'flowfile';
+// `python` is Studio's own row; the others are the setup items' ids.
+type RowKey = string;
+const PYTHON_ROW: RowKey = 'python';
 
 type RowState = {
   status: 'waiting' | 'installing' | 'done' | 'failed';
@@ -30,22 +23,21 @@ type RowState = {
   path?: string;
   error?: string;
   warning?: string;
-  // What is being installed right now, and how far along (dbt only).
+  // What is being installed right now, and how far along.
   detail?: string;
   progress?: number;
 };
 
 type InstalledItem = { version?: string; path?: string };
 
-const ROW_ICONS: Record<RowKey, React.ReactElement> = {
-  python: <PythonMonoIcon fontSize="small" />,
-  dbt: <DbtMonoIcon fontSize="small" />,
-  flowfile: <AccountTreeOutlined fontSize="small" />,
-};
+const WAITING: RowState = { status: 'waiting' };
 
-const isPythonReadyForDbtV2 = (pythonVersion?: string) => {
+const isPythonNewEnough = (
+  pythonVersion: string | undefined,
+  minMinor: number,
+) => {
   const [major, minor] = (pythonVersion || '').split('.').map(Number);
-  return major > 3 || (major === 3 && minor >= 11);
+  return major > 3 || (major === 3 && minor >= minMinor);
 };
 
 const toInstalledItem = (result: InstallResult): InstalledItem => {
@@ -54,69 +46,72 @@ const toInstalledItem = (result: InstallResult): InstalledItem => {
   return { version: result.version, path: result.path };
 };
 
+/** The install row of a setup item, under the item's id. */
+export type SetupInstallRow = SetupInstall & { key: string };
+
 type Props = {
-  dbtLine: DbtLine;
-  // null when the version list couldn't load: install the line's latest.
-  dbtVersion: string | null;
-  selectedAdapters: string[];
-  includeFlowfile: boolean;
+  /** What the setup items install, in order. */
+  installs: SetupInstallRow[];
+  /** The oldest Python the chosen items need, if any does. */
+  pythonRequirement: { minMinor: number; neededBy: string } | null;
   onRunningChange: (isRunning: boolean) => void;
 };
 
-// Installs Python, dbt and (optionally) Flowfile one after another. Python
-// goes first: switching its version wipes everything that was pip-installed
-// into it. The local runner ships with the app, so it needs no step here.
+// Installs Python and then what the setup items chose (dbt, optionally
+// Flowfile) one after another. Python goes first: switching its version
+// wipes everything that was pip-installed into it. The local runner ships
+// with the app, so it needs no step here.
 export const SetupInstallProgress: React.FC<Props> = ({
-  dbtLine,
-  dbtVersion,
-  selectedAdapters,
-  includeFlowfile,
+  installs,
+  pythonRequirement,
   onRunningChange,
 }) => {
   const installKeys: RowKey[] = [
-    'python',
-    'dbt',
-    ...(includeFlowfile ? (['flowfile'] as RowKey[]) : []),
+    PYTHON_ROW,
+    ...installs.map((install) => install.key),
   ];
-  const adapterPackages =
-    dbtLine === 'v1' ? selectedAdapters.filter((a) => a !== 'dbt-core') : [];
-  const dbtLabel = `dbt ${dbtVersion ?? (dbtLine === 'v1' ? '1.x' : '2.x')}`;
-  const rowLabels: Record<RowKey, string> = {
-    python: 'Python',
-    dbt:
-      dbtLine === 'v1'
-        ? `${dbtLabel} and ${adapterPackages.length} adapters`
-        : `${dbtLabel} with built-in adapters`,
-    flowfile: 'Flowfile',
-  };
+  const installByKey = new Map(
+    installs.map((install) => [install.key, install]),
+  );
+  const rowLabel = (key: RowKey) =>
+    key === PYTHON_ROW ? 'Python' : (installByKey.get(key)?.label ?? key);
+  const rowIcon = (key: RowKey) =>
+    key === PYTHON_ROW ? (
+      <PythonMonoIcon fontSize="small" />
+    ) : (
+      installByKey.get(key)?.icon
+    );
 
-  const [rows, setRows] = React.useState<Record<RowKey, RowState>>({
-    python: { status: 'waiting' },
-    dbt: { status: 'waiting' },
-    flowfile: { status: 'waiting' },
-  });
+  // A row that has not started yet has no entry: it is waiting.
+  const [rowStates, setRows] = React.useState<Record<RowKey, RowState>>({});
+  const rowOf = (key: RowKey): RowState => rowStates[key] ?? WAITING;
   const [isRunning, setIsRunning] = React.useState(false);
 
   const updateRow = (key: RowKey, patch: Partial<RowState>) =>
     setRows((previous) => ({
       ...previous,
-      [key]: { ...previous[key], ...patch },
+      [key]: { ...(previous[key] ?? WAITING), ...patch },
     }));
 
   // The Python row shows only the version, not the path.
   const installPythonStep = async (): Promise<InstalledItem> => {
     const settings = await settingsServices.getSettings();
-    if (dbtLine === 'v2' && !isPythonReadyForDbtV2(settings.pythonVersion)) {
+    if (
+      pythonRequirement &&
+      !isPythonNewEnough(settings.pythonVersion, pythonRequirement.minMinor)
+    ) {
       const { availableVersions } =
         await settingsServices.checkPythonVersions();
       const target = availableVersions.find((v) =>
-        isPythonReadyForDbtV2(v.version),
+        isPythonNewEnough(v.version, pythonRequirement.minMinor),
       );
       if (!target) {
-        throw new Error('No Python 3.11 or newer is available to install.');
+        throw new Error(
+          `No Python 3.${pythonRequirement.minMinor} or newer is available to install.`,
+        );
       }
-      updateRow('python', {
-        detail: `Installing Python ${target.version} for dbt 2.x...`,
+      updateRow(PYTHON_ROW, {
+        detail: `Installing Python ${target.version} for ${pythonRequirement.neededBy}...`,
       });
       const installed = toInstalledItem(
         await settingsServices.installPythonVersion(target.version),
@@ -128,101 +123,14 @@ export const SetupInstallProgress: React.FC<Props> = ({
     return { version: installed.version };
   };
 
-  const installDbtStep = async (): Promise<InstalledItem> => {
-    const settings = await settingsServices.getSettings();
-    if (!settings.pythonPath) {
-      throw new Error('Python is not installed. Retry Python first.');
-    }
-    if (dbtLine === 'v2' && !isPythonReadyForDbtV2(settings.pythonVersion)) {
-      throw new Error(
-        'dbt 2.x needs Python 3.11 or newer. Retry Python first.',
-      );
-    }
-
-    let targetVersion = dbtVersion;
-    if (!targetVersion) {
-      const major = dbtLine === 'v2' ? 2 : 1;
-      const { versions } = await listDbtCoreVersions({ limit: 100 });
-      targetVersion =
-        versions.find(
-          (item) =>
-            item.isLatestStable && Number.parseInt(item.version, 10) === major,
-        )?.version ?? null;
-      if (!targetVersion) {
-        throw new Error(`No stable dbt Core ${major}.x release is available.`);
-      }
-    }
-
-    const total = adapterPackages.length + 1;
-    updateRow('dbt', {
-      detail: `Installing dbt Core ${targetVersion} (1 of ${total})`,
-      progress: 0,
+  const runStep = (key: RowKey): Promise<InstalledItem> => {
+    if (key === PYTHON_ROW) return installPythonStep();
+    const install = installByKey.get(key);
+    if (!install) return Promise.resolve({});
+    return install.run({
+      detail: (detail, progress) => updateRow(key, { detail, progress }),
+      warning: (warning) => updateRow(key, { warning }),
     });
-    // Installs dbt-core for 1.x and dbt-oss for 2.x, and saves dbtPath and
-    // dbtVersion to settings.
-    const dbtResult = await installPackageVersion({
-      pythonPath: settings.pythonPath,
-      packageName: 'dbt-core',
-      version: targetVersion,
-    });
-    if (!dbtResult.ok) {
-      throw new Error(dbtResult.error || 'dbt Core installation failed.');
-    }
-
-    const failedAdapters: string[] = [];
-    // eslint-disable-next-line no-restricted-syntax
-    for (const [index, packageName] of adapterPackages.entries()) {
-      updateRow('dbt', {
-        detail: `Installing ${packageName} (${index + 2} of ${total})`,
-        progress: ((index + 1) / total) * 100,
-      });
-      // eslint-disable-next-line no-await-in-loop
-      const result = await installLatestPackage({
-        pythonPath: settings.pythonPath,
-        packageName,
-      });
-      if (!result.ok) failedAdapters.push(packageName);
-    }
-
-    // The newest adapters can make pip move dbt-core to another version.
-    // Report it, and keep the saved dbt version truthful.
-    let { installedVersion } = dbtResult;
-    if (adapterPackages.length > 0) {
-      const installedDbt = await getInstalledDbtCore();
-      if (installedDbt.version && installedDbt.version !== installedVersion) {
-        installedVersion = installedDbt.version;
-        const latestSettings = await settingsServices.getSettings();
-        await settingsServices.updateSettings({
-          ...latestSettings,
-          dbtVersion: installedVersion,
-        });
-        updateRow('dbt', {
-          warning: `An adapter changed dbt to ${installedVersion}.`,
-        });
-      }
-    }
-
-    if (failedAdapters.length > 0) {
-      throw new Error(
-        `dbt Core installed, but these adapters failed: ${failedAdapters.join(', ')}`,
-      );
-    }
-    return { version: installedVersion, path: dbtResult.dbtPath };
-  };
-
-  const installFlowfileStep = async (): Promise<InstalledItem> => {
-    const result = await flowfileInstall();
-    if (!result.ok) {
-      throw new Error(result.error || 'Flowfile installation failed.');
-    }
-    const settings = await settingsServices.getSettings();
-    return { version: settings.flowfileVersion };
-  };
-
-  const installSteps: Record<RowKey, () => Promise<InstalledItem>> = {
-    python: installPythonStep,
-    dbt: installDbtStep,
-    flowfile: installFlowfileStep,
   };
 
   const runRows = async (keys: RowKey[]) => {
@@ -239,7 +147,7 @@ export const SetupInstallProgress: React.FC<Props> = ({
       });
       try {
         // eslint-disable-next-line no-await-in-loop
-        const installed = await installSteps[key]();
+        const installed = await runStep(key);
         updateRow(key, { status: 'done', detail: undefined, ...installed });
       } catch (error) {
         updateRow(key, {
@@ -259,7 +167,7 @@ export const SetupInstallProgress: React.FC<Props> = ({
   }, []);
 
   const renderStatus = (key: RowKey) => {
-    const row = rows[key];
+    const row = rowOf(key);
     if (row.status === 'installing') {
       return (
         <Box
@@ -304,7 +212,7 @@ export const SetupInstallProgress: React.FC<Props> = ({
   };
 
   const renderRowDetail = (key: RowKey) => {
-    const row = rows[key];
+    const row = rowOf(key);
     if (row.status === 'installing' && row.detail) {
       return (
         <>
@@ -368,7 +276,9 @@ export const SetupInstallProgress: React.FC<Props> = ({
     return null;
   };
 
-  const hasFailedRow = installKeys.some((key) => rows[key].status === 'failed');
+  const hasFailedRow = installKeys.some(
+    (key) => rowOf(key).status === 'failed',
+  );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -395,10 +305,10 @@ export const SetupInstallProgress: React.FC<Props> = ({
               color: 'text.secondary',
             }}
           >
-            {ROW_ICONS[key]}
+            {rowIcon(key)}
             <Box sx={{ flex: 1, minWidth: 0, color: 'text.primary' }}>
               <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
-                {rowLabels[key]}
+                {rowLabel(key)}
               </Typography>
               {renderRowDetail(key)}
             </Box>

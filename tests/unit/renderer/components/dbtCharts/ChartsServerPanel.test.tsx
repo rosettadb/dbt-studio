@@ -4,7 +4,7 @@ import type { Project } from '../../../../../src/types/backend';
 import type {
   ChartsServerLogEvent,
   ChartsServerStatus,
-} from '../../../../../src/shared/dbtCharts';
+} from '../../../../../src/extensions/dbt-charts/shared/dbtCharts';
 
 const statusFor: Record<string, ChartsServerStatus> = {};
 const logFor: Record<string, string[]> = {};
@@ -23,7 +23,7 @@ let statusReply: ((projectPath: string) => Promise<ChartsServerStatus>) | null =
 let logReply: ((projectPath: string) => Promise<string[]>) | null = null;
 const logReads: string[] = [];
 
-jest.mock('../../../../../src/renderer/services/dbtCharts.service', () => ({
+jest.mock('../../../../../src/extensions/dbt-charts/renderer/dbtCharts.service', () => ({
   getChartsServerStatus: (projectPath: string) =>
     statusReply
       ? statusReply(projectPath)
@@ -55,7 +55,7 @@ jest.mock('../../../../../src/renderer/hooks', () => ({
 }));
 
 jest.mock(
-  '../../../../../src/renderer/controllers/dbtCharts.controller',
+  '../../../../../src/extensions/dbt-charts/renderer/dbtCharts.controller',
   () => ({
     chartsErrorMessage: (error: unknown) => String(error),
   }),
@@ -67,9 +67,9 @@ jest.mock('react-toastify', () => ({ toast: { error: jest.fn() } }));
 import {
   chartsServerPanel,
   isChartsServerTabVisible,
-} from '../../../../../src/renderer/components/dbtCharts/ChartsServerPanel';
+} from '../../../../../src/extensions/dbt-charts/renderer/ChartsServerPanel';
 // eslint-disable-next-line import/first
-import { requestChartsServerPanelFocus } from '../../../../../src/renderer/components/dbtCharts/chartsServerStore';
+import { requestChartsServerPanelFocus } from '../../../../../src/extensions/dbt-charts/renderer/chartsServerStore';
 
 const projectAt = (path: string) =>
   ({ id: path, name: 'shop', path }) as Project;

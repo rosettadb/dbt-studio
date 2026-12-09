@@ -3,6 +3,7 @@ import path from 'path';
 import { resolveHtmlPath } from '../../utils/setupHelpers';
 import { createWindowStateKeeper } from '../../utils/windowState';
 import MenuBuilder from './menu';
+import { nextZoomLevel, zoomActionFor } from '../../utils/windowZoom';
 
 const mainWindowState = createWindowStateKeeper('main-window-state');
 
@@ -49,6 +50,16 @@ export const createMainWindow = (
     new MenuBuilder(mainWindow).buildMenu();
   } else {
     Menu.setApplicationMenu(null);
+    // With no menu there are no zoom shortcuts, so Ctrl +/-/0 zoom here,
+    // the same steps as the macOS View menu
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      const zoomAction = zoomActionFor(input);
+      if (!zoomAction) return;
+      event.preventDefault();
+      mainWindow.webContents.setZoomLevel(
+        nextZoomLevel(mainWindow.webContents.getZoomLevel(), zoomAction),
+      );
+    });
   }
 
   const studioUrl = new URL(resolveHtmlPath('index.html', 'app'));

@@ -31,3 +31,15 @@ if (!(global as any).structuredClone) {
 
 (global as any).fetch = jest.fn();
 process.env.NODE_ENV = 'test';
+
+// dbt projects are a project type of the dbt extension, which ships with
+// Studio and is always on. Tests of Studio's own screens and services see
+// it the way the running app does. Each test file gets its own registry.
+// A test that starts the dbt extension itself first takes this one out with
+// `global.removeDbtProjectType()`, since the extension adds it.
+// eslint-disable-next-line import/first, import/order
+import { registerProjectType } from '../../../src/shared/projectTypes';
+// eslint-disable-next-line import/first, import/order
+import { dbtProjectType } from '../../../src/extensions/dbt/shared/dbtProjectType';
+
+(global as any).removeDbtProjectType = registerProjectType(dbtProjectType);

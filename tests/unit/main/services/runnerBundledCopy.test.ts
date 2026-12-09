@@ -83,62 +83,61 @@ describe('RunnerService.copyBundledRunnerToUserData', () => {
     await addInstalledRunner('1.7.6');
     await addInstalledRunner('1.7.2');
     await addInstalledRunner('1.7.6-backup');
-    loadSettings.mockResolvedValue({
-      runnerVersion: '1.7.6',
-      runnerPath: path.join(runnerRoot, '1.7.6', binaryName),
-    });
 
     await RunnerService.copyBundledRunnerToUserData();
 
     const copiedBinary = path.join(runnerRoot, '1.7.7', binaryName);
     expect(await fs.readFile(copiedBinary, 'utf8')).toBe('new runner');
-    expect(saveSettings).toHaveBeenCalledWith({
-      runnerVersion: '1.7.7',
-      runnerPath: copiedBinary,
-      runnerHome: path.join(runnerRoot, '1.7.7', 'plugins-home'),
-    });
+    expect(saveSettings).not.toHaveBeenCalled();
     expect(await installedRunnerFolders()).toEqual(['1.7.7']);
   });
 
-  it('does nothing when the runner for this app version is already in place', async () => {
+  it('does nothing when this app version already has the same runner', async () => {
     await addBundledRunner();
-    await addInstalledRunner('1.7.7');
+    await addBundledRunner(path.join(runnerRoot, '1.7.7'));
     await addInstalledRunner('1.7.2');
-    loadSettings.mockResolvedValue({
-      runnerVersion: '1.7.7',
-      runnerPath: path.join(runnerRoot, '1.7.7', binaryName),
-    });
-
-    await RunnerService.copyBundledRunnerToUserData();
-
-    expect(saveSettings).not.toHaveBeenCalled();
-    expect(
-      await fs.readFile(path.join(runnerRoot, '1.7.7', binaryName), 'utf8'),
-    ).toBe('old runner');
-    expect(await installedRunnerFolders()).toEqual(['1.7.2', '1.7.7']);
-  });
-
-  it('copies again when settings point at this version but the files are gone', async () => {
-    await addBundledRunner();
-    loadSettings.mockResolvedValue({
-      runnerVersion: '1.7.7',
-      runnerPath: path.join(runnerRoot, '1.7.7', binaryName),
-    });
 
     await RunnerService.copyBundledRunnerToUserData();
 
     expect(
       await fs.readFile(path.join(runnerRoot, '1.7.7', binaryName), 'utf8'),
     ).toBe('new runner');
-    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(await installedRunnerFolders()).toEqual(['1.7.2', '1.7.7']);
+  });
+
+  it('replaces a different runner already in this app version folder', async () => {
+    // e.g. npm start of the same version copied an older dev runner there.
+    await addBundledRunner();
+    await addInstalledRunner('1.7.7');
+    await fs.outputJson(
+      path.join(runnerRoot, '1.7.7', 'plugins-home', 'plugins.json'),
+      { old: true },
+    );
+
+    await RunnerService.copyBundledRunnerToUserData();
+
+    expect(
+      await fs.readFile(path.join(runnerRoot, '1.7.7', binaryName), 'utf8'),
+    ).toBe('new runner');
+    expect(
+      await fs.readJson(
+        path.join(runnerRoot, '1.7.7', 'plugins-home', 'plugins.json'),
+      ),
+    ).toEqual({});
+  });
+
+  it('copies again when the files for this app version are gone', async () => {
+    await addBundledRunner();
+
+    await RunnerService.copyBundledRunnerToUserData();
+
+    expect(
+      await fs.readFile(path.join(runnerRoot, '1.7.7', binaryName), 'utf8'),
+    ).toBe('new runner');
   });
 
   it('leaves no runner behind when a copy fails halfway, so the next start copies again', async () => {
     await addBundledRunner();
-    loadSettings.mockResolvedValue({
-      runnerVersion: '1.7.7',
-      runnerPath: path.join(runnerRoot, '1.7.7', binaryName),
-    });
     // The first copy writes the binary, then fails before the plugins.
     const copySpy = jest.spyOn(fs, 'copy').mockImplementationOnce((async (
       _source: string,
@@ -153,7 +152,6 @@ describe('RunnerService.copyBundledRunnerToUserData', () => {
       'disk full',
     );
     expect(await fs.pathExists(copiedBinary)).toBe(false);
-    expect(saveSettings).not.toHaveBeenCalled();
 
     await RunnerService.copyBundledRunnerToUserData();
     copySpy.mockRestore();
@@ -164,11 +162,10 @@ describe('RunnerService.copyBundledRunnerToUserData', () => {
         path.join(runnerRoot, '1.7.7', 'plugins-home', 'plugins.json'),
       ),
     ).toBe(true);
-    expect(saveSettings).toHaveBeenCalledTimes(1);
     expect(await installedRunnerFolders()).toEqual(['1.7.7']);
   });
 
-  it('keeps the saved runner when the app has no bundled runner', async () => {
+  it('copies nothing when the app has no bundled runner', async () => {
     await addInstalledRunner('1.7.6');
 
     await RunnerService.copyBundledRunnerToUserData();
@@ -181,16 +178,97 @@ describe('RunnerService.copyBundledRunnerToUserData', () => {
   it('under npm start, sets up the runner a developer copied into the project', async () => {
     setIsPackaged(false);
     await addBundledRunner(path.join(projectDir, 'resources', 'runner'));
-    loadSettings.mockResolvedValue({});
 
     await RunnerService.copyBundledRunnerToUserData();
 
     const copiedBinary = path.join(runnerRoot, '1.7.7', binaryName);
     expect(await fs.readFile(copiedBinary, 'utf8')).toBe('new runner');
-    expect(saveSettings).toHaveBeenCalledWith({
-      runnerVersion: '1.7.7',
-      runnerPath: copiedBinary,
-      runnerHome: path.join(runnerRoot, '1.7.7', 'plugins-home'),
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  describe('under npm start, when this version already has a runner', () => {
+    const originalCopyDevRunner = process.env.ROSETTA_COPY_DEV_RUNNER;
+
+    beforeEach(async () => {
+      setIsPackaged(false);
+      await addBundledRunner(path.join(projectDir, 'resources', 'runner'));
+      // The installed app's runner, and another version's folder.
+      await addInstalledRunner('1.7.7');
+      await addInstalledRunner('1.7.6');
     });
+
+    afterEach(() => {
+      if (originalCopyDevRunner === undefined) {
+        delete process.env.ROSETTA_COPY_DEV_RUNNER;
+      } else {
+        process.env.ROSETTA_COPY_DEV_RUNNER = originalCopyDevRunner;
+      }
+    });
+
+    it('keeps it and copies nothing by default', async () => {
+      delete process.env.ROSETTA_COPY_DEV_RUNNER;
+
+      await RunnerService.copyBundledRunnerToUserData();
+
+      expect(
+        await fs.readFile(path.join(runnerRoot, '1.7.7', binaryName), 'utf8'),
+      ).toBe('old runner');
+      expect(await installedRunnerFolders()).toEqual(['1.7.6', '1.7.7']);
+    });
+
+    it('copies the project runner over it with ROSETTA_COPY_DEV_RUNNER=1', async () => {
+      process.env.ROSETTA_COPY_DEV_RUNNER = '1';
+
+      await RunnerService.copyBundledRunnerToUserData();
+
+      expect(
+        await fs.readFile(path.join(runnerRoot, '1.7.7', binaryName), 'utf8'),
+      ).toBe('new runner');
+      expect(await installedRunnerFolders()).toEqual(['1.7.7']);
+    });
+  });
+});
+
+describe('RunnerService runner location', () => {
+  let userDataPath: string;
+  const installDir = () => path.join(userDataPath, 'runner', '1.7.7');
+
+  beforeEach(async () => {
+    userDataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'runner-where-'));
+    (app.getPath as jest.Mock).mockReturnValue(userDataPath);
+    (app.getVersion as jest.Mock).mockReturnValue('1.7.7');
+    loadSettings.mockReset();
+  });
+
+  afterEach(async () => {
+    await fs.remove(userDataPath);
+  });
+
+  it('is worked out from the app version, never from settings', async () => {
+    loadSettings.mockResolvedValue({
+      runnerPath: '/old/runner',
+      runnerHome: '/old/plugins-home',
+      runnerVersion: '1.7.6',
+    });
+    expect(RunnerService.getRunnerBinaryPath()).toBe(
+      path.join(installDir(), binaryName),
+    );
+    expect(await RunnerService.getRunnerHome()).toBeNull();
+    expect(await RunnerService.getRunnerInfo()).toBeNull();
+
+    await fs.outputFile(path.join(installDir(), binaryName), 'runner');
+    await fs.outputJson(
+      path.join(installDir(), 'plugins-home', 'plugins.json'),
+      [],
+    );
+
+    expect(await RunnerService.getRunnerHome()).toBe(
+      path.join(installDir(), 'plugins-home'),
+    );
+    expect(await RunnerService.getRunnerInfo()).toEqual({
+      path: path.join(installDir(), binaryName),
+      version: '1.7.7',
+    });
+    expect(loadSettings).not.toHaveBeenCalled();
   });
 });

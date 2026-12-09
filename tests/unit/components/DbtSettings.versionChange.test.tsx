@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import { toast } from 'react-toastify';
-import { DbtSettings } from '../../../src/renderer/components/settings/DbtSettings';
+import { DbtSettings } from '../../../src/extensions/dbt/renderer/settings/DbtSettings';
 import type { TaskRecord } from '../../../src/types/ipc';
 
 // Each test renders the whole dbt settings page, which can take several
@@ -36,18 +36,24 @@ jest.mock('rehype-raw', () => jest.fn());
 jest.mock('rehype-highlight', () => jest.fn());
 jest.mock('rehype-sanitize', () => jest.fn());
 
+// The page's own calls to the dbt extension's main half.
+jest.mock(
+  '../../../src/extensions/dbt/renderer/runtime/dbtVersions.controller',
+  () => ({
+    useListDbtCoreVersions: () => listVersions,
+    useGetInstalledDbtCore: () => jest.fn(),
+    useGetInstalledPackages: () => getInstalledPackages,
+    useInstallPackageVersion: () => installPackageVersion,
+    useInstallLatestPackage: () => installLatestPackage,
+    useUninstallPackage: () => jest.fn(),
+    useListPackageVersions: () => listPackageVersions,
+    usePlanDbtVersionChange: () => planVersionChange,
+    useInstallDbtVersionChange: () => installVersionChange,
+    useCheckCurrentProjectCompatibility: () => jest.fn(),
+    useGetActiveAdapterCapabilities: () => getActiveAdapterCapabilities,
+  }),
+);
 jest.mock('../../../src/renderer/controllers', () => ({
-  useListDbtCoreVersions: () => listVersions,
-  useGetInstalledDbtCore: () => jest.fn(),
-  useGetInstalledPackages: () => getInstalledPackages,
-  useInstallPackageVersion: () => installPackageVersion,
-  useInstallLatestPackage: () => installLatestPackage,
-  useUninstallPackage: () => jest.fn(),
-  useListPackageVersions: () => listPackageVersions,
-  usePlanDbtVersionChange: () => planVersionChange,
-  useInstallDbtVersionChange: () => installVersionChange,
-  useCheckCurrentProjectCompatibility: () => jest.fn(),
-  useGetActiveAdapterCapabilities: () => getActiveAdapterCapabilities,
   useInstallPython: () => ({ mutateAsync: installPython }),
 }));
 

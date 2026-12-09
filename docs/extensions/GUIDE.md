@@ -2,7 +2,7 @@
 
 An extension adds to Studio without changing Studio's code: a sidebar item, a screen, components inside existing screens, file handlers, bottom panels, commands, settings pages, backend handlers, a database connection, the AI agent of a screen, tools for the project agent.
 
-This guide covers what the extension system supports. Studio's own SQL Editor, Analytics, Notebooks and Pipelines are extensions built with exactly this API; section 7 says where to find a real example of each point. What is planned and not built yet is in `PLAN.md`.
+This guide covers what the extension system supports. Studio's own SQL Editor, Analytics, Notebooks, Pipelines, dbt, dbt Charts and the Rosetta CLI are extensions built with exactly this API; section 7 says where to find a real example of each point. What is planned and not built yet is in `PLAN.md`.
 
 A complete working example is in [`examples/hello`](examples/hello). [`examples/clickhouse`](examples/clickhouse) adds a database connection.
 
@@ -63,6 +63,7 @@ Other fields are ignored, so the file can also hold your build scripts and depen
 
 - **Install from folder** / **Install from file** (`.zip` of the folder). Studio shows the name and asks for confirmation.
 - The switch enables or disables an extension. This applies immediately, unless the manifest says `requiresRestart`.
+- dbt and the Rosetta CLI are always on: their switch is shown switched on and greyed out, because the rest of Studio relies on them. Only an extension that ships with Studio can be one of these (it is decided in Studio's list of internal extensions, not in a manifest).
 - The bin icon uninstalls.
 - Replacing an extension that already ran in this session shows **Restart to apply**: code that is already loaded cannot be unloaded.
 
@@ -88,7 +89,13 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.fileViews.add(view)` | A handler for a kind of file in the project editor |
 | `api.panels.add(panel)` | A tab in the bottom panel of the project screen |
 | `api.fileTree.addRowAction(action)` / `api.fileTree.addHoverPreview(preview)` | A button on matching rows of the project file tree, and what shows when the pointer rests on a row |
-| `api.projectMenu.addItem(item)` | An entry in the run menu of the project screen's top bar |
+| `api.fileTree.addIcon(icon)` | The icon of matching files in the project file tree |
+| `api.statusBar.addItem(item)` | An entry at the right end of the status bar |
+| `api.console.addCommand(command)` | A tool the user can run by name from the CONSOLE panel of the project screen |
+| `api.projectTypes.register(definition, ui)` | A kind of project and its icon (section 6.5) |
+| `api.setup.addItem(item)` | Questions and an install row in the first-run setup wizard |
+| `api.projectMenu.addItem(item)` | An entry in the dropdown of the project's Run button, in the top bar |
+| `api.projectMenu.addGroup(group)` | Several such entries that share state, from one component |
 | `api.editor.addAction(action)` | A button in the bar above the code editor, next to the file's breadcrumb |
 | `api.monaco` | The Monaco namespace all editors share: languages, autocomplete, formatting, hover |
 | `api.files.onWillSave / onDidSave / onDidOpen / onDidClose` | Hooks before and after a file is saved, and when it is opened or closed |
@@ -210,7 +217,7 @@ navigate('/app/select-project', {
 
 The list shows `message`, and the project that is picked or created opens and runs the command (registered with `api.commands.add`, `hidden: true` if it should not be in the palette).
 
-**A tab in a connection screen.** The SQL Editor and Notebooks screens (`STUDIO_WORKSPACES.sql`, `STUDIO_WORKSPACES.notebooks`) take tabs from other extensions (Analytics adds one to each): an entry in the screen's side panel tabs, what the side panel shows, and what the main area shows while the tab is selected.
+**A tab in a connection screen.** The SQL Editor and Notebooks screens (`STUDIO_WORKSPACES.sql`, `STUDIO_WORKSPACES.notebooks`) take tabs from other extensions: an entry in the screen's side panel tabs, what the side panel shows, and what the main area shows while the tab is selected.
 
 ```js
 api.workspaceTabs.add(STUDIO_WORKSPACES.sql, {
@@ -234,13 +241,15 @@ Decides which component shows an open file in the project editor.
 api.fileViews.add({
   id: 'my-csv',
   priority: 10,                              // higher wins; Studio's default views use 0
-  matches: (tab) => tab.path.endsWith('.csv'),
+  matches: (tab, { project }) => tab.path.endsWith('.csv'),
   Component: CsvView,                        // receives { tab, project, ...props }
   props: { compact: true },                  // your own props, passed through
 });
 ```
 
-`matches` gets the tab (`path`, `content`, `isModified`, ...). The first matching view by priority wins; the code editor is the fallback. The same component can be registered more than once with different `props`.
+`matches` gets the tab (`path`, `content`, `isModified`, ...) and the project the file is open in, so a view can take a kind of file only in its own kind of project. The first matching view by priority wins; the code editor is the fallback, so a file no view takes is shown as plain text. While an extension is off its views are gone and its files go to whichever view is next.
+
+A view that is "the code editor, plus something" renders `EditorTabs` (from `@rosetta/studio-api`) with its additions: `sqlLanguage` (the Monaco language of `.sql` files), `onExecuteQuery` / `onExecuteCte` (which switch on the Execute code lenses) and `extraActions` (buttons above the editor). The dbt extension's view of `.sql` files in dbt projects is built this way: `matches: (tab, { project }) => tab.path.endsWith('.sql') && projectTypeOf(project).capabilities.dbt`, with Jinja SQL, the lenses that run the compiled model, and the model's run menu (`src/extensions/dbt/renderer/run/DbtSqlFileView.tsx`). In a project without dbt the same file is plain SQL in the plain editor. The same component can be registered more than once with different `props`.
 
 ### 4.5 File tree rows and the project run menu
 
@@ -270,7 +279,56 @@ api.projectMenu.addItem({
 });
 ```
 
-A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed). The run menu is the dropdown of the Run button in the top bar of the project screen: picking an entry makes it what the Run button runs, and `onSelect` is called when the user then presses Run. Today extension entries are listed for dbt projects.
+```js
+api.fileTree.addIcon({
+  id: 'my-job-icon',
+  when: (row) => !row.isFolder && row.name.endsWith('.job.yml'),
+  Component: JobIcon,       // same props; render the icon with fontSize="inherit"
+});
+```
+
+The first icon whose `when` accepts a file replaces the one Studio picks from the file name. Folders keep theirs.
+
+A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed).
+
+**The dropdown of the project's Run button.** On the project screen the Run button of the top bar has a dropdown: picking an entry makes it what the Run button runs (Studio remembers the pick per project), and `onSelect` is called when the user then presses Run. Everything in it comes from extensions, followed by the user's own commands; Studio itself adds none and does not know which extension added what.
+
+More an entry can say:
+
+- `when: (project) => boolean` is which projects get it; without it, every project. Decide it from the project yourself (`projectTypeOf(project).capabilities`, for example).
+- `order` is its position among the entries and groups of all extensions, lowest first. The Rosetta layers use -300 to -100, the dbt commands 0, "Run Pipeline" 100 and 200.
+- `isDefault: true` makes it what the Run button runs until the user picks something else. The first one in the dropdown that says so wins; without any, the first entry.
+- `useIsBusy` is a React hook that returns true while what the entry started is still running. The Run button shows progress meanwhile, and the other entries wait.
+- `command: { id, label }` also offers the entry in the command palette while it can be run.
+
+`src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` uses all of these but `isDefault`.
+
+**Entries that share state** (several commands on one runner, with one dialog) come from a group: a component that is mounted while a matching project is open, calls `children` with its options on every render, and renders what that returns next to its own dialogs. It draws no button.
+
+```jsx
+const JobOptions = ({ project, children }) => {
+  const { start, cancel, isRunning } = useJobs(project);
+  return children([
+    {
+      id: 'my-jobs.run-all',
+      label: 'Run all jobs',
+      run: start,
+      stop: cancel,           // optional: the Run button is Stop while isRunning
+      isRunning,
+      isDefault: true,
+    },
+  ]);
+};
+
+api.projectMenu.addGroup({
+  id: 'my-jobs',
+  order: 300,
+  when: (project) => projectTypeOf(project).id === 'jobs',
+  Component: JobOptions,
+});
+```
+
+An option can also say `disabled`, `tooltip`, `subTitle`, `icon`, `dividerBefore`, and `independent: true` for something that runs apart from the rest (a server that stays up): it neither waits for the others nor makes them wait. `src/extensions/dbt/renderer/run/ProjectDbtRunOptions.tsx` is the dbt commands.
 
 To open a dialog from a row button or a menu entry, keep the "what should be open" state in a small store of your own and render the dialog from a contribution to `STUDIO_SLOTS.projectOverlays`.
 
@@ -354,6 +412,61 @@ api.settings.addPage({
 });
 ```
 
+**A status bar entry** (a tool's version, for example):
+
+```js
+api.statusBar.addItem({
+  id: 'my-tool',
+  order: 450,               // Studio's own: dbt 100, Python 200, DuckDB 300, Rosetta 400, Flowfile 500
+  Component: MyToolStatus,  // renders <StatusBarValue icon label value tooltip />, or null to show nothing
+});
+```
+
+`StatusBarValue` and `STATUS_BAR_FONT_SIZE` come from `@rosetta/studio-api`. An entry that renders nothing leaves no separator behind.
+
+**A command in the CONSOLE panel.** The panel runs only the commands it knows: `git` and `python` (Studio's own) and those extensions add.
+
+```js
+api.console.addCommand({
+  id: 'mytool',                // what the typed line starts with
+  order: 300,                  // rosetta 100, dbt 200
+  resolve: (typed, { project, settings }) =>
+    `cd "${project.path}" && ${typed.replace('mytool', '"/path/to/mytool"')}`,
+});
+```
+
+`resolve` returns the command line that is actually run: the tool's real path in place of its name, in the folder it must run in.
+
+**A settings page in an existing group.** `order` places a page among the built-in pages of its `category` (in "Plugins": dbt 100, Python 200, Rosetta CLI 300, DuckDB 400, Flowfile 500). A page without an order comes after them.
+
+**The first-run setup wizard.** An item is a few questions and what is then installed for the answers:
+
+```js
+api.setup.addItem({
+  id: 'my-tool',                       // also the key of its install row
+  order: 300,                          // dbt 100, Studio's optional tools 500
+  initialState: { version: null },
+  load: (setState) => { /* fetch the versions to offer, then setState(...) */ },
+  choices: [{
+    id: 'my-tool-version',
+    title: (state) => 'Which version of My Tool?',
+    doneTitle: 'My Tool',
+    summary: (state) => state.version ?? 'Latest',
+    Component: VersionChoice,          // receives { state, setState, onDone }
+  }],
+  install: (state) => ({
+    label: `My Tool ${state.version ?? ''}`,
+    icon: <MyToolIcon fontSize="small" />,
+    run: async (report) => { report.detail('Downloading...', 40); /* ... */ return { version: '1.2.0' }; },
+  }),
+  pythonRequirement: (state) => null,  // or { minMinor: 11, neededBy: 'My Tool' }
+});
+```
+
+The questions of all items are asked one after another; a component calls `onDone()` when an answer is picked (`onDone({ resetFollowing: true })` when the answer changes what the later questions are about), or sets `continueButton: true` to get a Continue button. Studio installs Python first (new enough for every `pythonRequirement`), then each item's row in order; a row that throws shows as failed with Retry. `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` is the example.
+
+**The Python autocomplete.** A tool with its own Python API adds to every Python editor with `registerPythonCompletionContributor` (from `@rosetta/studio-api`): `itemsAt(position)` returns the items of a position the tool owns (inside `dbt.ref('`), or null; `codeSnippets(range)` returns snippets for ordinary code. It returns a disposable; push it onto `api.subscriptions`.
+
 ### 4.8 A database connection
 
 A database has two parts, one in each half, with the same `descriptor` in both.
@@ -389,17 +502,55 @@ api.connections.register({
 
 The form saves with Studio's own hooks from `@rosetta/studio-api`: `useConfigureConnection` (new), `useUpdateConnection` (edit), `useTestConnection`, `useGetConnections` and `useConnectionNameValidation` for the name, and `ConnectionHeader` for the title bar with Save and Close. The saved object must have `type` (your descriptor's type) and `name`.
 
-In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `capabilities.nativeExport`.
+In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `capabilities.nativeExport`, `capabilities.dbt` (below).
 
 From then on the database has a tile on the add-connection screen, can be saved, tested and edited, is listed with its icon, runs statements in the SQL Editor and Notebooks, and shows its tables in the Data tree. Studio's own twelve databases are registered through the same call.
+
+**dbt projects on your database.** A database works for the SQL Editor, Notebooks and Analytics without anything more. To also let dbt projects use it, the main half declares how, as a block under the dbt extension's id, and both halves say so in the descriptor:
+
+```js
+const descriptor = { type: 'clickhouse', displayName: 'ClickHouse', capabilities: { dbt: true } };
+
+api.connections.register({
+  descriptor, validate, test, query, extractSchema,
+  integrations: {
+    'rosetta.dbt': {
+      adapterType: 'clickhouse',            // `type:` in profiles.yml
+      adapterPackage: 'dbt-clickhouse',     // the adapter's Python package, for dbt on Python
+      toProfileOutput: (conn, refs) => ({   // the `outputs.dev` object of profiles.yml
+        type: 'clickhouse',
+        host: conn.host,
+        port: Number(conn.port),
+        user: refs.env('user'),             // {{ env_var("db-user-<connection name>") }}
+        password: refs.env('password'),     // never the value itself
+        schema: conn.database,
+        threads: 4,
+      }),
+      fromProfileOutput: (output) => ({ host: output.host, database: output.schema }),   // optional
+    },
+    'rosetta.rosetta-cli': {                // optional: the JDBC URL for the Rosetta CLI
+      toJdbcUrl: (conn, refs) => `jdbc:clickhouse://${conn.host}:${conn.port}/${conn.database}`,
+    },
+  },
+});
+```
+
+- The block is a declaration. The driver does not call the dbt extension, has no dependency on it, and works the same when dbt is not running: then only the dbt features are missing.
+- With it the database has the "dbt" mark on the add-connection screen, dbt projects accept it, Studio writes the project's `profiles.yml` from `toProfileOutput`, updates it when the connection is edited (leaving the user's `threads`), and reads it back with `fromProfileOutput` when a dbt project is cloned or imported.
+- Secrets never go into the file. `refs.env(field)` writes a reference to the environment variable `db-<field>-<connection name>`, which Studio sets before a dbt command runs: `user`, `password` and `token` from the keystore (the descriptor's `secrets`), and every field the UI half lists in `ui.envFields` (with `ui.envFieldValue(conn, field)` for a derived value). `refs.envInt(field)` is the same cast to an integer.
+- `adapterPackage` is listed with Studio's own adapters in Settings → dbt™ Core, where the user installs it. It must be a plain PyPI project name.
+- The two dbt engines differ here. On Python (`v1`) the database can be used once that package is installed. The Rust engine (`v2`) has a fixed set of built-in adapters, so the database can be used there only if `adapterType` is one of them; otherwise Studio says so before a command runs. An extension, or the driver itself, asks with `getExports('rosetta.dbt')?.getConnectionSupport('clickhouse')`: `{ declared, usable, adapterType, adapterPackage, installedPackageVersion, notes }` (section 6.4).
+- The descriptor and the block must agree: `capabilities.dbt: true` without a block, or a block without it, is refused when the extension starts, with the reason. The UI half has no access to the block, so it relies on the descriptor.
+- Without `rosetta.rosetta-cli` the project's `rosetta/main.conf` gets an entry with an empty URL, and the Rosetta layers cannot be generated for that database.
+
+The types are `DbtConnectionSupport` in `src/extensionApi/dbt.ts` and `RosettaConnectionSupport` in `src/extensionApi/rosettaCli.ts`.
 
 Limits today:
 
 - A type that already exists (a built-in one, or another extension's) is refused, and the extension fails to start with that message.
-- dbt projects cannot use a database added by an extension.
 - Connections saved for it stay in the list when the extension is disabled or removed; they cannot be used until it is back.
 
-`examples/clickhouse` is a complete adapter in two plain files, with no dependencies (it talks to ClickHouse over HTTP).
+`examples/clickhouse` is a complete adapter in two plain files, with no dependencies (it talks to ClickHouse over HTTP). It declares dbt support, so dbt projects can use a ClickHouse connection.
 
 ## 5. Libraries Studio shares with the UI half
 
@@ -483,7 +634,12 @@ exports.deactivate = () => { /* stop what you started outside api */ };
 | `api.connections.register(connection)` | Adds a database Studio can connect to (section 4.8) |
 | `api.connections.onWillDelete(listener)` | Runs before a connection is deleted. Studio waits for it; a listener that throws stops the deletion and the user sees the message. A DuckLake instance comes as `ducklake-<id>`. |
 | `api.agents.add(screenKey, factory, options?)` | The AI agent of a screen (section 6.1) |
+| `api.agents.addFileContextEnhancer(enhancer)` | What the extension knows about the file the user has open, when it goes to an assistant as context (section 6.3) |
 | `api.projectAgent.addTools(toolset)` | Tools for the project agent (section 6.2) |
+| `api.projectAgent.setProfile(projectType, profile)` | The tools and instructions of the project agent in one kind of project (section 6.2) |
+| `api.projectTypes.register(definition, main)` | A kind of project: what it does in the main process (section 6.5) |
+| `api.mcp.setServerCommand(serverId, resolve)` | Says which program a local (stdio) MCP server is started with, in place of the command in its saved entry. `resolve` runs each time the server starts; undefined leaves the saved command. One extension per server. |
+| `api.factoryReset.addTargets(provider)` | Files and folders outside Studio's own folders that "Reset to factory settings" must delete too |
 | `api.startup.addTask({ id, run })` | Work to do while Studio starts, behind the splash screen. `run({ setMessage })` can change the splash line. A task that throws is logged and Studio still starts. |
 | `api.studio` | Studio's own backend pieces (below) |
 | `api.storagePath` | A folder for the extension's own files |
@@ -508,8 +664,10 @@ exports.activate = (api) => {
 | Group | Pieces |
 |---|---|
 | Agents | `ToolLoopAgent`, `tool`, `stepCountIs`, `z` (Studio's copies of the AI SDK and zod: use these, not your own bundled copies), `composeAgentRuntime`, `AgentService` (the context of a running chat, the SQL editor bridge), `TerminalConfirmGate`, `truncateToolResult`, `isToolEnabled` |
-| Tool sets for an agent | `createStudioSqlTools`, `createSqlResultInspectorTools`, `createStudioDuckLakeTools`, `createStudioCloudTools`, `createStudioConnectionsTools`, `createDbtTools`, `createFilesystemTools` |
+| Tool sets for an agent | `createStudioSqlTools`, `createSqlResultInspectorTools`, `createStudioDuckLakeTools`, `createStudioCloudTools`, `createStudioConnectionsTools`, `createFilesystemTools`. The dbt tools of a project come from the dbt extension (section 6.4). |
 | Connections and data | `ConnectorsService`, `DuckLakeService`, `getConnector`, `agentHintFor`, `databaseStore` (database.json), `MainDatabaseService` (SQLite), `onWillDeleteConnection` |
+| Databases as dbt sees them | `getDbtConnector`, `requireDbtConnector`, `dbtConnectorForAdapter`: the part of a connection that writes and reads its entry in a project's profiles.yml and gives its JDBC URL and `main.conf` entry, for Studio's own databases and those an extension declared dbt support for |
+| Project files | `createNewFolder` |
 | Settings, installs, processes | `SettingsService`, `ProjectsService`, `TaskManagerService`, `PythonRuntimesService`, `runInstallTask`, `ProcessAdapter`, `broadcastToRenderers`, `emitFileDidSave` |
 | Helpers | `toDisposable`, `extensionIdOf`, `DEFAULT_SECRETS` |
 
@@ -538,7 +696,7 @@ api.agents.add('sql', (base, context) => createSqlAgent(base, {
 
 One agent per screen key. `project` is Studio's own. While the extension is off, the chat of its screen cannot run.
 
-Shared tool sets an agent can use are in `api.studio` (section 6): connection SQL tools, DuckLake, cloud storage, connections, and the dbt and file tools of a linked project. Build the agent with `api.studio.ToolLoopAgent` and `api.studio.tool`.
+Shared tool sets an agent can use are in `api.studio` (section 6): connection SQL tools, DuckLake, cloud storage, connections, and the file tools of a linked project. The dbt tools of a linked dbt project come from the dbt extension: `api.extensions.getExports('rosetta.dbt')?.createAgentTools(projectPath)` (section 6.4). Build the agent with `api.studio.ToolLoopAgent` and `api.studio.tool`.
 
 When a tool has to reach something only the open window knows (the cells of the open notebook), the main half sends a request on its own channel to the window of the chat and waits for the answer: `AgentService.getAgentContext(conversationId)` gives that window (`context.event.sender`). `src/extensions/notebooks/main/notebookAgentBridge.ts` is a complete one, with time-out and factory-reset handling.
 
@@ -564,6 +722,7 @@ api.projectAgent.addTools({
 
 | Field | What Studio does with it |
 |---|---|
+| `projectTypes` | The kinds of project the toolset is for (`['dbt']`). In another kind of project its tools, text and context are left out. Without it the toolset is for every project. |
 | `tools` | Names and one-line descriptions. A `readOnly` tool is offered in Ask mode and listed there; one that changes something is left out in Ask mode. They also show in the tool list of AI settings (`listDescription` if given). |
 | `createTools(projectPath)` | The tools themselves, keyed by name, built for every run. |
 | `promptSection` | A section of the tool list in the Code-mode instructions of dbt projects. |
@@ -574,6 +733,137 @@ api.projectAgent.addTools({
 The text goes into fixed places of the agent's instructions, so with one toolset the instructions read as if the tools were built in. A tool name that is already taken is refused. `src/extensions/pipeline/main/pipelineToolset.ts` is the example.
 
 How the chat shows a tool call (the line "Read pipeline", the result box) is still Studio's for every tool; an unknown tool gets the general display.
+
+**The profile of a project type.** What the project agent is in one kind of project comes from the extension that owns that kind: the dbt extension sets the profile of dbt projects.
+
+```ts
+api.projectAgent.setProfile('dbt', {
+  tools: [{ name: 'readDbtModel', description: '...', readOnly: true }, /* ... */],
+  createTools: ({ projectPath, conversationId, mainWindow, onFileWritten }) => ({ /* keyed by name */ }),
+  createUnboundTools: () => ({ /* when no project is open */ }),
+  toolAliases: { runDbtCommand: 'studio_cli_run_dbt' },
+  readOnlyToolNames: ['readDbtModel', 'listDbtModels', 'getDbtLogs'],
+  buildInstructions: (context) => `You are ... ${context.connectionBlock} ...`,
+});
+```
+
+`buildInstructions` returns the whole instructions text. `context` carries the pieces Studio builds for every project, already formatted: the connection, the session context, the project's own instructions file, the context blocks and tool-list sections of the toolsets, the skills and the MCP tool list, plus `mode` (`ask` or `code`). One profile per project type. A project type without a profile gets Studio's general instructions and the file tools; a dbt project whose profile is missing (the dbt extension is not running) is told that dbt tools are not available. `src/extensions/dbt/main/agent/dbtAgentProfile.ts` is the example.
+
+### 6.3 The open file as context
+
+When the file the user has open goes to an assistant, an extension can say what it is:
+
+```ts
+api.agents.addFileContextEnhancer(async ({ filePath, content, projectPath }) => {
+  if (!filePath.endsWith('.job.yml')) return undefined;   // not mine
+  return {
+    fileType: 'job',
+    context: { type: 'job', summary: 'Job "nightly" with 3 steps', dependencies: ['load', 'build'], metadata: {} },
+    notes: ['Has a schedule'],
+  };
+});
+```
+
+The first enhancer that returns something is used. `summary`, `dependencies` and `notes` are shown to the assistant above the file's content; `fileType` and `context` also go to the window with the context item. The dbt extension's is `src/extensions/dbt/main/selectedFileContext.ts`.
+
+### 6.4 Asking the dbt and Rosetta CLI extensions
+
+dbt and the Rosetta CLI ship with Studio as extensions that are always on. What they offer other extensions is a typed contract in `src/extensionApi/dbt.ts` and `src/extensionApi/rosettaCli.ts`:
+
+```ts
+// main half
+const dbt = api.extensions.getExports('rosetta.dbt');          // DbtMainExports | undefined
+const runtime = await dbt?.getRuntime();
+// { installed, engine: 'v1' | 'v2' | null, version, executablePath }
+
+await dbt?.getInstalledPackages();          // { 'dbt-core': '1.10.4', 'dbt-postgres': '1.9.0' }
+await dbt?.getAdapterSupport('postgres');   // { adapter, displayName, status, canExecute, notes }
+await dbt?.getConnectionSupport('clickhouse');
+// { declared, usable, adapterType, adapterPackage, installedPackageVersion, notes }
+await dbt?.getProjectAdapterSupport(projectPath);
+dbt?.createAgentTools(projectPath);         // the dbt tools of a project, for an agent
+await dbt?.getProfileEnvVars(projectPath);  // [{ name }]: the env vars the project's profiles.yml reads
+dbt?.addProjectParticipant(participant);    // keep a file of your own in dbt projects (below)
+
+const rosetta = api.extensions.getExports('rosetta.rosetta-cli');
+await rosetta?.getRuntime();                // { installed, version, executablePath }
+
+// UI half
+const runtime = api.extensions.getExports('rosetta.dbt')?.useRuntime();   // a React hook
+```
+
+The two dbt engines take the same commands but differ in what they can connect to. `v1` is dbt Core on Python: an adapter is a Python package installed next to it, so any database with such a package can be used. `v2` is the Rust engine: its adapters are built in and cannot be added to. That is what `getAdapterSupport` answers: on `v1` an adapter is `supported` (check `getInstalledPackages` for its package), on `v2` only the built-in ones are and the rest are `unsupported` with `canExecute: false`.
+
+- Ask when the answer is needed (inside a handler, a tool or a component), not at the top of `activate`, unless the manifest lists `rosetta.dbt` in `extensionDependencies`: without that the dbt extension may start after yours.
+- `getExports` returns undefined while the extension is not running (it failed to start). Code that can do without dbt checks for that and carries on. An extension that cannot do without it lists it in `extensionDependencies`; Studio then does not start that extension without dbt.
+- `apiVersion` is raised when something is removed or changes meaning. Additions keep the number.
+- An extension reads these through `getExports` only; it does not import the files of another extension (lint enforces it for the ones that ship with Studio).
+
+**Keeping a file of your own in dbt projects.** The dbt extension writes `profiles.yml`; an extension whose tool needs its own file about the project's connection takes part in the same steps with `addProjectParticipant`. Every step is optional:
+
+```ts
+api.subscriptions.push(
+  dbt.addProjectParticipant({
+    scaffold: async ({ projectPath, name }) => {},            // a new dbt project's files are being written
+    connectionChanged: async (project, connection) => {},     // the project's connection was set or replaced, after profiles.yml was written
+    readProjectFiles: async (projectPath) => ({}),            // extra fields of the project, read from its files
+    connectionEdited: async (project, connection) => [],      // the saved connection was edited; one line per problem, for the user
+    prepareImported: async ({ projectPath, name }) => {},     // a cloned or imported project is about to be saved
+  }),
+);
+```
+
+Participants run one after the other, in the order they were added, after the dbt extension's own step. An extension that does this lists `rosetta.dbt` in `extensionDependencies`. The Rosetta CLI extension keeps `rosetta/main.conf` this way: `src/extensions/rosetta-cli/main/project/mainConfParticipant.ts`.
+
+`src/extensions/dbt-charts/main/dbtApi.ts` (which dbt to run `dbt parse` with), `src/extensions/sql/main/dbtTools.ts` (the dbt tools of a linked project) and `src/extensions/pipeline/main/studioTools.ts` (where dbt and the Rosetta CLI are, for the local runner) are the examples.
+
+### 6.5 A kind of project
+
+A project has a type, which decides what Studio creates in its folder, which connections it accepts and what the project screen shows. Analytics projects are Studio's own; dbt projects are the dbt extension's. An extension adds a type with the same `definition` in both halves:
+
+```ts
+// shared by both halves
+export const jobsProjectType = {
+  id: 'jobs',
+  order: 300,                              // place in the New Project wizard; dbt 100, Analytics 1000
+  label: 'jobs project', title: 'Jobs Project',
+  description: 'Schedule and run jobs.',
+  capabilities: { dbt: false, rosettaLayers: false, lineage: false, runHistory: false, pipelines: true, datalakeAsInstance: true },
+  acceptsConnection: (connectionType) => true,
+  templateItems: [{ id: 'readme', label: 'README', description: 'README.md', defaultOn: true }],
+};
+
+// main half
+api.projectTypes.register(jobsProjectType, {
+  scaffold: async ({ projectPath, name, include, connectionId }) => { /* write the new project's files */ },
+  onConnectionChanged: async (project) => { /* the project connection was set or changed */ },
+  readConnectionFiles: async (project) => ({}),          // extra fields read from the project's own files
+  detectRoot: async (folder) => null,                    // the project root when a cloned or imported folder is one of these
+
+  // Optional: a type that keeps files of its own about the project
+  onConnectionEdited: async (project, connection) => ({ success: true, errors: [] }),   // the saved connection was edited
+  findInArchive: async (extractedFolder) => null,        // the project root inside an unpacked ZIP or TAR
+  readCloned: async (folder) => null,                    // { root, connectionInput?, fields? } of a cloned repository
+  nameForClone: async (projectPath, repositoryName) => undefined,   // the name of a cloned project, if not the repository's
+  inspectImported: async (projectPath) => ({ errors: [] }),         // refuse an imported folder, or name it
+  prepareImported: async (imported) => {},               // { projectPath, name, source: 'clone' | 'folder', hasConnection }, before it is saved
+  finishImported: async (imported) => {},                // the same, after it was saved
+});
+
+// UI half
+api.projectTypes.register(jobsProjectType, {
+  Icon: JobsIcon,                                        // receives { size }
+});
+```
+
+- An id that is already taken is refused. Register in both halves, or the type is only half there.
+- On clone and import the types are asked in the order they were added; the first whose `detectRoot` finds a root wins, and Analytics takes whatever is left.
+- A project whose type is not known right now (its extension is switched off or did not start) still opens: it is shown as a plain folder of files, with the Analytics icon and none of what its own type adds, and nothing is read from or written to its config files. Its stored type is kept, so it is itself again once the extension is back.
+- A project saved before project types existed has no type and is a dbt project.
+- Studio keeps nothing about a connection in a project's folder itself. `onConnectionChanged` runs when a project gets a connection or another one; `onConnectionEdited` runs for every project that uses a saved connection when that connection is edited, and its `errors` are shown to the user. A connection is refused for a project when the type's `acceptsConnection` says no.
+- `readCloned` is asked of every type after a clone, in the order they were added; the first that returns something decides where the project is. Its `connectionInput` is saved as a connection, and its `fields` go to the window with the result of the clone.
+
+`src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts` and `renderer/dbtProjectTypeUi.tsx` are the example.
 
 ## 7. Internal extensions
 
@@ -588,9 +878,15 @@ If an internal extension needs something from Studio, it is exported through `sr
 
 The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a screen with the assistant button, a Home card, and in its main half the saved queries and the AI agent of the SQL Editor screen.
 
-**Analytics** (`src/extensions/analytics/`) is the third: a tab in the SQL Editor and Notebooks screens, a Home card with `onSelect`, and in its main half the Analytics page channels, the static site export (which uses `api.windows.getMainWindow()` to report progress), and the AI agent of the Analytics tab.
+**Analytics** (`src/extensions/analytics/`) is the third: a sidebar entry under Notebooks, a screen with the assistant button, its own connection picker and a side panel with Analytics and Data tabs, a Home card with `onSelect`, and in its main half the Analytics page channels, the static site export (which uses `api.windows.getMainWindow()` to report progress), and the AI agent of the Analytics screen.
 
 **Notebooks** (`src/extensions/notebooks/`) is the fourth: a sidebar entry, a screen that itself takes tabs from other extensions (`STUDIO_WORKSPACES.notebooks`), a Home card, and a main half with the notebook stores, environments and kernels, the AI agent of the Notebooks screen, and a `deactivate()` that stops every running kernel when Studio quits or the extension is switched off.
+
+**dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type (the template files, `profiles.yml` written from the connection and updated when the connection is edited, and how a cloned, imported or unpacked folder becomes a dbt project: `main/project/`), running dbt commands (the project run menu, the model run menu, the dbt SQL view of `.sql` files with its Execute code lenses, run history), the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
+
+**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, the Raw, Staging and Incremental layer entries of the project run menu with their dialogs, `rosetta/main.conf` in dbt projects (as a participant, section 6.4), the models the CLI generated (copied into the project, and kept in step with the project's `models/` folder when the user saves one), and where the `rosetta` MCP server is started from.
+
+**dbt Charts** (`src/extensions/dbt-charts/`) needs the dbt extension and can be switched off. It holds the board view of files under `charts/`, the board server and its panel, the board icon in the file tree, and the chart tools of the project agent (a toolset for dbt projects). Its `deactivate()` stops the board server.
 
 The first internal extension is **Pipelines** (`src/extensions/pipeline/`): `manifest.shared.ts` is its manifest and `renderer/index.ts` its `activate`, which shows most UI injection points in use. Its main half has the local runner, the pipeline templates, and the pipeline tools of the project agent (`main/pipelineToolset.ts`).
 
@@ -600,10 +896,13 @@ Where to look for a real example of each injection point:
 |---|---|
 | Sidebar item, screen, Home card | `src/extensions/sql/renderer/index.ts`, `contributions.tsx` |
 | Screen with the assistant button | `src/extensions/notebooks/renderer/index.ts` (`assistant: true`) |
-| A tab in a connection screen | `src/extensions/analytics/renderer/workspaceTab.tsx` |
+| A tab in a connection screen | none built in yet; the hosting side is `src/extensions/sql/renderer/SqlScreen.tsx` |
 | A screen that takes tabs from others | `src/extensions/sql/renderer/SqlScreen.tsx` (`useWorkspaceTabs`) |
 | Slots, file tree buttons, project menu entries | `src/extensions/pipeline/renderer/index.ts` |
 | File handler | `src/extensions/pipeline/renderer/PipelineFileView.tsx` |
+| File handler for a kind of file in one kind of project, built on the code editor | `src/extensions/dbt/renderer/run/DbtSqlFileView.tsx` |
+| Entries in the dropdown of the project's Run button, with busy state and palette commands | `src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` |
+| A group of such entries that share state | `src/extensions/dbt/renderer/run/ProjectDbtRunOptions.tsx` |
 | Bottom panel, settings page, app provider, commands | `src/extensions/pipeline/renderer/index.ts` |
 | Home card with its own action | `src/extensions/analytics/renderer/contributions.tsx` (`onSelect`) |
 | Backend handlers | `src/extensions/sql/main/index.ts` |
@@ -613,8 +912,20 @@ Where to look for a real example of each injection point:
 | The AI agent of a screen | `src/extensions/sql/main/index.ts`, `sqlAgent.ts` |
 | An agent's bridge to the open window | `src/extensions/notebooks/main/notebookAgentBridge.ts` |
 | Tools for the project agent | `src/extensions/pipeline/main/pipelineToolset.ts` |
+| Tools for the project agent in one kind of project | `src/extensions/dbt-charts/main/chartsToolset.ts` (`projectTypes`) |
+| The project agent's profile for a project type | `src/extensions/dbt/main/agent/dbtAgentProfile.ts` |
+| The open file as context for an assistant | `src/extensions/dbt/main/selectedFileContext.ts` |
+| Status bar entry, a settings page placed by `order` | `src/extensions/rosetta-cli/renderer/index.ts` |
+| File tree icon | `src/extensions/dbt-charts/renderer/index.ts` |
+| A kind of project | `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts`, `renderer/dbtProjectTypeUi.tsx` |
+| Questions and an install row in the setup wizard | `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` |
+| Start-up task, factory reset target, exports for other extensions, the command of an MCP server, reacting to a saved file | `src/extensions/rosetta-cli/main/index.ts` |
+| Taking part in dbt projects with a file of your own | `src/extensions/rosetta-cli/main/project/mainConfParticipant.ts` |
+| Reading another extension's exports | `src/extensions/dbt-charts/main/dbtApi.ts`, `src/extensions/dbt-charts/renderer/dbtApi.ts` |
+| Adding to the Python autocomplete | `src/extensions/dbt/renderer/languageIntelligence/pythonDbtCompletions.ts` |
 | Before a connection is deleted | `src/extensions/notebooks/main/index.ts` (`onWillDelete`) |
 | A database connection | `docs/extensions/examples/clickhouse/` |
+| A database dbt projects can use | `docs/extensions/examples/clickhouse/main.js` (`dbtSupport`) |
 
 ## 8. Testing an extension
 

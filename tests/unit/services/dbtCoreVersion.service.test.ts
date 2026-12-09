@@ -4,7 +4,7 @@ import fs from 'fs-extra';
 import { spawn } from 'child_process';
 import SettingsService from '../../../src/main/services/settings.service';
 import ProjectsService from '../../../src/main/services/projects.service';
-import { DbtCoreVersionService } from '../../../src/main/services/dbtCoreVersion.service';
+import { DbtCoreVersionService } from '../../../src/extensions/dbt/main/runtime/dbtCoreVersion.service';
 
 jest.mock('child_process', () => ({ spawn: jest.fn() }));
 jest.mock('axios');
@@ -15,6 +15,10 @@ jest.mock('fs-extra', () => ({
     mkdtemp: jest.fn(),
     remove: jest.fn(),
   },
+}));
+// No database of an extension declares an adapter package here.
+jest.mock('../../../src/extensions/dbt/main/runtime/declaredAdapters', () => ({
+  listDeclaredAdapterPackages: () => [],
 }));
 jest.mock('../../../src/main/services/projects.service', () => ({
   __esModule: true,

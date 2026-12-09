@@ -9,13 +9,23 @@ import {
 import { useGetRepoInfo } from '../../controllers/git.controller';
 import { useTaskManager } from '../../context';
 import { Icon } from '../icon';
-import { DbtMonoIcon } from '../icon/DbtMonoIcon';
-import { icons, rosettaIcon } from '../../../../assets';
+import { icons } from '../../../../assets';
 import { PythonMonoIcon } from '../icon/PythonMonoIcon';
+import { statusBarItems } from '../../../extensionHost/renderer/contributions.renderer';
+import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
 
-const FS = 12; // base font size for all items
+/** Font size of everything in the status bar; icons use it as their size. */
+export const STATUS_BAR_FONT_SIZE = 12;
+const FS = STATUS_BAR_FONT_SIZE;
 
-const Item: React.FC<{
+const VALUE_CLASS = 'status-bar-value';
+
+/**
+ * One "label: value" entry at the right end of the status bar. Entries draw
+ * the separator between them themselves, so one that renders nothing leaves
+ * no stray line.
+ */
+export const StatusBarValue: React.FC<{
   icon?: React.ReactNode;
   label: string;
   value: string;
@@ -23,6 +33,7 @@ const Item: React.FC<{
 }> = ({ icon, label, value, tooltip }) => (
   <Tooltip title={tooltip ?? label} placement="top">
     <Box
+      className={VALUE_CLASS}
       sx={{
         display: 'flex',
         alignItems: 'center',
@@ -31,6 +42,19 @@ const Item: React.FC<{
         cursor: 'default',
         '&:hover': { bgcolor: 'action.hover' },
         borderRadius: 0.5,
+        position: 'relative',
+        // The same line and spacing as `Sep` between two entries.
+        [`.${VALUE_CLASS} + &`]: { ml: '7px' },
+        [`.${VALUE_CLASS} + &::before`]: {
+          content: '""',
+          position: 'absolute',
+          left: '-5px',
+          top: '50%',
+          width: '1px',
+          height: '12px',
+          transform: 'translateY(-50%)',
+          bgcolor: 'divider',
+        },
       }}
     >
       {icon && (
@@ -52,9 +76,58 @@ const Sep: React.FC = () => (
   <Divider orientation="vertical" flexItem sx={{ mx: 0.25, my: 0.75 }} />
 );
 
+const PythonStatus: React.FC = () => {
+  const { data: settings } = useGetSettingsWithDatabaseInfo();
+  return (
+    <StatusBarValue
+      icon={<PythonMonoIcon sx={{ fontSize: FS }} />}
+      label="Python"
+      value={settings?.pythonVersion || '—'}
+      tooltip="Python version"
+    />
+  );
+};
+
+const DuckDbStatus: React.FC = () => {
+  const { data: settings } = useGetSettingsWithDatabaseInfo();
+  return (
+    <StatusBarValue
+      icon={
+        <Icon
+          src={icons.duckdb}
+          width={FS}
+          height={FS}
+          style={{ display: 'flex' }}
+        />
+      }
+      label="DuckDB"
+      value={settings?.duckdbVersion || '—'}
+      tooltip="DuckDB node-api version"
+    />
+  );
+};
+
+const FlowfileStatus: React.FC = () => {
+  const { data: settings } = useGetSettingsWithDatabaseInfo();
+  const flowfileVersion = settings?.flowfileVersion;
+  if (!flowfileVersion || flowfileVersion === '—') return null;
+  return (
+    <StatusBarValue
+      label="Flowfile"
+      value={flowfileVersion}
+      tooltip="Flowfile version"
+    />
+  );
+};
+
+// Studio's own entries. dbt (100) and the Rosetta CLI (400) add theirs from
+// their extensions.
+statusBarItems.add({ id: 'python', order: 200, Component: PythonStatus });
+statusBarItems.add({ id: 'duckdb', order: 300, Component: DuckDbStatus });
+statusBarItems.add({ id: 'flowfile', order: 500, Component: FlowfileStatus });
+
 export const StatusBar: React.FC = () => {
   const navigate = useNavigate();
-  const { data: settings } = useGetSettingsWithDatabaseInfo();
   const { data: project } = useGetSelectedProject();
   const { data: repoInfo } = useGetRepoInfo(project?.path ?? '', {
     enabled: !!project?.path,
@@ -64,12 +137,9 @@ export const StatusBar: React.FC = () => {
     (task) => task.status === 'running' || task.status === 'pending',
   ).length;
 
+  const rightItems = useRegistry(statusBarItems);
+
   const appVersion = window.electron?.app?.version ?? '—';
-  const duckdbPkgVersion = settings?.duckdbVersion || '—';
-  const dbtVersion = settings?.dbtVersion || '—';
-  const pythonVersion = settings?.pythonVersion || '—';
-  const rosettaVersion = settings?.rosettaVersion || '—';
-  const flowfileVersion = settings?.flowfileVersion || '—';
   const currentBranch = repoInfo?.currentBranch;
 
   return (
@@ -177,70 +247,12 @@ export const StatusBar: React.FC = () => {
         </>
       )}
 
-      {/* Right */}
-      <Item
-        icon={<DbtMonoIcon sx={{ fontSize: FS }} />}
-        label="dbt"
-        value={dbtVersion}
-        tooltip="dbt Core version"
-      />
-
-      <Sep />
-      <Item
-        icon={<PythonMonoIcon sx={{ fontSize: FS }} />}
-        label="Python"
-        value={pythonVersion}
-        tooltip="Python version"
-      />
-
-      <Sep />
-      <Item
-        icon={
-          <Icon
-            src={icons.duckdb}
-            width={FS}
-            height={FS}
-            style={{ display: 'flex' }}
-          />
-        }
-        label="DuckDB"
-        value={duckdbPkgVersion}
-        tooltip="DuckDB node-api version"
-      />
-
-      {rosettaVersion && rosettaVersion !== '—' && (
-        <>
-          <Sep />
-          <Item
-            icon={
-              // The Rosetta logo is an orange PNG; using it as a mask paints
-              // its shape in the text color so it matches the other logos.
-              <Box
-                sx={{
-                  width: FS,
-                  height: FS,
-                  bgcolor: 'currentColor',
-                  mask: `url(${rosettaIcon}) center / contain no-repeat`,
-                }}
-              />
-            }
-            label="Rosetta"
-            value={rosettaVersion}
-            tooltip="Rosetta CLI version"
-          />
-        </>
-      )}
-
-      {flowfileVersion && flowfileVersion !== '—' && (
-        <>
-          <Sep />
-          <Item
-            label="Flowfile"
-            value={flowfileVersion}
-            tooltip="Flowfile version"
-          />
-        </>
-      )}
+      {/* Right: Studio's own entries and those of extensions, in order. */}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+        {rightItems.map((item) => (
+          <item.Component key={item.id} />
+        ))}
+      </Box>
     </Box>
   );
 };

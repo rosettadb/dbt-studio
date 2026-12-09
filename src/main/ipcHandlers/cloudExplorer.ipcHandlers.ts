@@ -235,17 +235,19 @@ const registerCloudExplorerHandlers = () => {
         whereClause = '',
         filterConditions = [],
         knownTotalRows,
+        customSql,
       }: {
         provider: CloudProvider;
         config: CloudStorageConfig;
         bucketName: string;
         objectName: string;
-        previewType?: 'sample' | 'schema' | 'stats';
+        previewType?: 'sample' | 'schema' | 'stats' | 'custom-sql';
         pageSize?: number;
         page?: number;
         whereClause?: string;
         filterConditions?: any[];
         knownTotalRows?: number;
+        customSql?: string;
       },
     ) => {
       const objectPath = CloudPreviewService.getCloudUrl(
@@ -263,6 +265,7 @@ const registerCloudExplorerHandlers = () => {
         whereClause,
         filterConditions,
         knownTotalRows,
+        customSql,
       });
     },
   );

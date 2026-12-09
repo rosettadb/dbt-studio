@@ -1,4 +1,5 @@
 export {
+  useActiveInstallTasks,
   useAppContext,
   useIsTaskTypeActive,
   useLocalStorage,

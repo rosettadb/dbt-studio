@@ -4,10 +4,6 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { NewProject } from '../../../../src/renderer/components/newProject';
 import type { ProjectType } from '../../../../src/types/projectTypes';
 
-jest.mock('../../../../src/renderer/components/dbtModelButtons', () => ({
-  ProjectDbtRunOptions: () => null,
-}));
-
 jest.mock('../../../../assets', () => ({
   icons: {},
 }));

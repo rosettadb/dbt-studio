@@ -1,38 +1,12 @@
 import React from 'react';
 import { blue } from '@mui/material/colors';
-import { icons } from '../../../../assets';
-import { ProjectDbtRunOptions } from '../dbtModelButtons';
-import type { Project } from '../../../types/backend';
-import type {
-  ProjectRunOption,
-  ProjectType,
-  ProjectTypeUi,
-} from '../../../types/projectTypes';
+import type { ProjectType, ProjectTypeUi } from '../../../types/projectTypes';
 import { getProjectType } from '../../../shared/projectTypes';
 
 /**
- * Renderer side of project types (plan 95a): each type's icon and its
- * options for the Run button of the top bar.
+ * Renderer side of project types (plan 95a): each type's icon. What a
+ * project can run is not here: extensions add it with `api.projectMenu`.
  */
-
-// The coloured dbt logo as a plain <img> (the Home "dbt" card uses the same
-// file), so it needs no fetch and reads in light and dark themes.
-const DbtIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
-  <img
-    src={icons.dbtTm}
-    alt="dbt"
-    style={{ width: size, height: size, objectFit: 'contain' }}
-  />
-);
-
-// A wrapper, not the component itself, so the reference is read at render
-// time and an import cycle through components/ can't leave it undefined.
-const DbtRunOptions: React.FC<{
-  project: Project;
-  children: (options: ProjectRunOption[]) => React.ReactNode;
-}> = ({ project, children }) => (
-  <ProjectDbtRunOptions project={project}>{children}</ProjectDbtRunOptions>
-);
 
 // MUI FolderOutlined path: a 2px folder outline with a transparent inside
 const FOLDER_OUTLINE =
@@ -60,21 +34,45 @@ const AnalyticsIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
 );
 
 /**
- * One entry per type. A missing key fails tsc. Analytics has no run options
- * of its own: it has no dbt commands.
+ * One entry per type. Analytics is Studio's own; an extension adds the one
+ * of its type (the dbt extension: the dbt logo).
  */
-const uis: { readonly [K in ProjectType]: ProjectTypeUi } = {
-  dbt: { Icon: DbtIcon, RunOptions: DbtRunOptions },
-  analytics: { Icon: AnalyticsIcon },
-};
+const uis = new Map<ProjectType, ProjectTypeUi>([
+  ['analytics', { Icon: AnalyticsIcon }],
+]);
+const listeners = new Set<() => void>();
 
+/**
+ * Adds the UI of a project type. Returns the function that takes it out
+ * again.
+ */
+export function registerProjectTypeUi(
+  type: ProjectType,
+  ui: ProjectTypeUi,
+): () => void {
+  if (uis.has(type)) {
+    throw new Error(`There already is a "${type}" project type`);
+  }
+  uis.set(type, ui);
+  listeners.forEach((listener) => listener());
+  return () => {
+    if (uis.get(type) !== ui) return;
+    uis.delete(type);
+    listeners.forEach((listener) => listener());
+  };
+}
+
+/**
+ * The UI of a type. A type whose extension is not running gets the
+ * Analytics icon.
+ */
 export function getProjectTypeUi(type: ProjectType): ProjectTypeUi {
-  return uis[type];
+  return uis.get(type) ?? { Icon: AnalyticsIcon };
 }
 
 /** Shorthand for getProjectTypeUi(getProjectType(project)). */
 export function projectTypeUiOf(
   project?: { type?: ProjectType | string } | null,
 ): ProjectTypeUi {
-  return uis[getProjectType(project)];
+  return getProjectTypeUi(getProjectType(project));
 }

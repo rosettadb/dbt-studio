@@ -2,7 +2,6 @@ import {
   CliUpdateResponseType,
   FileDialogProperties,
   SettingsType,
-  RosettaVersionInfo,
   InstallResult,
   PythonInstallInfo,
   PythonVersionInfo,
@@ -90,28 +89,6 @@ export const resetFactorySettings = async (): Promise<void> => {
 
 export const restartApp = async (): Promise<void> => {
   await client.post<void, void>('settings:restart', undefined);
-};
-
-// Rosetta version management services
-export const checkRosettaVersions = async (): Promise<RosettaVersionInfo> => {
-  const { data } = await client.get<RosettaVersionInfo>(
-    'version:rosetta:check',
-  );
-  return data;
-};
-
-export const installRosettaVersion = async (
-  version: string,
-): Promise<InstallResult> => {
-  const { data } = await client.post<string, InstallResult>(
-    'version:rosetta:install',
-    version,
-  );
-  return data;
-};
-
-export const uninstallRosetta = async (): Promise<void> => {
-  await client.get<void>('version:rosetta:uninstall');
 };
 
 // Managed Python version management services

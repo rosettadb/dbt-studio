@@ -153,6 +153,23 @@ describe('SchemaTreeViewerWithSchema', () => {
     );
   });
 
+  it('does not match column names by default', () => {
+    // Both tables have an "id" column, but no table or schema is named so
+    renderTree({ filter: 'id' });
+    expect(screen.getByText('No results found')).toBeTruthy();
+  });
+
+  it('keeps tables with a matching column when matchColumns is set', () => {
+    renderTree({
+      filter: 'ID',
+      matchColumns: true,
+      schema: [tables[0], { ...tables[1], name: 'v', columns: [column('x')] }],
+    });
+    expandSchema();
+    const rows = screen.getAllByTestId('schema-tree-table');
+    expect(rows.map((r) => r.getAttribute('data-table'))).toEqual(['orders']);
+  });
+
   it('does not make the database row draggable', () => {
     renderTree({ draggable: true });
     expect(screen.getByTestId('schema-tree-database')).not.toHaveAttribute(

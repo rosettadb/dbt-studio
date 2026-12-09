@@ -1,60 +1,22 @@
 import fs from 'fs';
 import path from 'path';
-import type { Project } from '../../types/backend';
+import type { ConnectionInput, Project } from '../../types/backend';
 import type {
+  ClonedProject,
+  ImportedProject,
   ProjectType,
   ProjectTypeMain,
   ScaffoldInput,
 } from '../../types/projectTypes';
-import {
-  ANALYTICS_ITEMS,
-  DBT_TEMPLATE_FOLDERS_ITEM,
-  getProjectType,
-} from '../../shared/projectTypes';
+import { ANALYTICS_ITEMS, getProjectType } from '../../shared/projectTypes';
 import { duckLakeInstanceIdOf } from '../../shared/duckLakeInstanceIds';
-import ProjectsService from './projects.service';
 import ConnectorsService from './connectors.service';
+import {
+  getProjectTypeMain,
+  listProjectTypeMains,
+  registerProjectTypeMain,
+} from './projectTypeMains';
 import DuckLakeService from './duckLake.service';
-
-// --- dbt -------------------------------------------------------------------
-
-/**
- * dbt projects do exactly what Studio did before project types existed: the
- * hooks call the same ProjectsService / ConnectorsService code, in the same
- * order, so a dbt project's files don't change.
- */
-const dbtMain: ProjectTypeMain = {
-  async scaffold({ projectPath, name, include }) {
-    await ProjectsService.copyDbtTemplateFiles(projectPath, name);
-    // Always copy main.conf (Rosetta requires it); profiles.yml is generated
-    // once a connection is configured.
-    await ProjectsService.copyRosettaMainConf(projectPath);
-    if (include.includes(DBT_TEMPLATE_FOLDERS_ITEM)) {
-      await ProjectsService.createDbtTemplateFolderStructure(projectPath);
-    }
-  },
-
-  async onConnectionChanged(project) {
-    await ConnectorsService.loadConfigurations(project.id);
-  },
-
-  async readConnectionFiles(project) {
-    // Populate rosettaConnection and dbtConnection without regenerating files
-    const parsed = await ConnectorsService.parseProjectConnectionFiles(
-      project.path,
-    );
-    return {
-      rosettaConnection: parsed.rosettaConnection,
-      dbtConnection: parsed.dbtConnection,
-    };
-  },
-
-  async detectRoot(folder) {
-    // The same search import has always used: dbt_project.yml at the root
-    // or in a subfolder
-    return ProjectsService.findDbtProjectRoot(folder);
-  },
-};
 
 // --- Analytics -------------------------------------------------------------
 
@@ -277,17 +239,28 @@ const analyticsMain: ProjectTypeMain = {
 
 // --- Service ---------------------------------------------------------------
 
-/** One implementation per type. A missing key fails tsc. */
-const typeMains: { readonly [K in ProjectType]: ProjectTypeMain } = {
-  dbt: dbtMain,
-  analytics: analyticsMain,
-};
+const ANALYTICS_TYPE: ProjectType = 'analytics';
+
+// Analytics is Studio's own; an extension adds the one of its type (the
+// dbt extension: dbt projects).
+registerProjectTypeMain(ANALYTICS_TYPE, analyticsMain);
 
 /**
- * Order in which clone and import try the types. The first one that finds a
- * root wins. Analytics accepts any folder, so it must stay last.
+ * The behaviour of a type. A type whose extension is not running behaves
+ * like an Analytics project: nothing is read from or written to the
+ * project's config files.
  */
-const DETECT_ORDER: ProjectType[] = ['dbt', 'analytics'];
+const mainOf = (type: ProjectType): ProjectTypeMain =>
+  getProjectTypeMain(type) ?? analyticsMain;
+
+/**
+ * Order in which clone and import try the types: the first one that finds a
+ * root wins. Analytics accepts any folder, so it comes last.
+ */
+const detectOrder = (): ProjectType[] => [
+  ...listProjectTypeMains().filter((type) => type !== ANALYTICS_TYPE),
+  ANALYTICS_TYPE,
+];
 
 /**
  * What differs between project types in the main process (plan 95a).
@@ -297,19 +270,19 @@ const DETECT_ORDER: ProjectType[] = ['dbt', 'analytics'];
 export default class ProjectTypesService {
   /** Write a new project's files. Runs before the project is saved. */
   static async scaffold(type: ProjectType, input: ScaffoldInput) {
-    await typeMains[type].scaffold(input);
+    await mainOf(type).scaffold(input);
   }
 
   /** The project connection was set or changed (dbt: profiles.yml). */
   static async onConnectionChanged(project: Project) {
-    await typeMains[getProjectType(project)].onConnectionChanged(project);
+    await mainOf(getProjectType(project)).onConnectionChanged(project);
   }
 
   /** Fields read from the project's own config files on every read. */
   static async readConnectionFiles(
     project: Project,
   ): Promise<Partial<Project>> {
-    return typeMains[getProjectType(project)].readConnectionFiles(project);
+    return mainOf(getProjectType(project)).readConnectionFiles(project);
   }
 
   /**
@@ -320,12 +293,86 @@ export default class ProjectTypesService {
   static async detectType(
     folder: string,
   ): Promise<{ type: ProjectType; root: string }> {
+    const order = detectOrder();
     const roots = await Promise.all(
-      DETECT_ORDER.map((type) => typeMains[type].detectRoot(folder)),
+      order.map((type) => mainOf(type).detectRoot(folder)),
     );
     const index = roots.findIndex((root) => !!root);
     return index === -1
-      ? { type: DETECT_ORDER[DETECT_ORDER.length - 1], root: folder }
-      : { type: DETECT_ORDER[index], root: roots[index] as string };
+      ? { type: order[order.length - 1], root: folder }
+      : { type: order[index], root: roots[index] as string };
+  }
+
+  /**
+   * The saved connection of a project was edited: its type updates what
+   * the project's own files say about it (dbt: profiles.yml). A type that
+   * keeps nothing about the connection in the project has nothing to do.
+   */
+  static async onConnectionEdited(
+    project: Project,
+    connection: ConnectionInput,
+  ): Promise<{ success: boolean; errors: string[] }> {
+    return (
+      (await mainOf(getProjectType(project)).onConnectionEdited?.(
+        project,
+        connection,
+      )) ?? { success: true, errors: [] }
+    );
+  }
+
+  /**
+   * The project root inside an unpacked archive: the first type that finds
+   * one of its projects there, else null.
+   */
+  static async findInArchive(extractedFolder: string): Promise<string | null> {
+    const roots = await Promise.all(
+      detectOrder().map(
+        async (type) =>
+          (await mainOf(type).findInArchive?.(extractedFolder)) ?? null,
+      ),
+    );
+    return roots.find((root) => !!root) ?? null;
+  }
+
+  /**
+   * What a cloned repository holds: the first type that recognizes it says
+   * where the project is and which connection its files describe.
+   */
+  static async readCloned(folder: string): Promise<ClonedProject | null> {
+    const found = await Promise.all(
+      detectOrder().map(
+        async (type) => (await mainOf(type).readCloned?.(folder)) ?? null,
+      ),
+    );
+    return found.find((cloned) => !!cloned) ?? null;
+  }
+
+  /** The name a cloned project of `type` gets, or undefined for the repository's. */
+  static async nameForClone(
+    type: ProjectType,
+    projectPath: string,
+    repositoryName: string,
+  ): Promise<string | undefined> {
+    return mainOf(type).nameForClone?.(projectPath, repositoryName);
+  }
+
+  /** Whether a folder can be imported as a project of `type`, and under which name. */
+  static async inspectImported(
+    type: ProjectType,
+    projectPath: string,
+  ): Promise<{ errors: string[]; name?: string }> {
+    return (
+      (await mainOf(type).inspectImported?.(projectPath)) ?? { errors: [] }
+    );
+  }
+
+  /** An imported or cloned project has its final name; before it is saved. */
+  static async prepareImported(type: ProjectType, imported: ImportedProject) {
+    await mainOf(type).prepareImported?.(imported);
+  }
+
+  /** The same, after the project was saved. */
+  static async finishImported(type: ProjectType, imported: ImportedProject) {
+    await mainOf(type).finishImported?.(imported);
   }
 }

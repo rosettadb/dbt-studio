@@ -1,4 +1,7 @@
 import './mocks';
+import {
+  parseProjectConnectionFiles,
+} from './dbtFiles';
 import fs from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
@@ -104,7 +107,7 @@ describe('parseProjectConnectionFiles characterization', () => {
         path.join(dir, 'profiles.yml'),
         yaml.dump({ proj: { target: 'dev', outputs: { dev: output } } }),
       );
-      const result = await ConnectorsService.parseProjectConnectionFiles(dir);
+      const result = await parseProjectConnectionFiles(dir);
       // Temp paths differ per run, so mask the project directory.
       expect(
         JSON.parse(JSON.stringify(result).split(dir).join('<PROJECT_DIR>')),
@@ -115,7 +118,7 @@ describe('parseProjectConnectionFiles characterization', () => {
   it('returns nothing without profiles.yml or main.conf', async () => {
     const dir = makeTempProject();
     await expect(
-      ConnectorsService.parseProjectConnectionFiles(dir),
+      parseProjectConnectionFiles(dir),
     ).resolves.toEqual({});
   });
 });

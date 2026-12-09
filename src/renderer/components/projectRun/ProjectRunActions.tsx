@@ -3,9 +3,20 @@ import { Edit, Terminal } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import type { Project, ProjectRunCommand } from '../../../types/backend';
 import type { ProjectRunOption } from '../../../types/projectTypes';
+import type {
+  ProjectMenuGroup,
+  ProjectMenuItem,
+} from '../../../extensionApi/renderer';
+import {
+  useProjectMenuGroups,
+  useProjectMenuItems,
+} from '../../../extensionHost/renderer/contributions.renderer';
 import { useAppContext } from '../../hooks';
-import { useUpdateProject } from '../../controllers';
-import { projectTypeUiOf } from '../projectTypes';
+import { useGetSettings, useUpdateProject } from '../../controllers';
+import {
+  usePaletteCommands,
+  type RegisteredCommand,
+} from '../commandPalette/commands';
 import { useRunAction, type RunActionOption } from '../runActions/store';
 import { shellSessions } from '../terminal/shell/shellSessions';
 import {
@@ -18,26 +29,28 @@ import { EditRunCommandsModal } from './EditRunCommandsModal';
 /** Id of the project's entry on the Run button of the top bar. */
 export const PROJECT_RUN_ACTION_ID = 'project.run';
 const EDIT_COMMANDS_ID = 'project.edit-commands';
-// What a dbt project runs until the user picks something else.
-const DEFAULT_OPTION_ID = 'dbt.run';
 
 const NO_OPTIONS: ProjectRunOption[] = [];
 const NO_COMMANDS: ProjectRunCommand[] = [];
+const NO_GROUP_OPTIONS: Record<string, ProjectRunOption[]> = {};
 
 type RegistrationProps = {
   project: Project;
-  /** The project type's own options (dbt commands, ...). */
-  typeOptions: ProjectRunOption[];
+  /** What extensions added for this project (dbt commands, ...), in order. */
+  contributedOptions: ProjectRunOption[];
+  /** Those of them the command palette offers too. */
+  paletteCommands: RegisteredCommand[];
 };
 
 /**
- * Puts the project on the Run button of the top bar: the type's options
+ * Puts the project on the Run button of the top bar: what extensions added
  * followed by the user's own commands, with the one picked last as what
  * the button runs. Renders only the dialog that edits the commands.
  */
 const ProjectRunRegistration: React.FC<RegistrationProps> = ({
   project,
-  typeOptions,
+  contributedOptions,
+  paletteCommands,
 }) => {
   const { env } = useAppContext();
   const isLocal = env !== 'cloud';
@@ -52,6 +65,19 @@ const ProjectRunRegistration: React.FC<RegistrationProps> = ({
   }, []);
 
   const commands = project.runCommands ?? NO_COMMANDS;
+
+  // While one contributed option runs the others wait for it: the Run
+  // button shows progress instead of starting something on top. An
+  // `independent` option stays out of this, both ways.
+  const isBlocked = contributedOptions.some(
+    (option) => !option.independent && option.isRunning,
+  );
+  const typeOptions = contributedOptions.map((option) =>
+    isBlocked && !option.independent && !option.isRunning
+      ? { ...option, isRunning: true, stop: undefined }
+      : option,
+  );
+  usePaletteCommands(paletteCommands, !isBlocked);
 
   // The user's commands run on this machine, so the cloud environment has
   // none. Whether one is running is read from its terminal session.
@@ -80,7 +106,7 @@ const ProjectRunRegistration: React.FC<RegistrationProps> = ({
   const runOptions = [...typeOptions, ...commandOptions];
   const selected =
     runOptions.find((option) => option.id === project.selectedRunOptionId) ??
-    runOptions.find((option) => option.id === DEFAULT_OPTION_ID) ??
+    runOptions.find((option) => option.isDefault) ??
     runOptions[0];
 
   const menuOptions: RunActionOption[] = runOptions.map((option) => ({
@@ -134,8 +160,8 @@ const ProjectRunRegistration: React.FC<RegistrationProps> = ({
       onSelectOption: handleSelectOption,
     };
   } else if (isLocal) {
-    // Nothing to run yet (a project type without commands of its own): the
-    // button is the way in to adding the first command.
+    // Nothing to run yet (no extension added anything for this project):
+    // the button is the way in to adding the first command.
     action = {
       id: PROJECT_RUN_ACTION_ID,
       label: 'Add Run Command',
@@ -168,24 +194,155 @@ const ProjectRunRegistration: React.FC<RegistrationProps> = ({
   );
 };
 
+// Reports whether a contributed entry is busy. One per entry, so each
+// entry's hook runs in a component of its own.
+const BusyProbe: React.FC<{
+  item: ProjectMenuItem & { useIsBusy: () => boolean };
+  onChange: (id: string, isBusy: boolean) => void;
+}> = ({ item, onChange }) => {
+  const isBusy = item.useIsBusy();
+  React.useEffect(() => {
+    onChange(item.id, isBusy);
+    return () => onChange(item.id, false);
+  }, [item.id, isBusy, onChange]);
+  return null;
+};
+
+type GroupOptionsProps = {
+  project: Project;
+  groups: ReadonlyArray<ProjectMenuGroup>;
+  /** The options of the groups mounted so far, by group id. */
+  collected: Record<string, ProjectRunOption[]>;
+  children: (
+    optionsByGroup: Record<string, ProjectRunOption[]>,
+  ) => React.ReactNode;
+};
+
+/**
+ * Mounts the groups one inside the other and hands the options of all of
+ * them to `children`. Each group component keeps its own state and dialogs.
+ */
+const GroupOptions: React.FC<GroupOptionsProps> = ({
+  project,
+  groups,
+  collected,
+  children,
+}) => {
+  const [group, ...rest] = groups;
+  if (!group) return <>{children(collected)}</>;
+  return (
+    <group.Component key={group.id} project={project}>
+      {(options) => (
+        <GroupOptions
+          project={project}
+          groups={rest}
+          collected={{ ...collected, [group.id]: options }}
+        >
+          {children}
+        </GroupOptions>
+      )}
+    </group.Component>
+  );
+};
+
+// As in the registries: lowest first, those without an order last.
+const orderOf = (entry: { order?: number }): number =>
+  entry.order ?? Number.MAX_SAFE_INTEGER;
+
 /**
  * The project's entry on the Run button of the top bar. Rendered by the
- * project screen for every project type.
+ * project screen for every project. What is in the dropdown comes from
+ * extensions (`api.projectMenu.addItem` and `addGroup`): each entry and
+ * group says itself which projects it is for, and this component knows
+ * none of them.
  */
 export const ProjectRunActions: React.FC<{ project: Project }> = ({
   project,
 }) => {
-  const { RunOptions } = projectTypeUiOf(project);
-  if (!RunOptions) {
-    return (
-      <ProjectRunRegistration project={project} typeOptions={NO_OPTIONS} />
+  const { env } = useAppContext();
+  const { data: settings } = useGetSettings();
+  const isCloud = env === 'cloud';
+
+  const allGroups = useProjectMenuGroups();
+  const allItems = useProjectMenuItems();
+  const groups = allGroups.filter(
+    (group) => !group.when || group.when(project),
+  );
+  // In the cloud environment the entries that only work on this machine are
+  // left out, and the other way around.
+  const items = allItems.filter(
+    (item) =>
+      (!item.when || item.when(project)) &&
+      !(isCloud ? item.localOnly : item.cloudOnly),
+  );
+
+  // Which entries are busy with something they started.
+  const [busyItems, setBusyItems] = React.useState<Record<string, boolean>>({});
+  const reportBusy = React.useCallback((id: string, isBusy: boolean) => {
+    setBusyItems((previous) =>
+      (previous[id] ?? false) === isBusy
+        ? previous
+        : { ...previous, [id]: isBusy },
     );
-  }
+  }, []);
+
+  const optionOf = (item: ProjectMenuItem): ProjectRunOption => ({
+    id: item.id,
+    label: item.name,
+    subTitle: item.subTitle,
+    icon: <item.icon />,
+    dividerBefore: item.dividerBefore,
+    isDefault: item.isDefault,
+    run: () => item.onSelect({ project, settings }),
+    isRunning: busyItems[item.id] ?? false,
+  });
+
+  const paletteCommands: RegisteredCommand[] = items.flatMap((item) =>
+    item.command
+      ? [{ ...item.command, run: () => item.onSelect({ project, settings }) }]
+      : [],
+  );
+
   return (
-    <RunOptions project={project}>
-      {(typeOptions) => (
-        <ProjectRunRegistration project={project} typeOptions={typeOptions} />
+    <>
+      {items.map((item) =>
+        item.useIsBusy ? (
+          <BusyProbe
+            key={item.id}
+            item={item as ProjectMenuItem & { useIsBusy: () => boolean }}
+            onChange={reportBusy}
+          />
+        ) : null,
       )}
-    </RunOptions>
+      <GroupOptions
+        project={project}
+        groups={groups}
+        collected={NO_GROUP_OPTIONS}
+      >
+        {(optionsByGroup) => {
+          // Entries and groups in one list by `order`; equal ones stay as
+          // they were added, groups first.
+          const contributedOptions = [
+            ...groups.map((group) => ({
+              order: orderOf(group),
+              options: optionsByGroup[group.id] ?? NO_OPTIONS,
+            })),
+            ...items.map((item) => ({
+              order: orderOf(item),
+              options: [optionOf(item)],
+            })),
+          ]
+            .sort((a, b) => a.order - b.order)
+            .flatMap((entry) => entry.options);
+          return (
+            <ProjectRunRegistration
+              project={project}
+              contributedOptions={contributedOptions}
+              paletteCommands={paletteCommands}
+            />
+          );
+        }}
+      </GroupOptions>
+    </>
   );
 };

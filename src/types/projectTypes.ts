@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { Project } from './backend';
+import type { ConnectionInput, Project } from './backend';
 
 /**
  * Project types (plan 95a). A project's type decides what Studio creates in
@@ -10,15 +10,22 @@ import type { Project } from './backend';
  * - Definitions and lookups: src/shared/projectTypes.ts
  * - Main process (scaffold, connection changes, clone/import detection):
  *   src/main/services/projectTypes.service.ts
- * - Renderer (type icons, Run button options):
+ * - Renderer (type icons):
  *   src/renderer/components/projectTypes/
  *
  * Screens, services and hooks never compare `project.type`; they read the
  * type's capabilities or go through those three modules.
+ *
+ * A type other than Analytics comes from an extension, which adds all three
+ * parts with `api.projectTypes.register` in its main and UI halves.
  */
 
-/** Every project type. A project saved without `type` is a dbt project. */
-export type ProjectType = 'dbt' | 'analytics';
+/**
+ * The id of a project type: `analytics` (Studio's own), `dbt` (the dbt
+ * extension's), or one another extension adds. A project saved without
+ * `type` is a dbt project.
+ */
+export type ProjectType = string;
 
 /** What the project workspace shows for a type. */
 export interface ProjectTypeCapabilities {
@@ -50,6 +57,8 @@ export interface ProjectTemplateItem {
 
 export interface ProjectTypeDefinition {
   id: ProjectType;
+  /** Position in the New Project wizard, lowest first. */
+  order?: number;
   /** Lower-case noun, e.g. "dbt project". */
   label: string;
   /** Title-case heading, e.g. "dbt Project". */
@@ -71,24 +80,31 @@ export interface ScaffoldInput {
   connectionId?: string;
 }
 
-/** Main-process behaviour of one project type (projectTypes.service.ts). */
-export interface ProjectTypeMain {
-  /** Write the new project's files. Runs before the project is saved. */
-  scaffold(input: ScaffoldInput): Promise<void>;
-  /** The project connection was set or changed. */
-  onConnectionChanged(project: Project): Promise<void>;
-  /** Extra fields read from the project's own files on every project read. */
-  readConnectionFiles(project: Project): Promise<Partial<Project>>;
-  /**
-   * The project root inside `folder` when the folder holds a project of
-   * this type (clone and import), else null.
-   */
-  detectRoot(folder: string): Promise<string | null>;
+/** What `readCloned` found in a cloned repository. */
+export interface ClonedProject {
+  /** The project root, which may be below the repository's root. */
+  root: string;
+  /** The connection the project's own files describe. */
+  connectionInput?: ConnectionInput;
+  /** Extra fields for the window (dbt: `dbtConnection`, `rosettaConnection`). */
+  fields?: Record<string, unknown>;
+}
+
+/** A project that came from outside Studio, as its type's hooks see it. */
+export interface ImportedProject {
+  projectPath: string;
+  /** The final, unique project name. */
+  name: string;
+  /** `clone`: from a repository. `folder`: a folder or an archive. */
+  source: 'clone' | 'folder';
+  /** A connection was picked for it already. */
+  hasConnection: boolean;
 }
 
 /**
- * One thing a project type lets the Run button of the top bar run: a dbt
- * command, a Rosetta layer generation, an entry an extension added.
+ * One thing the Run button of the top bar can run for a project: a dbt
+ * command, a Rosetta layer generation, an entry an extension added. The
+ * extension that owns it adds it with `api.projectMenu` (extensionApi).
  */
 export interface ProjectRunOption {
   id: string;
@@ -103,20 +119,81 @@ export interface ProjectRunOption {
   disabled?: boolean;
   /** Why the option can't run, or anything else worth a tooltip. */
   tooltip?: string;
+  /**
+   * What the Run button runs until the user picks something else. The
+   * first option that says so wins.
+   */
+  isDefault?: boolean;
+  /**
+   * Runs apart from the others (a server that stays up): it does not keep
+   * them from starting, and they do not keep it from starting. Without it,
+   * while one option runs the others wait for it.
+   */
+  independent?: boolean;
 }
 
 /** Renderer side of one project type (components/projectTypes). */
 export interface ProjectTypeUi {
   /** Type icon at `size` px. */
   Icon: React.ComponentType<{ size?: number }>;
+}
+
+/** Main-process behaviour of one project type (projectTypes.service.ts). */
+export interface ProjectTypeMain {
+  /** Write the new project's files. Runs before the project is saved. */
+  scaffold(input: ScaffoldInput): Promise<void>;
+  /** The project connection was set or changed. */
+  onConnectionChanged(project: Project): Promise<void>;
+  /** Extra fields read from the project's own files on every project read. */
+  readConnectionFiles(project: Project): Promise<Partial<Project>>;
   /**
-   * The type's own options for the Run button of the top bar. It hands them
-   * to `children` and may render dialogs its options open, but no button.
-   * Absent when the type has none; the user's own commands are added for
-   * every type.
+   * The project root inside `folder` when the folder holds a project of
+   * this type (clone and import), else null.
    */
-  RunOptions?: React.ComponentType<{
-    project: Project;
-    children: (options: ProjectRunOption[]) => React.ReactNode;
-  }>;
+  detectRoot(folder: string): Promise<string | null>;
+
+  // The rest is optional: what a type does when one of its projects comes
+  // from outside Studio, or when its connection is edited.
+
+  /**
+   * The saved connection of the project was edited (not replaced): update
+   * what the project's own files say about it, keeping what the user
+   * changed in them. `errors` are shown to the user per project.
+   */
+  onConnectionEdited?(
+    project: Project,
+    connection: ConnectionInput,
+  ): Promise<{ success: boolean; errors: string[] }>;
+  /**
+   * The project root inside an unpacked archive (ZIP, TAR) that is being
+   * imported, else null.
+   */
+  findInArchive?(extractedFolder: string): Promise<string | null>;
+  /**
+   * A repository was cloned to `folder`: where the project is in it, and
+   * the connection its own files describe, if any. Null when the folder
+   * holds no project of this type. `fields` go to the window with the
+   * result of the clone.
+   */
+  readCloned?(folder: string): Promise<ClonedProject | null>;
+  /**
+   * A cloned project is about to be named after its repository. Returns
+   * the name to use (the type may also write it into its own files), or
+   * undefined to use the repository's name as it is.
+   */
+  nameForClone?(
+    projectPath: string,
+    repositoryName: string,
+  ): Promise<string | undefined>;
+  /**
+   * A folder is being imported as a project of this type. `errors` refuse
+   * it; `name` replaces the folder's name as the project name.
+   */
+  inspectImported?(
+    projectPath: string,
+  ): Promise<{ errors: string[]; name?: string }>;
+  /** An imported or cloned project has its final name; before it is saved. */
+  prepareImported?(imported: ImportedProject): Promise<void>;
+  /** The same, after the project was saved. */
+  finishImported?(imported: ImportedProject): Promise<void>;
 }

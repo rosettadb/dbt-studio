@@ -1,10 +1,27 @@
 import React from 'react';
-import type { DashboardCard } from '../../../extensionApi/renderer';
+import InsertChart from '@mui/icons-material/InsertChart';
+import type {
+  DashboardCard,
+  NavigationItem,
+} from '../../../extensionApi/renderer';
 import { icons } from '../../../extensionApi/studio/icons';
-import { analyticsWorkspaceTab } from './workspaceTab';
 
-/** The screen the Home card opens: the SQL Editor, on the Analytics tab. */
-const ANALYTICS_HOME_PATH = '/app/sql';
+/** Route of the Analytics screen. */
+export const ANALYTICS_SCREEN_PATH = '/app/analytics';
+
+const AnalyticsNavIcon: React.FC = () => <InsertChart color="primary" />;
+
+// The Analytics entry in the sidebar: right under Notebooks (400), before
+// Object Explorer (500).
+export const analyticsNavigationItem: NavigationItem = {
+  id: 'analytics',
+  path: ANALYTICS_SCREEN_PATH,
+  label: 'Analytics',
+  description: 'Build dashboards and charts on your connections',
+  icon: AnalyticsNavIcon,
+  testId: 'nav-item-analytics',
+  order: 450,
+};
 
 const AnalyticsCardIcon: React.FC = () => (
   <img
@@ -23,11 +40,9 @@ export const analyticsDashboardCard: DashboardCard = {
   category: 'BI & Viz',
   description: 'Visualize your data with powerful dashboards and charts.',
   icon: AnalyticsCardIcon,
-  path: ANALYTICS_HOME_PATH,
+  path: ANALYTICS_SCREEN_PATH,
   onSelect: ({ navigate, openSidebar }) => {
     openSidebar();
-    navigate(ANALYTICS_HOME_PATH, {
-      state: { tab: analyticsWorkspaceTab.id },
-    });
+    navigate(ANALYTICS_SCREEN_PATH);
   },
 };

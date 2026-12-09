@@ -19,6 +19,11 @@ import type {
 } from '../extensionHost/renderer/documents.renderer';
 import type { Project, SettingsType } from '../types/backend';
 import type {
+  ProjectRunOption,
+  ProjectTypeDefinition,
+  ProjectTypeUi,
+} from '../types/projectTypes';
+import type {
   Disposable,
   ExtensionConnectionDescriptor,
   ExtensionDescription,
@@ -31,6 +36,7 @@ import type {
 } from '../connections/core/ui.renderer';
 import type {
   FileViewDefinition,
+  FileViewMatchContext,
   FileViewProps,
 } from '../renderer/components/fileViews/types';
 import type {
@@ -40,6 +46,8 @@ import type {
 } from '../renderer/components/terminal/panels/types';
 
 export type { ConnectionFormProps, ConnectionUi };
+
+export type { ProjectRunOption, ProjectTypeDefinition, ProjectTypeUi };
 
 /**
  * A database an extension adds, UI side: its facts (`descriptor`, the same
@@ -59,6 +67,7 @@ export type {
   FileWillSaveEvent,
   FileWillSaveParticipant,
   FileViewDefinition,
+  FileViewMatchContext,
   FileViewProps,
   TerminalPanelContext,
   TerminalPanelDefinition,
@@ -66,6 +75,8 @@ export type {
 };
 export {
   Slot,
+  useProjectMenuGroups,
+  useProjectMenuItems,
   useSlot,
   useWorkspaceTabs,
 } from '../extensionHost/renderer/contributions.renderer';
@@ -185,6 +196,18 @@ export interface FileTreeRowAction {
   Component: React.ComponentType<FileTreeRow>;
 }
 
+/**
+ * The icon of matching files in the project file tree, in place of the one
+ * Studio picks from the file name. The first icon that matches a row wins.
+ */
+export interface FileTreeIcon {
+  id: string;
+  order?: number;
+  when: (row: FileTreeRow) => boolean;
+  /** Sized by the row: render the icon with `fontSize="inherit"`. */
+  Component: React.ComponentType<FileTreeRow>;
+}
+
 /** What shows when the pointer rests on the name of a matching tree row. */
 export interface FileTreeHoverPreview {
   id: string;
@@ -197,9 +220,17 @@ export interface ProjectMenuContext {
   settings?: SettingsType;
 }
 
-/** An entry in the run menu of the project screen's top bar. */
+/**
+ * An entry in the dropdown of the Run button, in the top bar of the project
+ * screen. Picking it makes it what the Run button runs; `onSelect` is called
+ * when the user then presses Run.
+ */
 export interface ProjectMenuItem {
   id: string;
+  /**
+   * Position in the dropdown, lowest first, among all entries and groups
+   * (`ProjectMenuGroup`) of all extensions.
+   */
   order?: number;
   name: string;
   subTitle: string;
@@ -209,7 +240,132 @@ export interface ProjectMenuItem {
   /** Shown only when Studio runs things on Rosetta Cloud. */
   cloudOnly?: boolean;
   dividerBefore?: boolean;
+  /** The projects that get the entry. Absent: every project. */
+  when?: (project: Project) => boolean;
+  /**
+   * What the Run button runs until the user picks something else. The
+   * first entry or option of the dropdown that says so wins.
+   */
+  isDefault?: boolean;
   onSelect: (context: ProjectMenuContext) => void;
+  /**
+   * A React hook: true while what this entry started is still running. The
+   * Run button shows progress meanwhile, so nothing else is started on top
+   * of it.
+   */
+  useIsBusy?: () => boolean;
+  /**
+   * Also offers the entry in the command palette under this id and label,
+   * while it can be run.
+   */
+  command?: { id: string; label: string };
+}
+
+/**
+ * Several entries of the Run button's dropdown that share state: the dbt
+ * commands, which all use one command runner and one dialog. `Component`
+ * is mounted while a matching project is open. It calls `children` with its
+ * options on every render and renders what that returns, next to dialogs
+ * of its own; it draws no button.
+ */
+export interface ProjectMenuGroup {
+  id: string;
+  /** Position of the whole group; see `ProjectMenuItem.order`. */
+  order?: number;
+  /** The projects that get the group. Absent: every project. */
+  when?: (project: Project) => boolean;
+  Component: React.ComponentType<{
+    project: Project;
+    children: (options: ProjectRunOption[]) => React.ReactNode;
+  }>;
+}
+
+/**
+ * An entry at the right end of the status bar at the bottom of the window
+ * (a tool's version, for example).
+ */
+export interface StatusBarItem {
+  id: string;
+  /** Position, lowest first. Studio's own use 200, 300, 500. */
+  order?: number;
+  /**
+   * Renders the entry with `StatusBarValue` (from `@rosetta/studio-api`), so
+   * it looks like the others and gets its separator; return null to show
+   * nothing (the tool is not installed).
+   */
+  Component: React.ComponentType;
+}
+
+/** What a question of the first-run setup wizard gets. */
+export interface SetupChoiceProps<S = any> {
+  /** The answers of this item so far. */
+  state: S;
+  setState: (update: (previous: S) => S) => void;
+  /**
+   * Marks the question answered and opens the next one. With
+   * `resetFollowing`, every question after this one counts as unanswered
+   * again (the answer changed what they are about).
+   */
+  onDone: (options?: { resetFollowing?: boolean }) => void;
+}
+
+/** One question the first-run setup wizard asks. */
+export interface SetupChoice<S = any> {
+  id: string;
+  /** Heading while the question is open. */
+  title: (state: S) => string;
+  /** Heading once it is answered. */
+  doneTitle: string;
+  /** The answer in a few words, shown next to the heading once answered. */
+  summary: (state: S) => string;
+  Component: React.ComponentType<SetupChoiceProps<S>>;
+  /**
+   * Shows a Continue button under the component. Without it the component
+   * calls `onDone` itself when an answer is picked.
+   */
+  continueButton?: boolean;
+}
+
+/** One row of the wizard's install page. */
+export interface SetupInstall {
+  label: string;
+  icon: React.ReactElement;
+  /**
+   * Installs what was chosen. `report.detail` says what is being installed
+   * right now (and how far along, 0 to 100); `report.warning` is shown with
+   * the finished row. Throw to fail the row; the user can retry it.
+   */
+  run: (report: {
+    detail: (text: string, progress?: number) => void;
+    warning: (text: string) => void;
+  }) => Promise<{ version?: string; path?: string }>;
+}
+
+/**
+ * Something the first-run setup wizard sets up: the questions it asks and
+ * what it then installs. Studio installs Python first, then every item in
+ * order.
+ */
+export interface SetupItem<S = any> {
+  /** Also the key of its install row. */
+  id: string;
+  order?: number;
+  initialState: S;
+  /**
+   * Runs once when the wizard opens, to fetch what the questions need (the
+   * versions to offer). It puts what it fetched into the state itself.
+   */
+  load?: (setState: (update: (previous: S) => S) => void) => void;
+  choices: SetupChoice<S>[];
+  /** The install row for the answers, or null when nothing is installed. */
+  install: (state: S) => SetupInstall | null;
+  /**
+   * The oldest Python 3 minor version the answers need (dbt 2.x: 11).
+   * Studio installs a Python that is new enough before the items.
+   */
+  pythonRequirement?: (
+    state: S,
+  ) => { minMinor: number; neededBy: string } | null;
 }
 
 /** What a workspace tab's two parts get from the screen that hosts it. */
@@ -293,6 +449,25 @@ export interface AppProvider {
   Component: React.ComponentType<{ children: React.ReactNode }>;
 }
 
+/**
+ * A command the user can type into the CONSOLE panel of the project screen
+ * (next to `git` and `python`, which are Studio's own).
+ */
+export interface ConsoleCommand {
+  /** What the typed line starts with, for example `dbt`. Also the id. */
+  id: string;
+  /** Position in the list of allowed commands, lowest first. */
+  order?: number;
+  /**
+   * The command line that is actually run for what the user typed: the
+   * tool's real path in place of its name, in the folder it must run in.
+   */
+  resolve: (
+    typed: string,
+    context: { project: Project; settings?: SettingsType },
+  ) => string;
+}
+
 export interface CommandDefinition {
   id: string;
   label: string;
@@ -372,9 +547,14 @@ export interface ExtensionRendererApi {
   readonly fileTree: {
     addRowAction: (action: FileTreeRowAction) => Disposable;
     addHoverPreview: (preview: FileTreeHoverPreview) => Disposable;
+    /** Replaces the icon of matching files (folders keep theirs). */
+    addIcon: (icon: FileTreeIcon) => Disposable;
   };
   readonly projectMenu: {
+    /** One entry in the dropdown of the project's Run button. */
     addItem: (item: ProjectMenuItem) => Disposable;
+    /** Entries that share state, from a component that provides them. */
+    addGroup: (group: ProjectMenuGroup) => Disposable;
   };
   readonly panels: {
     /** A tab in the bottom panel of the project screen. */
@@ -383,6 +563,30 @@ export interface ExtensionRendererApi {
   readonly commands: {
     /** A command in the command palette (Ctrl/Cmd+Shift+P). */
     add: (command: CommandDefinition) => Disposable;
+  };
+  readonly projectTypes: {
+    /**
+     * Adds a kind of project, UI side: what it is (`definition`, the same
+     * object the main half registers) and its icon (`ui`). An id that is
+     * already taken is refused. What its projects can run is added with
+     * `projectMenu`.
+     */
+    register: (
+      definition: ProjectTypeDefinition,
+      ui: ProjectTypeUi,
+    ) => Disposable;
+  };
+  readonly setup: {
+    /** Adds questions and an install row to the first-run setup wizard. */
+    addItem: (item: SetupItem) => Disposable;
+  };
+  readonly console: {
+    /** Lets the user run a tool from the CONSOLE panel by its name. */
+    addCommand: (command: ConsoleCommand) => Disposable;
+  };
+  readonly statusBar: {
+    /** An entry at the right end of the status bar. */
+    addItem: (item: StatusBarItem) => Disposable;
   };
   readonly ipc: {
     /** Calls a handler the main half registered with `api.ipc.handle`. */

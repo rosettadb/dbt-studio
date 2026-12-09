@@ -11,12 +11,14 @@ import type {
   FileTreeRow,
   FileTreeRowAction,
 } from '../../../extensionApi/renderer';
+import { useIsDbtV2 } from './dbtApi';
 import { isPipelineFile } from './parsePipelineConfig';
 import {
   getPipelineRelativeName,
   getPipelineRelativePath,
 } from './getPipelineRelativeName';
 import { pipelineRunStore } from './pipelineRunStore';
+import { useGetRunnerInfo } from './pipelineControllers';
 
 const isPipelineRow = (row: FileTreeRow): boolean =>
   !row.isFolder && isPipelineFile(row.path);
@@ -28,8 +30,8 @@ const CloudRunAction: React.FC<FileTreeRow> = ({
   gitStatus,
 }) => {
   const { data: settings } = useGetSettings();
-  const isAvailable =
-    settings?.env === 'cloud' && !settings?.dbtVersion?.startsWith('2.');
+  const isDbtV2 = useIsDbtV2();
+  const isAvailable = settings?.env === 'cloud' && !isDbtV2;
   if (!isAvailable) return null;
 
   return (
@@ -80,10 +82,9 @@ const LocalRunAction: React.FC<FileTreeRow> = ({
   projectPath,
 }) => {
   const { data: settings } = useGetSettings();
-  const isAvailable =
-    settings?.env !== 'cloud' &&
-    !settings?.dbtVersion?.startsWith('2.') &&
-    !!settings?.runnerPath;
+  const { data: runner } = useGetRunnerInfo();
+  const isDbtV2 = useIsDbtV2();
+  const isAvailable = settings?.env !== 'cloud' && !isDbtV2 && !!runner;
   if (!isAvailable) return null;
 
   return (

@@ -1,12 +1,18 @@
 import type { ExtensionRendererModule } from '../../extensionApi/renderer';
 import { analyticsManifest } from '../../extensions/analytics/manifest.shared';
 import { analyticsRenderer } from '../../extensions/analytics/renderer';
+import { dbtManifest } from '../../extensions/dbt/manifest.shared';
+import { dbtRenderer } from '../../extensions/dbt/renderer';
+import { dbtChartsManifest } from '../../extensions/dbt-charts/manifest.shared';
+import { dbtChartsRenderer } from '../../extensions/dbt-charts/renderer';
 import { mediaManifest } from '../../extensions/media/manifest.shared';
 import { mediaRenderer } from '../../extensions/media/renderer';
 import { notebooksManifest } from '../../extensions/notebooks/manifest.shared';
 import { notebooksRenderer } from '../../extensions/notebooks/renderer';
 import { pipelineManifest } from '../../extensions/pipeline/manifest.shared';
 import { pipelineRenderer } from '../../extensions/pipeline/renderer';
+import { rosettaCliManifest } from '../../extensions/rosetta-cli/manifest.shared';
+import { rosettaCliRenderer } from '../../extensions/rosetta-cli/renderer';
 import { sqlManifest } from '../../extensions/sql/manifest.shared';
 import { sqlRenderer } from '../../extensions/sql/renderer';
 
@@ -23,7 +29,12 @@ export interface BuiltinRendererExtension {
  * `src/extensions/` that import from it.
  */
 export const builtinRendererExtensions: BuiltinRendererExtension[] = [
+  { manifest: dbtManifest, module: dbtRenderer },
+  { manifest: rosettaCliManifest, module: rosettaCliRenderer },
   { manifest: pipelineManifest, module: pipelineRenderer },
+  // After Pipelines: the project agent lists the chart tools after the
+  // pipeline tools.
+  { manifest: dbtChartsManifest, module: dbtChartsRenderer },
   { manifest: sqlManifest, module: sqlRenderer },
   { manifest: analyticsManifest, module: analyticsRenderer },
   { manifest: notebooksManifest, module: notebooksRenderer },

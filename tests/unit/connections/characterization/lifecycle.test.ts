@@ -7,6 +7,11 @@ import {
 } from './mocks';
 import databaseStore from '../../../../src/main/database';
 import ConnectorsService from '../../../../src/main/services/connectors.service';
+import {
+  generateProfilesYml,
+  generateRosettaYml,
+  loadConfigurations,
+} from './dbtFiles';
 import DuckLakeService from '../../../../src/main/services/duckLake.service';
 import DuckLakeInstanceStore from '../../../../src/main/services/duckLake/instanceStore.service';
 import { ProjectsService } from '../../../../src/main/services/index';
@@ -179,16 +184,20 @@ describe('updateConnection characterization', () => {
     expect(saved()[0].password).toBe('');
   });
 
-  it('non-dbt types skip the project files', async () => {
+  it('a project whose type keeps no connection files is left alone', async () => {
+    // An Analytics project on a query-only connection: nothing in its
+    // folder says anything about the connection.
+    const dir = makeTempProject();
     state.connections = [{ id: 'm1', connection: clone(FIXTURES.mysql[0].conn) }];
-    (ProjectsService.loadProjects as jest.Mock).mockClear();
+    state.projects = [{ ...seedProject(dir, 'm1'), type: 'analytics' }];
+    const filesBefore = fs.readdirSync(dir);
     await ConnectorsService.updateConnection({
       connection: {
         id: 'm1',
         connection: { ...clone(FIXTURES.mysql[0].conn), host: 'new.example.com' },
       },
     } as any);
-    expect(ProjectsService.loadProjects).not.toHaveBeenCalled();
+    expect(fs.readdirSync(dir)).toEqual(filesBefore);
     expect(saved()[0].host).toBe('new.example.com');
   });
 
@@ -198,12 +207,12 @@ describe('updateConnection characterization', () => {
     state.connections = [{ id: 'pg1', connection: conn }];
     fs.writeFileSync(
       path.join(dir, 'profiles.yml'),
-      await ConnectorsService.generateProfilesYml('proj', conn),
+      await generateProfilesYml('proj', conn),
     );
     fs.mkdirSync(path.join(dir, 'rosetta'));
     fs.writeFileSync(
       path.join(dir, 'rosetta', 'main.conf'),
-      await ConnectorsService.generateRosettaYml(conn, 'proj'),
+      await generateRosettaYml(conn, 'proj'),
     );
     (ProjectsService.loadProjects as jest.Mock).mockResolvedValue([
       seedProject(dir, 'pg1'),
@@ -241,7 +250,7 @@ describe('loadConfigurations characterization', () => {
   const run = async (conn: any, dir: string) => {
     state.connections = [{ id: 'c1', connection: conn }];
     state.projects = [seedProject(dir, 'c1')];
-    return ConnectorsService.loadConfigurations('p1');
+    return loadConfigurations('p1');
   };
 
   it('writes profiles.yml and main.conf for a dbt connection', async () => {

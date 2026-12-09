@@ -4,6 +4,7 @@ import fs from 'fs-extra';
 import path from 'path';
 import { app } from 'electron';
 import { execFile } from 'child_process';
+import { createHash } from 'crypto';
 import AdmZip from 'adm-zip';
 import { downloadForInstall } from '../../../extensionApi/studioMain/installTask';
 import {
@@ -16,6 +17,7 @@ import {
 } from './pipelineShared';
 import SettingsService from '../../../extensionApi/studioMain/settingsService';
 import { getRunnerToolEnvironment } from './runnerEnvironment';
+import { getDbtAndRosettaTools, type StudioToolFacts } from './studioTools';
 import {
   collectRequirements,
   type RequirementWithPlugins,
@@ -73,27 +75,76 @@ function getRunnerRoot(): string {
   return path.join(app.getPath('userData'), 'runner');
 }
 
+// Where this app version's runner is set up: userData/runner/<app version>.
+// Worked out from the app version every time it is needed and never saved,
+// so an install only ever uses the runner it shipped with.
+function getRunnerInstallDir(): string {
+  return path.join(getRunnerRoot(), app.getVersion());
+}
+
+function hashFile(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    fs.createReadStream(filePath)
+      .on('error', reject)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+// Every file under dir by its path relative to dir, with its SHA-256 (a
+// symlink with its target). Null when dir does not exist.
+async function hashFolder(dir: string): Promise<Map<string, string> | null> {
+  if (!(await fs.pathExists(dir))) return null;
+  const hashes = new Map<string, string>();
+  const walk = async (current: string): Promise<void> => {
+    const entries = await fs.readdir(current, { withFileTypes: true });
+    for (const entry of entries) {
+      const entryPath = path.join(current, entry.name);
+      const relativePath = path.relative(dir, entryPath);
+      if (entry.isSymbolicLink()) {
+        hashes.set(relativePath, `link:${await fs.readlink(entryPath)}`);
+      } else if (entry.isDirectory()) {
+        await walk(entryPath);
+      } else if (entry.isFile()) {
+        hashes.set(relativePath, await hashFile(entryPath));
+      }
+    }
+  };
+  await walk(dir);
+  return hashes;
+}
+
+// Whether copyDir holds exactly the files of sourceDir, byte for byte.
+async function isSameRunner(
+  sourceDir: string,
+  copyDir: string,
+): Promise<boolean> {
+  const [source, copy] = await Promise.all([
+    hashFolder(sourceDir),
+    hashFolder(copyDir),
+  ]);
+  if (!source || !copy || source.size !== copy.size) return false;
+  for (const [file, hash] of source) {
+    if (copy.get(file) !== hash) return false;
+  }
+  return true;
+}
+
 // Tools Studio installs itself (Settings has their own pages or buttons):
-// where each one's path and version are kept. Which plugins need a tool, how
+// where each one is and which version it is. Which plugins need a tool, how
 // it is checked and how it is installed all come from the runner's plugin
 // manifest (`requires`); this only says where Studio's own installs are.
-const STUDIO_INSTALLED_TOOLS: Record<
-  string,
-  (settings: SettingsType) => { path?: string; version?: string }
-> = {
-  dbt: (settings) => ({
-    path: settings.dbtPath,
-    version: settings.dbtVersion,
-  }),
-  rosetta: (settings) => ({
-    path: settings.rosettaPath,
-    version: settings.rosettaVersion,
-  }),
-  kisql: (settings) => ({
+// dbt and the Rosetta CLI are asked from their extensions.
+const getStudioInstalledTools = async (
+  settings: SettingsType,
+): Promise<Record<string, StudioToolFacts>> => ({
+  ...(await getDbtAndRosettaTools()),
+  kisql: {
     path: settings.kisqlPath,
     version: settings.kisqlVersion,
-  }),
-};
+  },
+});
 
 function runTool(
   command: string,
@@ -151,11 +202,18 @@ export default class RunnerService {
   }
 
   // Copies the runner that ships inside the app into userData/runner/<app
-  // version> and points settings at it. It is copied rather than run in place
-  // because the install folder is read-only on macOS and Linux. Runs on every
-  // start but only copies after an app update (or when the copy is missing).
+  // version>. It is copied rather than run in place because the install
+  // folder is read-only on macOS and Linux. Runs on every start and copies
+  // whenever that folder does not match the shipped runner file for file: an
+  // app update, a missing or damaged copy, or a different runner another
+  // build of the same version left there (npm start and the installed app
+  // share userData). Nothing about the runner is saved in settings.
   // Without a bundled runner (unsupported platforms, or npm start when the
-  // download failed) whatever runner is already saved is kept.
+  // download failed) nothing is copied.
+  // Under npm start the project's runner is only copied when this version
+  // has no runner yet, so dev uses the installed app's runner and never
+  // replaces it. To test a runner that is not released yet, start with
+  // ROSETTA_COPY_DEV_RUNNER=1 and the project's runner is copied over it.
   static async copyBundledRunnerToUserData(): Promise<void> {
     const bundledDir = getBundledRunnerDir();
     if (
@@ -165,14 +223,18 @@ export default class RunnerService {
     }
 
     const version = app.getVersion();
-    const settings = await SettingsService.loadSettings();
-    const installDir = path.join(getRunnerRoot(), version);
-    const binaryPath = path.join(installDir, getRunnerBinaryFileName());
+    const installDir = getRunnerInstallDir();
+    const copyDevRunner = ['1', 'true'].includes(
+      (process.env.ROSETTA_COPY_DEV_RUNNER ?? '').toLowerCase(),
+    );
     if (
-      settings.runnerVersion === version &&
-      settings.runnerPath === binaryPath &&
-      (await fs.pathExists(binaryPath))
+      !app.isPackaged &&
+      !copyDevRunner &&
+      (await fs.pathExists(path.join(installDir, getRunnerBinaryFileName())))
     ) {
+      return;
+    }
+    if (await isSameRunner(bundledDir, installDir)) {
       return;
     }
 
@@ -184,14 +246,7 @@ export default class RunnerService {
     await fs.copy(bundledDir, stagingDir);
     await fs.move(stagingDir, installDir, { overwrite: true });
 
-    settings.runnerVersion = version;
-    settings.runnerPath = binaryPath;
-    settings.runnerHome =
-      (await this.locateRunnerHome(path.join(installDir, 'plugins-home'))) ||
-      '';
-    await SettingsService.saveSettings(settings);
-
-    // Settings now point at the new copy, so every other runner folder
+    // This app version only uses its own copy, so every other runner folder
     // (the previous version, older downloads) is unused.
     const runnerFolderNames = await fs.readdir(getRunnerRoot());
     await Promise.all(
@@ -199,6 +254,31 @@ export default class RunnerService {
         .filter((folderName) => folderName !== version)
         .map((folderName) => fs.remove(path.join(getRunnerRoot(), folderName))),
     );
+  }
+
+  // The runner binary of this app version (see getRunnerInstallDir).
+  static getRunnerBinaryPath(): string {
+    return path.join(getRunnerInstallDir(), getRunnerBinaryFileName());
+  }
+
+  // The RUNNER_HOME of this app version's runner, or null when it is not set
+  // up or has no plugins.json.
+  static async getRunnerHome(): Promise<string | null> {
+    const pluginsHome = path.join(getRunnerInstallDir(), 'plugins-home');
+    if (!(await fs.pathExists(pluginsHome))) return null;
+    return this.locateRunnerHome(pluginsHome);
+  }
+
+  // The local runner Studio uses, for Settings and the run buttons. Null
+  // when this app version has no runner set up.
+  static async getRunnerInfo(): Promise<{
+    path: string;
+    version: string;
+  } | null> {
+    const binaryPath = this.getRunnerBinaryPath();
+    return (await fs.pathExists(binaryPath))
+      ? { path: binaryPath, version: app.getVersion() }
+      : null;
   }
 
   // Returns the RUNNER_HOME path - the directory that directly contains
@@ -232,10 +312,15 @@ export default class RunnerService {
     const settings = await SettingsService.loadSettings();
     // The environment the runner itself is started with, so a tool counts
     // as installed exactly when a pipeline step would find it.
-    const env = await getRunnerToolEnvironment(settings);
+    const tools = await getStudioInstalledTools(settings);
+    const env = await getRunnerToolEnvironment({
+      ...settings,
+      dbtPath: tools.dbt.path,
+      rosettaPath: tools.rosetta.path,
+    });
     return Promise.all(
       requirements.map((requirement) =>
-        this.checkRequirement(requirement, settings, env),
+        this.checkRequirement(requirement, settings, env, tools),
       ),
     );
   }
@@ -244,11 +329,12 @@ export default class RunnerService {
     requirement: RequirementWithPlugins,
     settings: SettingsType,
     env: Record<string, string>,
+    tools: Record<string, StudioToolFacts>,
   ): Promise<RunnerRequirementStatus> {
     const { check, install } = requirement;
 
     if (install.type === 'auto') {
-      const installed = STUDIO_INSTALLED_TOOLS[requirement.id]?.(settings);
+      const installed = tools[requirement.id];
       if (installed?.path && installed.version) {
         return {
           ...requirement,

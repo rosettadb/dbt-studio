@@ -1,1 +1,4 @@
-export { useTaskManager } from '../../renderer/context/TaskManagerProvider';
+export {
+  TaskManagerContext,
+  useTaskManager,
+} from '../../renderer/context/TaskManagerProvider';

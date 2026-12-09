@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   duplicateMarkdown,
@@ -16,6 +16,7 @@ import {
 } from '../../../../../src/extensions/analytics/shared/analyticsBi';
 import { BiPagePreview } from '../../../../../src/extensions/analytics/renderer/bi/BiPagePreview';
 import { AnalyticsExamplesSection } from '../../../../../src/extensions/analytics/renderer/bi/examples/AnalyticsExamplesSection';
+import { DuplicateExampleNoticeDialog } from '../../../../../src/extensions/analytics/renderer/bi/examples/DuplicateExampleNoticeDialog';
 import { buildThumbnail } from '../../../../../src/extensions/analytics/renderer/bi/gallery/thumbnailModel';
 
 jest.mock(
@@ -128,6 +129,35 @@ describe('example dashboards', () => {
     );
     screen.getByText('Support Operations').click();
     expect(onOpenPage).toHaveBeenCalledWith('example:support-operations');
+  });
+
+  it('confirms before duplicating an example and supports cancel', () => {
+    const onCancel = jest.fn();
+    const onConfirm = jest.fn();
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <DuplicateExampleNoticeDialog
+          open
+          exampleTitle="Sales Overview"
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText('Duplicate example dashboard?')).toBeTruthy();
+    expect(screen.getByText('Sales Overview')).toBeTruthy();
+    expect(screen.getByText(/built-in sample data/i)).toBeTruthy();
+    expect(
+      screen.getByText(/update them to reference your own tables/i),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });
 

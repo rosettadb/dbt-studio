@@ -27,9 +27,7 @@ import {
 import {
   GeneralSettings,
   ProfileSettings,
-  DbtSettings,
   PythonSettings,
-  RosettaSettings,
   AboutSettings,
   AIProvidersSettings,
   DuckDBSettings,
@@ -136,7 +134,6 @@ const Settings: React.FC = () => {
 
   const getSectionTitle = (section: string) => {
     if (registeredPage) return registeredPage.label;
-    if (section === 'dbt') return 'dbt™ Core';
     if (section === 'python') return 'Python';
     if (section === 'ai-providers') return 'AI Settings';
     if (section === 'profile') return 'Rosetta Cloud';
@@ -157,10 +154,8 @@ const Settings: React.FC = () => {
       'Credentials stored in the system keystore, grouped by environment.',
     'task-manager': 'Track and cancel long-running background tasks.',
     backup: 'Export your app data to a ZIP and restore it later.',
-    dbt: 'dbt runtimes, adapters and packages used to build your projects.',
     python:
       'Embedded interpreter used by dbt Core, Flowfile and column lineage.',
-    rosetta: 'Rosetta CLI versions and installation.',
     duckdb: 'Local DuckDB instance used for caching, data preview and storage.',
     flowfile: 'Install and manage Flowfile.',
     about: 'Version, help links and advanced options.',
@@ -189,17 +184,8 @@ const Settings: React.FC = () => {
         return <DuckDBSettings />;
       case 'ai-providers':
         return <AIProvidersSettings />;
-      case 'dbt':
-        return (
-          <DbtSettings
-            settings={localSettings}
-            onInstallDbtSave={handleChangeV2}
-          />
-        );
       case 'python':
         return <PythonSettings settings={localSettings} />;
-      case 'rosetta':
-        return <RosettaSettings settings={localSettings} />;
       case 'flowfile':
         return (
           <FlowfileSettings

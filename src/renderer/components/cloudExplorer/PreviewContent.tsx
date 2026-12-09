@@ -33,13 +33,17 @@ import {
   Analytics,
   FilterList,
   Refresh,
+  Code,
 } from '@mui/icons-material';
 import type {
   PreviewResult,
   FilterCondition,
   ColumnStat,
+  CloudProvider,
+  CloudStorageConfig,
 } from '../../../types/frontend';
 import { DataExplorerModal } from './DataExplorerModal';
+import { SqlQueryPanel } from './SqlQueryPanel';
 import { formatFileSize } from '../../utils/fileUtils';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -76,6 +80,11 @@ export interface PreviewContentProps {
   statsLoading: boolean;
   statsError?: string;
   hasServerContext: boolean;
+  // Cloud context — forwarded to SqlQueryPanel
+  provider?: CloudProvider;
+  config?: CloudStorageConfig | null;
+  bucketName?: string;
+  objectName?: string;
   // Callbacks
   onPageChange: (page: number, pageSize?: number) => Promise<void>;
   onApplyFilter: (conditions: FilterCondition[]) => Promise<void>;
@@ -100,6 +109,10 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
   statsLoading,
   statsError,
   hasServerContext,
+  provider,
+  config,
+  bucketName,
+  objectName,
   onPageChange,
   onApplyFilter,
   onClearFilter,
@@ -132,57 +145,59 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
     previewResult?.totalRows ?? previewResult?.data?.length ?? 0;
   const detectedFormat = previewResult?.detectedFormat;
 
-  // ── Loading / error / empty states ──────────────────────────────────────────
-
-  if (loading) {
-    return (
-      <Box
-        sx={{
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          p: 4,
-        }}
-      >
-        <CircularProgress />
-        <Typography sx={{ ml: 2 }}>Loading data preview...</Typography>
-      </Box>
-    );
-  }
-
-  if (error) {
-    return (
-      <Alert
-        severity="error"
-        sx={{ m: 2 }}
-        action={
-          hasServerContext ? (
-            <Button color="inherit" size="small" onClick={onRefresh}>
-              Retry
-            </Button>
-          ) : undefined
-        }
-      >
-        <Typography variant="body2">
-          Failed to load data preview: {error}
-        </Typography>
-      </Alert>
-    );
-  }
-
-  if (!previewResult) {
-    return (
-      <Box sx={{ textAlign: 'center', p: 4 }}>
-        <Typography color="text.secondary">
-          No preview data available
-        </Typography>
-      </Box>
-    );
-  }
+  // Reset to tab 0 if the Query tab (index 3) is active but becomes unavailable
+  React.useEffect(() => {
+    if (!hasServerContext && currentTab === 3) {
+      setCurrentTab(0);
+    }
+  }, [hasServerContext, currentTab]);
 
   // ── Data tab ─────────────────────────────────────────────────────────────────
 
   const renderDataTab = () => {
+    if (loading) {
+      return (
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            p: 4,
+          }}
+        >
+          <CircularProgress />
+          <Typography sx={{ ml: 2 }}>Loading data preview...</Typography>
+        </Box>
+      );
+    }
+    if (error) {
+      return (
+        <Alert
+          severity="error"
+          sx={{ m: 2 }}
+          action={
+            hasServerContext ? (
+              <Button color="inherit" size="small" onClick={onRefresh}>
+                Retry
+              </Button>
+            ) : undefined
+          }
+        >
+          <Typography variant="body2">
+            Failed to load data preview: {error}
+          </Typography>
+        </Alert>
+      );
+    }
+    if (!previewResult) {
+      return (
+        <Box sx={{ textAlign: 'center', p: 4 }}>
+          <Typography color="text.secondary">
+            No preview data available
+          </Typography>
+        </Box>
+      );
+    }
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* Toolbar */}
@@ -349,7 +364,35 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
   // ── Schema tab ───────────────────────────────────────────────────────────────
 
   const renderSchemaTab = () => {
-    if (!previewResult.columns || previewResult.columns.length === 0) {
+    if (loading) {
+      return (
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            p: 4,
+          }}
+        >
+          <CircularProgress />
+          <Typography sx={{ ml: 2 }}>Loading data preview...</Typography>
+        </Box>
+      );
+    }
+    if (error) {
+      return (
+        <Alert severity="error" sx={{ m: 2 }}>
+          <Typography variant="body2">
+            Failed to load data preview: {error}
+          </Typography>
+        </Alert>
+      );
+    }
+    if (
+      !previewResult ||
+      !previewResult.columns ||
+      previewResult.columns.length === 0
+    ) {
       return (
         <Box sx={{ textAlign: 'center', p: 4 }}>
           <Typography color="text.secondary">
@@ -401,6 +444,30 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
   // ── Statistics tab ───────────────────────────────────────────────────────────
 
   const renderStatsTab = () => {
+    if (loading) {
+      return (
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            p: 4,
+          }}
+        >
+          <CircularProgress />
+          <Typography sx={{ ml: 2 }}>Loading data preview...</Typography>
+        </Box>
+      );
+    }
+    if (error) {
+      return (
+        <Alert severity="error" sx={{ m: 2 }}>
+          <Typography variant="body2">
+            Failed to load data preview: {error}
+          </Typography>
+        </Alert>
+      );
+    }
     if (statsLoading) {
       return (
         <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
@@ -437,7 +504,7 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
                 Total Rows
               </Typography>
               <Typography variant="h4">
-                {previewResult.totalRows !== undefined
+                {previewResult?.totalRows !== undefined
                   ? previewResult.totalRows.toLocaleString()
                   : '—'}
               </Typography>
@@ -447,7 +514,7 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
                 Total Columns
               </Typography>
               <Typography variant="h4">
-                {previewResult.columns?.length || '—'}
+                {previewResult?.columns?.length || '—'}
               </Typography>
             </Paper>
             <Paper sx={{ p: 2 }}>
@@ -550,16 +617,37 @@ export const PreviewContent: React.FC<PreviewContentProps> = ({
         <Tab icon={<TableView />} label="Data" />
         <Tab icon={<Schema />} label="Schema" />
         <Tab icon={<Analytics />} label="Statistics" />
+        <Tab icon={<Code />} label="Query" disabled={!hasServerContext} />
       </Tabs>
 
       <Box sx={{ pt: 2, flex: 1, display: 'flex', flexDirection: 'column' }}>
         {currentTab === 0 && renderDataTab()}
         {currentTab === 1 && renderSchemaTab()}
         {currentTab === 2 && renderStatsTab()}
+        {/* Keep SqlQueryPanel mounted while hidden so the SQL draft and
+            results survive tab switches. Use visibility + display toggling
+            rather than conditional rendering. */}
+        {provider && config && bucketName && objectName && (
+          <Box
+            sx={{
+              display: currentTab === 3 ? 'flex' : 'none',
+              flexDirection: 'column',
+              flex: 1,
+            }}
+          >
+            <SqlQueryPanel
+              provider={provider}
+              config={config}
+              bucketName={bucketName}
+              objectName={objectName}
+              hasServerContext={hasServerContext}
+            />
+          </Box>
+        )}
       </Box>
 
       {/* Filter modal — shared between inline and fullscreen views */}
-      {previewResult.columns && (
+      {previewResult?.columns && (
         <DataExplorerModal
           open={filterModalOpen}
           onClose={() => setFilterModalOpen(false)}
