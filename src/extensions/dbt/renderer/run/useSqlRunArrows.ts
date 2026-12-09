@@ -21,34 +21,6 @@ export const findEditorOfFile = (
     .find((editor) => editor.getModel()?.uri.toString() === uri);
 };
 
-/**
- * The selection, else the statement under the cursor, else the whole text.
- * When two statements share the cursor's line (select 1; select 2;), the
- * last one that starts at or before the cursor.
- */
-export const sqlAtCursor = (
-  editor: monaco.editor.ICodeEditor,
-  parseStatements: ParseStatements = parseSqlEditorStatements,
-): string => {
-  const model = editor.getModel();
-  if (!model) return '';
-  const selection = editor.getSelection();
-  if (selection && !selection.isEmpty()) {
-    return model.getValueInRange(selection);
-  }
-  const cursor = editor.getPosition();
-  const cursorLine = cursor?.lineNumber ?? 1;
-  const cursorColumn = cursor?.column ?? 1;
-  const onCursorLine = parseStatements(model).filter(
-    (s) => s.startLine <= cursorLine && s.endLine >= cursorLine,
-  );
-  const statement =
-    onCursorLine
-      .filter((s) => s.startLine < cursorLine || s.startColumn <= cursorColumn)
-      .pop() ?? onCursorLine[0];
-  return statement?.text ?? model.getValue();
-};
-
 // Draws the arrows on one editor and runs a statement when its arrow is
 // clicked. Returns what undoes it.
 const attachRunArrows = (

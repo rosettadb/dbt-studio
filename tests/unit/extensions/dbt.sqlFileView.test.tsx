@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { dbtSqlFileView } from '../../../src/extensions/dbt/renderer/run/DbtSqlFileView';
 import {
   installIpcRendererMock,
@@ -31,6 +31,15 @@ type RunArrowsArgs = {
   parseStatements: unknown;
   onRun: (sql: string) => void;
 };
+type RunAction = {
+  id: string;
+  priority?: number;
+  label: string;
+  run: () => void;
+  isRunning?: boolean;
+  disabled?: boolean;
+  tooltip?: string;
+};
 
 let mockEditorTabsProps: EditorTabsProps;
 let mockRunArrowsArgs: RunArrowsArgs;
@@ -40,6 +49,8 @@ const mockRunPlainSql = jest.fn();
 const mockToastInfo = jest.fn();
 let mockConnectionId: string | undefined;
 let mockConnectionType: string | undefined;
+let mockRunAction: RunAction | null;
+let mockPlainSqlRun: { isRunning: boolean; projectId?: string };
 const mockOracleParse = jest.fn();
 let mockSettings: { dbtPath?: string };
 const PLAIN_FILE = '/shop/scratch/orders.sql';
@@ -117,18 +128,21 @@ jest.mock(
   '../../../src/extensions/dbt/renderer/run/plainSqlResults/plainSqlRunStore',
   () => ({
     runPlainSql: (args: unknown) => mockRunPlainSql(args),
+    usePlainSqlRun: () => mockPlainSqlRun,
   }),
 );
+jest.mock('../../../src/extensionApi/studio/runActions', () => ({
+  useRunAction: (action: RunAction | null) => {
+    mockRunAction = action;
+  },
+}));
 jest.mock('../../../src/extensionApi/studio/connectionsRegistry', () => ({
   getConnectionUi: (type?: string) =>
     type === 'oracle' ? { parseEditorStatements: mockOracleParse } : {},
 }));
-// The real statement picking; the editor lookup and the gutter arrows are
-// stood in for (they have their own test).
+// The editor lookup and the gutter arrows are stood in for (they have their
+// own test).
 jest.mock('../../../src/extensions/dbt/renderer/run/useSqlRunArrows', () => ({
-  ...jest.requireActual(
-    '../../../src/extensions/dbt/renderer/run/useSqlRunArrows',
-  ),
   findEditorOfFile: () => mockEditor,
   useSqlRunArrows: (args: RunArrowsArgs) => {
     mockRunArrowsArgs = args;
@@ -137,26 +151,7 @@ jest.mock('../../../src/extensions/dbt/renderer/run/useSqlRunArrows', () => ({
 
 // --- a fake Monaco editor over some text -----------------------------------
 
-const fakeModel = (text: string) => ({
-  getValue: () => text,
-  getPositionAt: (offset: number) => {
-    const before = text.slice(0, offset).split('\n');
-    return {
-      lineNumber: before.length,
-      column: before[before.length - 1].length + 1,
-    };
-  },
-  getValueInRange: () => 'select 42',
-});
-
-const fakeEditor = (
-  text: string,
-  { cursorLine = 1, cursorColumn = 1, selected = false } = {},
-) => ({
-  getModel: () => fakeModel(text),
-  getSelection: () => ({ isEmpty: () => !selected }),
-  getPosition: () => ({ lineNumber: cursorLine, column: cursorColumn }),
-});
+const fakeEditor = (text: string) => ({ getValue: () => text });
 
 const FILE = 'select 1;\n\nselect {{ ref("orders") }};\n';
 
@@ -171,15 +166,12 @@ const View = dbtSqlFileView.Component;
 const renderView = () =>
   render(<View tab={{ path: mockActiveFilePath } as any} project={project} />);
 
-const runButton = () => screen.getByTestId('sql-file-run');
-const clickRun = async () => {
-  await act(async () => {
-    fireEvent.click(runButton());
-  });
-};
+const pressRun = () => act(() => mockRunAction!.run());
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRunAction = null;
+  mockPlainSqlRun = { isRunning: false };
   mockConnectionType = undefined;
   mockConnectionId = 'picked-conn';
   mockSettings = { dbtPath: '/venv/bin/dbt' };
@@ -197,10 +189,19 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
     mockActiveFilePath = PLAIN_FILE;
   });
 
-  it('shows the ▶ button and the gutter arrows, and no Execute code lenses', () => {
+  it('puts Run on the top bar and arrows in the gutter, with no Execute code lenses', () => {
     renderView();
 
-    expect(runButton()).toBeInTheDocument();
+    expect(mockRunAction).toEqual(
+      expect.objectContaining({
+        id: 'dbt.plainSql.run',
+        priority: 100,
+        label: 'Run',
+        disabled: false,
+        isRunning: false,
+        tooltip: 'Run all queries in this file',
+      }),
+    );
     expect(mockRunArrowsArgs).toEqual(
       expect.objectContaining({
         projectId: 'p1',
@@ -210,64 +211,59 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
     );
     expect(mockEditorTabsProps.onExecuteQuery).toBeUndefined();
     expect(mockEditorTabsProps.onExecuteCte).toBeUndefined();
+    // No ▶ of its own in the file's toolbar
+    expect(screen.queryByTestId('sql-file-run')).toBeNull();
   });
 
-  it('▶ runs the statement at the cursor, as written, on the picked connection', async () => {
+  it('Run runs every query of the file, as on screen, on the picked connection', () => {
     renderView();
 
-    await clickRun();
+    pressRun();
 
     expect(mockRunPlainSql).toHaveBeenCalledWith({
       project,
       connectionId: 'picked-conn',
-      // The statement as the parser gives it, without the semicolon
-      sql: 'select 1',
+      sql: FILE,
       limit: 100,
     });
     // Not through Studio's Query Results panel
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
-  it('▶ runs the statement the cursor is in when two share a line', async () => {
-    // The cursor in "select 2", which starts at column 11
-    mockEditor = fakeEditor('select 1; select 2;\n', { cursorColumn: 14 });
-    renderView();
-
-    await clickRun();
-
-    expect(mockRunPlainSql.mock.calls[0][0].sql).toBe('select 2');
-  });
-
-  it('▶ runs the first statement when the cursor is in it, on a shared line', async () => {
-    mockEditor = fakeEditor('select 1; select 2;\n', { cursorColumn: 3 });
-    renderView();
-
-    await clickRun();
-
-    expect(mockRunPlainSql.mock.calls[0][0].sql).toBe('select 1');
-  });
-
-  it('▶ runs the selection when there is one', async () => {
-    mockEditor = fakeEditor(FILE, { selected: true });
-    renderView();
-
-    await clickRun();
-
-    expect(mockRunPlainSql.mock.calls[0][0].sql).toBe('select 42');
-  });
-
-  it('never compiles with dbt, Jinja or not, and needs no dbt path', async () => {
+  it('never compiles with dbt, Jinja or not, and needs no dbt path', () => {
     mockSettings = {};
-    mockEditor = fakeEditor(FILE, { cursorLine: 3 });
     renderView();
 
-    await clickRun();
+    pressRun();
 
-    expect(mockRunPlainSql.mock.calls[0][0].sql).toBe(
-      'select {{ ref("orders") }}',
+    expect(mockRunPlainSql.mock.calls[0][0].sql).toContain(
+      '{{ ref("orders") }}',
     );
     expect(mockCompile).not.toHaveBeenCalled();
     expect(mockToastInfo).not.toHaveBeenCalled();
+  });
+
+  it('Run runs nothing while the editor is not on screen', () => {
+    mockEditor = undefined;
+    renderView();
+
+    pressRun();
+
+    expect(mockRunPlainSql).not.toHaveBeenCalled();
+  });
+
+  it('shows Run as running while a plain SQL run of this project is going', () => {
+    mockPlainSqlRun = { isRunning: true, projectId: 'p1' };
+    renderView();
+
+    expect(mockRunAction!.isRunning).toBe(true);
+  });
+
+  it("doesn't show Run as running for another project's run", () => {
+    mockPlainSqlRun = { isRunning: true, projectId: 'other' };
+    renderView();
+
+    expect(mockRunAction!.isRunning).toBe(false);
   });
 
   it('a gutter arrow runs its statement on the picked connection', () => {
@@ -280,11 +276,16 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
     );
   });
 
-  it('greys out ▶ and runs nothing from an arrow while no connection is picked', () => {
+  it('greys out Run and runs nothing from an arrow while no connection is picked', () => {
     mockConnectionId = undefined;
     renderView();
 
-    expect(runButton()).toBeDisabled();
+    expect(mockRunAction).toEqual(
+      expect.objectContaining({
+        disabled: true,
+        tooltip: 'Pick a connection in the Data section first',
+      }),
+    );
     act(() => mockRunArrowsArgs.onRun('select 1'));
 
     expect(mockRunPlainSql).not.toHaveBeenCalled();
@@ -301,22 +302,11 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
     expect(mockRunPlainSql).not.toHaveBeenCalled();
   });
 
-  it("splits statements the picked connection's own way when it has one (Oracle)", async () => {
+  it("splits statements the picked connection's own way when it has one (Oracle)", () => {
     mockConnectionType = 'oracle';
-    mockOracleParse.mockReturnValue([
-      {
-        text: 'BEGIN\n  NULL;\nEND;',
-        startLine: 1,
-        startColumn: 1,
-        endLine: 3,
-        endColumn: 5,
-      },
-    ]);
     renderView();
 
     expect(mockRunArrowsArgs.parseStatements).toBe(mockOracleParse);
-    await clickRun();
-    expect(mockRunPlainSql.mock.calls[0][0].sql).toBe('BEGIN\n  NULL;\nEND;');
   });
 
   it('splits statements the generic way for other connections', () => {
@@ -328,15 +318,6 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
         .parseSqlEditorStatements,
     );
   });
-
-  it('runs nothing while the editor is not on screen', async () => {
-    mockEditor = undefined;
-    renderView();
-
-    await clickRun();
-
-    expect(mockRunPlainSql).not.toHaveBeenCalled();
-  });
 });
 
 describe('dbt SQL file view: a dbt model (inside models/)', () => {
@@ -344,10 +325,10 @@ describe('dbt SQL file view: a dbt model (inside models/)', () => {
     mockActiveFilePath = MODEL_FILE;
   });
 
-  it('has no ▶ button and no gutter arrows', () => {
+  it('puts no plain SQL Run on the top bar and has no gutter arrows', () => {
     renderView();
 
-    expect(screen.queryByTestId('sql-file-run')).toBeNull();
+    expect(mockRunAction).toBeNull();
     expect(mockRunArrowsArgs.enabled).toBe(false);
   });
 
@@ -421,10 +402,10 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     mockActiveFilePath = ANALYSIS_FILE;
   });
 
-  it('runs like a model: no ▶ or arrows, and Execute Query compiles it by its file path', async () => {
+  it('runs like a model: no plain Run or arrows, and Execute Query compiles it by its file path', async () => {
     renderView();
 
-    expect(screen.queryByTestId('sql-file-run')).toBeNull();
+    expect(mockRunAction).toBeNull();
     expect(mockRunArrowsArgs.enabled).toBe(false);
 
     // The editor finds no model name outside models/
@@ -540,7 +521,7 @@ describe('dbt SQL file view: macros, tests and snapshots', () => {
     mockActiveFilePath = filePath;
     renderView();
 
-    expect(screen.queryByTestId('sql-file-run')).toBeNull();
+    expect(mockRunAction).toBeNull();
     expect(mockRunArrowsArgs.enabled).toBe(false);
     // No handlers, so the editor shows no Execute Query / CTE links
     expect(mockEditorTabsProps.onExecuteQuery).toBeUndefined();

@@ -1,6 +1,5 @@
 import React from 'react';
-import { IconButton, Tooltip } from '@mui/material';
-import { AutoAwesome, AutoFixHigh, PlayArrow } from '@mui/icons-material';
+import { AutoAwesome, AutoFixHigh } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import yaml from 'js-yaml';
 import type {
@@ -33,12 +32,12 @@ import { AI_PROMPTS } from './aiPrompts';
 import { ModelSplitButton } from './ModelSplitButton';
 import useDbt from './useDbt';
 import { sqlFileKindOf } from './sqlFileKind';
+import { findEditorOfFile, useSqlRunArrows } from './useSqlRunArrows';
+import { useRunAction } from '../../../../extensionApi/studio/runActions';
 import {
-  findEditorOfFile,
-  sqlAtCursor,
-  useSqlRunArrows,
-} from './useSqlRunArrows';
-import { runPlainSql } from './plainSqlResults/plainSqlRunStore';
+  runPlainSql,
+  usePlainSqlRun,
+} from './plainSqlResults/plainSqlRunStore';
 import { useProjectSqlConnection } from '../data/useProjectSqlConnection';
 import { getConnectionUi } from '../../../../extensionApi/studio/connectionsRegistry';
 import { parseSqlEditorStatements } from '../../../../extensionApi/studio/sqlStatements';
@@ -98,7 +97,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         nodePath.sep === '\\'
           ? `"${selector}"`
           : `'${selector.replace(/'/g, "'\\''")}'`;
-
       return {
         modelName: nodePath.parse(queryFilePath).name,
         compile: (compileProject: Parameters<typeof dbtCompileModel>[0]) =>
@@ -212,14 +210,30 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
     parseStatements,
     onRun: runPlainSqlOnPickedConnection,
   });
-  const handleRunAtCursor = () => {
-    if (!filePath) return;
-    // The button sits in this editor's toolbar, so the editor is on screen
-    const editor = findEditorOfFile(project.id, filePath);
-    if (editor) {
-      runPlainSqlOnPickedConnection(sqlAtCursor(editor, parseStatements));
-    }
-  };
+  // The Run button of the top bar runs the whole file, as the SQL editor's
+  // does; the gutter arrows run one statement.
+  const plainSqlRun = usePlainSqlRun();
+  useRunAction(
+    isPlainSqlFile
+      ? {
+          id: 'dbt.plainSql.run',
+          priority: 100,
+          label: 'Run',
+          run: () => {
+            if (!filePath) return;
+            // With the editor's unsaved edits, as on screen
+            const editor = findEditorOfFile(project.id, filePath);
+            if (editor) runPlainSqlOnPickedConnection(editor.getValue());
+          },
+          isRunning:
+            plainSqlRun.isRunning && plainSqlRun.projectId === project.id,
+          disabled: !connectionId,
+          tooltip: connectionId
+            ? 'Run all queries in this file'
+            : 'Pick a connection in the Data section first',
+        }
+      : null,
+  );
 
   // --- AI actions on .sql models ----------------------------------------
   const [noAiSetModal, setNoAiSetModal] = React.useState(false);
@@ -390,27 +404,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         onExecuteCte={sqlFileKind === 'dbt' ? handleExecuteCte : undefined}
         extraActions={
           <>
-            {isPlainSqlFile && (
-              <Tooltip
-                title={
-                  connectionId
-                    ? 'Run statement at cursor (or selection)'
-                    : 'Pick a connection in the Data section first'
-                }
-              >
-                <span>
-                  <IconButton
-                    size="small"
-                    data-testid="sql-file-run"
-                    onClick={handleRunAtCursor}
-                    disabled={!connectionId}
-                    sx={{ color: 'success.main' }}
-                  >
-                    <PlayArrow fontSize="small" />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            )}
             {menuItems.length > 0 && (
               <SplitButton
                 title="AI"

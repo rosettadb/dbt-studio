@@ -2,10 +2,12 @@
  * Project SQL Files Tests
  *
  * How a dbt project's `.sql` files run, all added by the dbt extension:
- * - plain SQL (outside the dbt folders): the ▶ button and green gutter
- *   arrows run it as written on the connection picked in the Data section
- *   under the file tree, and the rows show in the SQL RESULTS tab
- * - models/ and analyses/: the Execute Query link (compiled by dbt), no ▶
+ * - plain SQL (outside the dbt folders): the top bar's Run runs the whole
+ *   file and a green gutter arrow one statement, as written, on the
+ *   connection picked in the Data section under the file tree; the rows
+ *   show in the SQL RESULTS tab
+ * - models/ and analyses/: the Execute Query link (compiled by dbt), no
+ *   gutter arrows
  * - macros/: no run controls at all
  *
  * Models are not run here: compiling needs dbt installed on the machine.
@@ -60,7 +62,7 @@ const openProjectFile = async (window: Page, relativePath: string) => {
   });
 };
 
-const runButton = (window: Page) => window.getByTestId('sql-file-run');
+const topBarRun = (window: Page) => window.getByTestId('run-action-button');
 const runArrows = (window: Page) => window.locator('.dbt-sql-run-glyph');
 const executeQueryLink = (window: Page) =>
   window.locator('.monaco-editor').getByText('Execute Query');
@@ -106,28 +108,25 @@ test.describe('Project SQL Files', () => {
     const window = await openProject(electronApp, PROJECT);
     await openProjectFile(window, 'scratch/answer.sql');
 
-    // One green arrow per statement, and the ▶ button
+    // One green arrow per statement, and Run on the top bar
     await expect(runArrows(window)).toHaveCount(2, { timeout: 15000 });
-    await expect(runButton(window)).toBeEnabled();
+    await expect(topBarRun(window)).toHaveText('Run');
+    await expect(topBarRun(window)).toBeEnabled();
 
-    // ▶ with the cursor at the top runs the first statement
-    await window
-      .locator('.monaco-editor .view-lines')
-      .first()
-      .click({
-        position: { x: 5, y: 5 },
-      });
-    await runButton(window).click();
-
+    // Run sends the whole file
+    await topBarRun(window).click();
     await expect(resultsTable(window)).toBeVisible({ timeout: 30000 });
+
+    // An arrow runs only its statement
+    await runArrows(window).first().click();
     await expect(resultsTable(window).locator('th').first()).toContainText(
       'answer',
+      { timeout: 30000 },
     );
     await expect(
       resultsTable(window).locator('tbody tr').first(),
     ).toContainText('42');
 
-    // The second arrow runs the second statement
     await runArrows(window).nth(1).click();
     await expect(resultsTable(window).locator('th').first()).toContainText(
       'lucky',
@@ -149,7 +148,7 @@ test.describe('Project SQL Files', () => {
 
   ['models/stg_orders.sql', 'analyses/order_totals.sql'].forEach(
     (relativePath) => {
-      test(`should offer Execute Query, not ▶ or arrows, for ${relativePath}`, async ({
+      test(`should offer Execute Query, not gutter arrows, for ${relativePath}`, async ({
         electronApp,
       }) => {
         const window = await openProject(electronApp, PROJECT);
@@ -158,7 +157,6 @@ test.describe('Project SQL Files', () => {
         await expect(executeQueryLink(window).first()).toBeVisible({
           timeout: 15000,
         });
-        await expect(runButton(window)).toHaveCount(0);
         await expect(runArrows(window)).toHaveCount(0);
       });
     },
@@ -171,7 +169,6 @@ test.describe('Project SQL Files', () => {
     await expect(window.locator('.monaco-editor').first()).toContainText(
       'cents_to_dollars',
     );
-    await expect(runButton(window)).toHaveCount(0);
     await expect(runArrows(window)).toHaveCount(0);
     await expect(executeQueryLink(window)).toHaveCount(0);
   });
