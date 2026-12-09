@@ -27,6 +27,7 @@ import {
   navigationItems,
   projectMenuGroups,
   projectMenuItems,
+  schemaViewRegistry,
   screens,
   settingsPages,
   setupItems,
@@ -319,6 +320,9 @@ export class ExtensionHostRenderer {
       },
       workspaceTabs: {
         add: (screenId, tab) => track(workspaceTabRegistry(screenId).add(tab)),
+      },
+      schemaViews: {
+        add: (screenId, view) => track(schemaViewRegistry(screenId).add(view)),
       },
       connections: {
         register: (connection) => {

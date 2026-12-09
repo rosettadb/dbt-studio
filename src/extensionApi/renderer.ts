@@ -17,7 +17,7 @@ import type {
   FileWillSaveEvent,
   FileWillSaveParticipant,
 } from '../extensionHost/renderer/documents.renderer';
-import type { Project, SettingsType } from '../types/backend';
+import type { Project, SettingsType, Table } from '../types/backend';
 import type {
   ProjectRunOption,
   ProjectTypeDefinition,
@@ -77,6 +77,7 @@ export {
   Slot,
   useProjectMenuGroups,
   useProjectMenuItems,
+  useSchemaViews,
   useSlot,
   useWorkspaceTabs,
 } from '../extensionHost/renderer/contributions.renderer';
@@ -406,6 +407,46 @@ export interface WorkspaceTab<S = any> {
   assistant?: (state: S | null) => { screenKey: string; pageId?: string };
 }
 
+/** What a schema view gets from the screen that shows it. */
+export interface SchemaViewProps {
+  /** The connection the screen is working on. */
+  connectionId: string;
+  /** Name to show for the connection, when the screen knows one. */
+  connectionName?: string;
+  /** The schema that was right-clicked. */
+  schema: string;
+  /** The tables of every schema of the connection, as the Data tree has them. */
+  tables: Table[];
+  /** Every schema of the connection, also the ones without tables. */
+  schemaNames?: string[];
+  /** True while the screen is loading the tables; `tables` is empty then. */
+  isLoading: boolean;
+  /** Why the tables could not be loaded, when the screen knows. */
+  error: string | null;
+  /** Goes back to what the screen showed before the view. */
+  onClose: () => void;
+}
+
+/**
+ * A view of one schema, added to a screen that works on one connection (the
+ * SQL Editor): an entry in the right-click menu of every schema in the
+ * screen's Data tree, and what the main area shows, in place of the editor,
+ * after it is picked. The screen closes the view when the user switches the
+ * connection or the editor tab, or does something that needs the editor.
+ */
+export interface SchemaView {
+  /** Also the menu entry's test id: `schema-tree-menu-<id>`. */
+  id: string;
+  /** Position among the contributed menu entries, lowest first. */
+  order?: number;
+  /** Text of the menu entry. */
+  label: string;
+  /** Icon of the menu entry; rendered with `fontSize="small"`. */
+  icon: React.ComponentType<any>;
+  /** Fills the screen's main area; mounted anew every time it is opened. */
+  Component: React.ComponentType<SchemaViewProps>;
+}
+
 /** Screens that accept workspace tabs. */
 export const STUDIO_WORKSPACES = {
   sql: 'sql',
@@ -489,6 +530,13 @@ export interface ExtensionRendererApi {
   readonly workspaceTabs: {
     /** `screenId` is one of `STUDIO_WORKSPACES`. */
     add: (screenId: string, tab: WorkspaceTab) => Disposable;
+  };
+  readonly schemaViews: {
+    /**
+     * `screenId` is one of `STUDIO_WORKSPACES`; only the SQL Editor shows
+     * schema views so far.
+     */
+    add: (screenId: string, view: SchemaView) => Disposable;
   };
   readonly connections: {
     /**

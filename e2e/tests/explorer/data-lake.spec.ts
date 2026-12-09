@@ -267,7 +267,7 @@ test.describe('DataLake', () => {
       ),
     );
     await expect(diagram).toContainText(
-      '2 tables · 1 relationships (1 matched by name)',
+      '2 tables · 1 relationship (1 matched by name)',
     );
   });
 

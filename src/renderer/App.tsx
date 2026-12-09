@@ -50,6 +50,8 @@ import { extensionHostRenderer } from '../extensionHost/renderer/index.renderer'
 import { builtinRendererExtensions } from '../extensionHost/renderer/builtinExtensions.renderer';
 // Studio's own databases, registered before any extension adds one.
 import '../connections/registry.renderer';
+// Studio's own schema view of the SQL Editor (the ER diagram).
+import './components/erDiagram/ErDiagramSchemaView';
 import * as studioApiShared from '../extensionApi/shared';
 import * as studioApiRenderer from '../extensionApi/renderer';
 import * as studioApiStudio from '../extensionApi/studio';

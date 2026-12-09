@@ -181,7 +181,8 @@ test.describe('SQL Editor - Data tree interactions', () => {
       ),
     );
     // A real key, so nothing is matched by name.
-    await expect(diagram).toContainText('3 tables · 1 relationships');
+    await expect(diagram).toContainText('3 tables · 1 relationship');
+    await expect(diagram).not.toContainText('1 relationships');
     await expect(diagram).not.toContainText('matched by name');
 
     await diagram.getByRole('button', { name: 'Back to editor' }).click();
