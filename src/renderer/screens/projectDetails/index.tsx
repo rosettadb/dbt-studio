@@ -7,6 +7,7 @@ import { Badge, Box, Tab, TabProps, Tabs, Tooltip } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { Loader, PanelHeaderDropdown, TerminalLayout } from '../../components';
 import { projectTypeUiOf } from '../../components/projectTypes';
+import { ProjectRunActions } from '../../components/projectRun';
 import {
   ProjectSidebar,
   SidebarTab,
@@ -153,15 +154,8 @@ const ProjectDetails: React.FC = () => {
       ? theme.palette.primary.main
       : theme.palette.text.secondary;
 
-  // The project type decides the top bar actions (dbt: the dbt / Rosetta
-  // split button; Analytics: none)
-  const { TopMenuActions } = projectTypeUiOf(project);
-
   return (
     <AppLayout
-      topMenuActions={
-        TopMenuActions ? <TopMenuActions project={project} /> : undefined
-      }
       panelHeaderLeft={
         <PanelHeaderDropdown
           data-testid="project-select"
@@ -367,6 +361,9 @@ const ProjectDetails: React.FC = () => {
       </SplitPane>
       {/* Dialogs and the like that extensions keep mounted on this screen */}
       <Slot id={STUDIO_SLOTS.projectOverlays} props={{ project }} />
+      {/* The project's entry on the Run button of the top bar: the
+          type's commands (dbt, Rosetta) and the user's own */}
+      <ProjectRunActions project={project} />
     </AppLayout>
   );
 };

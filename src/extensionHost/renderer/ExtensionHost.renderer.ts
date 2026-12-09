@@ -25,6 +25,7 @@ import {
   fileTreeIcons,
   fileTreeRowActions,
   navigationItems,
+  projectMenuGroups,
   projectMenuItems,
   schemaViewRegistry,
   screens,
@@ -377,6 +378,7 @@ export class ExtensionHostRenderer {
       },
       projectMenu: {
         addItem: (item) => track(projectMenuItems.add(item)),
+        addGroup: (group) => track(projectMenuGroups.add(group)),
       },
       panels: {
         add: (panel) => track(registerTerminalPanel(panel)),

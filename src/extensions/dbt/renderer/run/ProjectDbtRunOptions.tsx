@@ -1,14 +1,13 @@
 import React from 'react';
-import { PlayCircleOutline, StopCircleOutlined } from '@mui/icons-material';
 import { toast } from 'react-toastify';
-import {
-  useProjectMenuItems,
-  type ProjectMenuItem,
+import type {
+  ProjectMenuGroup,
+  ProjectRunOption,
 } from '../../../../extensionApi/renderer';
-import { SplitButton } from '../../../../extensionApi/studio/splitButton';
 import { usePaletteCommands } from '../../../../extensionApi/studio/commands';
 import { icons } from '../../../../extensionApi/studio/icons';
 import { Icon } from '../../../../extensionApi/studio/icon';
+import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 import type {
   DbtCommandType,
   Project,
@@ -25,33 +24,25 @@ import { isTerminalActionStatus } from '../../../../extensionApi/studio/cloudAct
 import { PushToCloudModal } from '../../../../extensionApi/studio/modals';
 import useDbt from './useDbt';
 
-// Reports whether a contributed entry is busy. One per entry, so each
-// entry's hook runs in a component of its own.
-const BusyProbe: React.FC<{
-  item: ProjectMenuItem & { useIsBusy: () => boolean };
-  onChange: (id: string, isBusy: boolean) => void;
-}> = ({ item, onChange }) => {
-  const isBusy = item.useIsBusy();
-  React.useEffect(() => {
-    onChange(item.id, isBusy);
-    return () => onChange(item.id, false);
-  }, [item.id, isBusy, onChange]);
-  return null;
-};
+const RUN_ID = 'dbt.run';
+const SERVE_DOCS_ID = 'dbt.docs-serve';
 
-interface ProjectDbtSplitButtonProps {
+interface ProjectDbtRunOptionsProps {
   project: Project;
+  /** Gets the options to offer and returns what uses them. */
+  children: (options: ProjectRunOption[]) => React.ReactNode;
 }
 
-// Project-level dbt actions, plus the entries extensions add to this menu
-// (the Rosetta CLI extension adds the layer generation, the Pipelines
-// extension "Run Pipeline"). Self-contained: it reads
+// The project-level dbt commands, as options of the Run button of the top
+// bar. It draws no button: the options go to `children`, and only the
+// dialog a cloud run opens is rendered here. Self-contained: it reads
 // settings, environment and the project's connection itself, refreshes the
 // file tree through the shared query cache, and opens files through the tabs
 // store. Which bottom panel surfaces a run is decided by the panels
 // subscribing to the CLI / cloud-run / runner stores, not here.
-export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
+export const ProjectDbtRunOptions: React.FC<ProjectDbtRunOptionsProps> = ({
   project,
+  children,
 }) => {
   const { data: settings } = useGetSettings();
   const { env: environment } = useAppContext();
@@ -74,6 +65,8 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     docsGenerate: dbtDocsGenerate,
     deps: dbtDeps,
     seed: dbtSeed,
+    stopCurrentCommand: stopDbt,
+    activeCommand: activeDbtCommand,
     isRunning: isRunningDbt,
   } = useDbt(refreshProjectFiles, (command) => {
     setRunInCloudModal(command);
@@ -89,21 +82,10 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     !!lastCloudActionId &&
     !!cloudActionStatus?.status &&
     !isTerminalActionStatus(cloudActionStatus.status);
-  // Entries extensions added to this menu (for example "Run Pipeline").
-  const contributedItems = useProjectMenuItems();
-  // Which of them are busy with something they started.
-  const [busyItems, setBusyItems] = React.useState<Record<string, boolean>>({});
-  const reportBusy = React.useCallback((id: string, isBusy: boolean) => {
-    setBusyItems((previous) =>
-      (previous[id] ?? false) === isBusy
-        ? previous
-        : { ...previous, [id]: isBusy },
-    );
-  }, []);
-  const isContributedBusy = Object.values(busyItems).some(Boolean);
 
   type MenuEntry = {
-    name: string | React.ReactNode;
+    id: string;
+    name: string;
     onClick: () => void;
     leftIcon: React.ReactNode;
     subTitle: string;
@@ -114,16 +96,6 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     // How the command palette offers the entry, when it does.
     command?: { id: string; label: string };
   };
-  const toMenuEntry = (item: ProjectMenuItem): MenuEntry => ({
-    name: item.name,
-    onClick: () => item.onSelect({ project, settings }),
-    leftIcon: <item.icon />,
-    subTitle: item.subTitle,
-    localOnly: item.localOnly ?? false,
-    cloudOnly: item.cloudOnly,
-    dividerBefore: item.dividerBefore,
-    command: item.command,
-  });
   // The dbt commands the palette offers, as "dbt: <name> project".
   const dbtCommand = (name: string) => ({
     id: `dbt.project.${name.toLowerCase().replace(/\s+/g, '-')}`,
@@ -132,12 +104,9 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
 
   // Define all menu items with environment restrictions
   const allMenuItems: MenuEntry[] = [
-    // Entries placed before the dbt commands (the Rosetta layers)
-    ...contributedItems
-      .filter((item) => (item.order ?? 0) < 0)
-      .map(toMenuEntry),
     // Production DBT Commands (Available in both environments)
     {
+      id: RUN_ID,
       name: 'Run',
       command: dbtCommand('Run'),
       onClick: () => {
@@ -152,6 +121,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.test',
       name: 'Test',
       command: dbtCommand('Test'),
       onClick: () => {
@@ -166,6 +136,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.build',
       name: 'Build',
       command: dbtCommand('Build'),
       onClick: () => {
@@ -180,6 +151,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.compile',
       name: 'Compile',
       command: dbtCommand('Compile'),
       onClick: () => {
@@ -194,6 +166,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.debug',
       name: 'Debug',
       command: dbtCommand('Debug'),
       onClick: () => {
@@ -208,6 +181,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: true, // Debug is for local development
     },
     {
+      id: 'dbt.docs-generate',
       name: 'Generate Docs',
       command: dbtCommand('Generate Docs'),
       onClick: () => {
@@ -223,23 +197,11 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       hidden: isDbtV2, // dbt Core v2 does not support docs generation
     },
     {
-      name: (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-          }}
-        >
-          <span>Serve Docs</span>
-          {isRunning ? <StopCircleOutlined /> : <PlayCircleOutline />}
-        </div>
-      ),
+      // Runs until stopped: the Run button is Stop while the server is up.
+      id: SERVE_DOCS_ID,
+      name: 'Serve Docs',
       onClick: () => {
-        if (isRunning) {
-          stop();
-          return;
-        }
+        if (isRunning) return;
         start(
           `cd "${project.path}" && "${dbtPath}" docs serve`,
           connection?.connection?.name ?? '',
@@ -251,6 +213,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       hidden: isDbtV2, // dbt Core v2 does not support docs generation/serving
     },
     {
+      id: 'dbt.clean',
       name: 'Clean',
       onClick: () => {
         if (!isDbtConfigured) {
@@ -264,6 +227,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.deps',
       name: 'Deps',
       command: dbtCommand('Deps'),
       onClick: () => {
@@ -278,6 +242,7 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       localOnly: false,
     },
     {
+      id: 'dbt.seed',
       name: 'Seed',
       command: dbtCommand('Seed'),
       onClick: () => {
@@ -291,9 +256,6 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       subTitle: 'Seed the dbt project',
       localOnly: false,
     },
-    ...contributedItems
-      .filter((item) => (item.order ?? 0) >= 0)
-      .map(toMenuEntry),
   ];
 
   // Filter menu items based on environment
@@ -309,11 +271,18 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     return !item.cloudOnly;
   });
 
+  // A dbt command, a Rosetta command and anything else in the CONSOLE panel
+  // share one command runner, so `isRunningDbt` is true while any of them
+  // runs. A local dbt command started here can be stopped; a cloud run or
+  // somebody else's command cannot.
+  const isCommandRunning = isRunningDbt || isCloudRunActive;
+  const canStopDbt = isRunningDbt && activeDbtCommand !== null;
+
   usePaletteCommands(
     filteredMenuItems.flatMap((item) =>
       item.command ? [{ ...item.command, run: item.onClick }] : [],
     ),
-    !isRunningDbt && !isContributedBusy && !isCloudRunActive && !cloudV2Blocked,
+    !isCommandRunning && !cloudV2Blocked,
   );
 
   let projectTooltipTitle = '';
@@ -326,43 +295,33 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
     projectTooltipTitle = 'Please configure dbt path in settings';
   }
 
+  const options: ProjectRunOption[] = filteredMenuItems.map((item) => {
+    const base = {
+      id: item.id,
+      label: item.name,
+      subTitle: item.subTitle,
+      icon: item.leftIcon,
+      dividerBefore: item.dividerBefore,
+      run: item.onClick,
+    };
+    if (item.id === SERVE_DOCS_ID) {
+      // The docs server is its own process, apart from the command runner.
+      return { ...base, isRunning, stop: () => stop(), independent: true };
+    }
+    return {
+      ...base,
+      // What a dbt project runs until the user picks something else.
+      isDefault: item.id === RUN_ID,
+      isRunning: isCommandRunning,
+      stop: canStopDbt ? stopDbt : undefined,
+      disabled: cloudV2Blocked,
+      tooltip: projectTooltipTitle,
+    };
+  });
+
   return (
     <>
-      <SplitButton
-        title="Project"
-        tooltipTitle={projectTooltipTitle}
-        disabled={
-          isRunningDbt ||
-          isContributedBusy ||
-          isCloudRunActive ||
-          cloudV2Blocked
-        }
-        isLoading={isRunningDbt || isContributedBusy || isCloudRunActive}
-        leftIcon={<PlayCircleOutline />}
-        height={24}
-        menuItems={filteredMenuItems.map((item) => {
-          /* eslint-disable @typescript-eslint/no-unused-vars */
-          const {
-            localOnly: _l,
-            cloudOnly: _c,
-            hidden: _h,
-            command: _p,
-            ...menuItem
-          } = item;
-          /* eslint-enable @typescript-eslint/no-unused-vars */
-          // dividerBefore is kept — SplitButton supports it
-          return menuItem;
-        })}
-      />
-      {contributedItems.map((item) =>
-        item.useIsBusy ? (
-          <BusyProbe
-            key={item.id}
-            item={item as ProjectMenuItem & { useIsBusy: () => boolean }}
-            onChange={reportBusy}
-          />
-        ) : null,
-      )}
+      {children(options)}
       {runInCloudModal && (
         <PushToCloudModal
           isOpen={!!runInCloudModal}
@@ -373,4 +332,16 @@ export const ProjectDbtSplitButton: React.FC<ProjectDbtSplitButtonProps> = ({
       )}
     </>
   );
+};
+
+/**
+ * The dbt commands in the dropdown of the project's Run button, in dbt
+ * projects. Which projects those are is decided here and nowhere else.
+ */
+export const dbtRunGroup: ProjectMenuGroup = {
+  id: 'dbt.commands',
+  // After the Rosetta layers (below 0), before "Run Pipeline" (100).
+  order: 0,
+  when: (project) => projectTypeOf(project).capabilities.dbt,
+  Component: ProjectDbtRunOptions,
 };

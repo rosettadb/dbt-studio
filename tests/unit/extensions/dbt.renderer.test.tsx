@@ -1,6 +1,7 @@
 import { ExtensionHostRenderer } from '../../../src/extensionHost/renderer/ExtensionHost.renderer';
 import {
   consoleCommands,
+  projectMenuGroups,
   settingsPages,
   setupItems,
   statusBarItems,
@@ -18,7 +19,6 @@ import {
   pythonCodeSnippets,
   pythonItemsAt,
 } from '../../../src/renderer/lib/monaco/completions/pythonContributors';
-import { getProjectTypeUi } from '../../../src/renderer/components/projectTypes';
 import { listProjectTypes } from '../../../src/shared/projectTypes';
 
 // Studio's plain editor, which takes what no other view does.
@@ -82,8 +82,14 @@ jest.mock(
   }),
 );
 jest.mock('../../../src/extensions/dbt/renderer/dbtProjectTypeUi', () => ({
-  dbtProjectTypeUi: { Icon: () => null, TopMenuActions: () => null },
+  dbtProjectTypeUi: { Icon: () => null },
 }));
+jest.mock(
+  '../../../src/extensions/dbt/renderer/run/ProjectDbtRunOptions',
+  () => ({
+    dbtRunGroup: { id: 'dbt.commands', order: 0, Component: () => null },
+  }),
+);
 jest.mock('../../../src/extensions/dbt/renderer/DbtStatusBarItem', () => ({
   dbtStatusBarItem: { id: 'dbt', order: 100, Component: () => null },
 }));
@@ -134,12 +140,13 @@ describe('dbt extension, UI half', () => {
 
     await host.apply([description('active')]);
 
-    // dbt projects, first in the New Project wizard, with their run menu.
+    // dbt projects, first in the New Project wizard, and the dbt commands
+    // in the dropdown of the project's Run button.
     expect(listProjectTypes().map((type) => type.id)).toEqual([
       'dbt',
       'analytics',
     ]);
-    expect(getProjectTypeUi('dbt').TopMenuActions).toBeDefined();
+    expect(projectMenuGroups.get('dbt.commands')).toBeDefined();
 
     // Where it always was: Settings → dbt™ Core, first of the Plugins.
     expect(settingsPages.get('dbt')).toMatchObject({
@@ -204,7 +211,7 @@ describe('dbt extension, UI half', () => {
 
     await host.apply([description('disabled')]);
     expect(listProjectTypes().map((type) => type.id)).toEqual(['analytics']);
-    expect(getProjectTypeUi('dbt').TopMenuActions).toBeUndefined();
+    expect(projectMenuGroups.get('dbt.commands')).toBeUndefined();
     expect(resolveFileView(sqlTab, dbtProject).id).toBe('plain');
     expect(
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),

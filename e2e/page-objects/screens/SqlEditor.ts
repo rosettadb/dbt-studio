@@ -45,7 +45,10 @@ export class SqlEditorPage extends BasePage {
       .or(this.page.locator('.monaco-editor').first());
     // The run button is now an icon in the gutter
     this.runQueryBtn = this.page.locator('.run-query-glyph').first();
-    this.stopQueryBtn = this.getByTestId('sql-stop-query-btn');
+    // Stop is the top bar's Run button while a query runs
+    this.stopQueryBtn = this.page.locator(
+      '[data-testid="run-action-button"][data-running="true"]',
+    );
     this.formatBtn = this.getByTestId('sql-format-btn');
     this.exportBtn = this.getByTestId('sql-export-btn');
     this.resultsPane = this.getByTestId('sql-results-pane');

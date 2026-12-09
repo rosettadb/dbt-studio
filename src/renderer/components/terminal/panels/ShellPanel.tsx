@@ -35,6 +35,7 @@ import {
   openShellSession,
   setPreferredProfileId,
   useProjectShellSessions,
+  useShellSessionsState,
 } from '../shell/useShellSessions';
 import { ShellTerminalView } from '../shell/ShellTerminalView';
 import { ShellSessionList } from '../shell/ShellSessionList';
@@ -389,9 +390,14 @@ const ShellHeaderActions: React.FC<TerminalPanelContext> = ({ project }) => {
 export const shellPanel: TerminalPanelDefinition = {
   id: 'shell',
   label: 'TERMINAL',
-  // Never asks for focus on its own; the terminals live outside React, so
-  // the body can unmount while another tab is shown without losing them.
-  useState: () => ({ visible: true }),
+  // Comes to the front only when a command run starts in a session (the
+  // top bar's Run button); opening a shell never asks for focus. The
+  // terminals live outside React, so the body can unmount while another tab
+  // is shown without losing them.
+  useState: () => ({
+    visible: true,
+    activity: useShellSessionsState().runActivity,
+  }),
   Component: ShellPanelBody,
   HeaderActions: ShellHeaderActions,
 };

@@ -22,10 +22,10 @@ test.describe('App Shell', () => {
     await expect(picker).toContainText(PROJECT);
     // On screen, not only in the page (a collapsed panel keeps it mounted)
     await expect(picker).toBeInViewport();
-    // The dbt actions split button is only shown once a project is selected
-    await expect(
-      window.getByRole('button', { name: 'Project', exact: true }),
-    ).toBeVisible();
+    // The top bar's Run button offers the dbt commands once a project is
+    // selected; "Run" is what it runs until another one is picked
+    await expect(window.getByTestId('run-action-button')).toHaveText('Run');
+    await expect(window.getByTestId('run-action-menu-button')).toBeVisible();
     // Note: the cloud login/dashboard button is not asserted because its
     // state comes from the host keychain, which is shared across test runs.
   });

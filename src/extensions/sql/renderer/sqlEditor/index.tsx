@@ -40,6 +40,8 @@ export type SqlEditorHandle = {
   ) => boolean;
   /** Run `sql` as-is and show the results; the editor content is untouched. */
   runQuery: (sql: string) => void;
+  /** Run everything in the editor, as the "SQL: Run query" command does. */
+  runAll: () => void;
 };
 
 type Props = {
@@ -378,6 +380,7 @@ export const SqlEditor = React.forwardRef<SqlEditorHandle, Props>(
         runQuery: (sql: string) => {
           if (sql.trim()) handleRunQuery(sql);
         },
+        runAll: () => runEditorQuery(),
       }),
       // handleRunQuery is recreated every render; refresh the handle with it.
       // eslint-disable-next-line react-hooks/exhaustive-deps
