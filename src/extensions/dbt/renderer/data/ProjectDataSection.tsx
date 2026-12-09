@@ -94,7 +94,8 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
   const handleDividerMouseDown = (event: React.MouseEvent) => {
     event.preventDefault();
     const startY = event.clientY;
-    const startHeight = height;
+    // As drawn, which can be less than saved in a smaller window
+    const startHeight = sectionRef.current?.offsetHeight || height;
     const columnHeight =
       sectionRef.current?.parentElement?.clientHeight ?? Infinity;
     const maxHeight = Math.max(
@@ -129,6 +130,8 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
       data-testid="project-data-section"
       sx={{
         height: open ? height : HEADER_HEIGHT,
+        // A height saved in a taller window must not squash the file tree
+        maxHeight: `calc(100% - ${MIN_FILES_HEIGHT}px)`,
         flexShrink: 0,
         display: 'flex',
         flexDirection: 'column',

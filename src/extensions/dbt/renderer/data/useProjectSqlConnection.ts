@@ -44,13 +44,19 @@ export const useProjectSqlConnection = (
 
   const setConnectionId = React.useCallback(
     (connectionId: string) => {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          ...readPickedConnections(),
-          [projectId]: connectionId,
-        }),
-      );
+      pickedConnections = {
+        ...readPickedConnections(),
+        [projectId]: connectionId,
+      };
+      // Saving is best-effort: when storage is full the pick still holds
+      // for this session, as the unchanged saved text keeps it in memory
+      try {
+        const text = JSON.stringify(pickedConnections);
+        localStorage.setItem(STORAGE_KEY, text);
+        savedText = text;
+      } catch {
+        // Kept in memory only
+      }
       listeners.forEach((listener) => listener());
     },
     [projectId],
@@ -72,5 +78,7 @@ export const useProjectSqlConnection = (
     pickedConnectionId && pickedStillExists
       ? pickedConnectionId
       : projectConnectionId;
-  return [connectionId, setConnectionId] as const;
+  const connectionType = connections?.find((c) => c.id === connectionId)
+    ?.connection.type;
+  return [connectionId, setConnectionId, connectionType] as const;
 };

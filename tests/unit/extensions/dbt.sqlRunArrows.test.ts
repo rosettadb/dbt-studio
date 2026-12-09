@@ -196,6 +196,32 @@ describe('dbt: green run arrows in the gutter of a plain .sql file', () => {
     expect(onRun).toHaveBeenCalledWith('select 2\nfrom t');
   });
 
+  it("splits the text the connection's own way, and redraws when it changes", () => {
+    const editor = fakeEditor(fakeModel(FILE, TEXT));
+    mockEditors = [editor];
+    // Like Oracle's splitter: the whole text is one block
+    const wholeTextAsOneBlock = () => [
+      {
+        text: TEXT,
+        startLine: 1,
+        startColumn: 1,
+        endLine: 4,
+        endColumn: 8,
+      },
+    ];
+    const { onRun, rerender } = renderArrows({
+      parseStatements: wholeTextAsOneBlock as any,
+    });
+
+    expect(editor.arrowLines()).toEqual([1]);
+    editor.clickGutter(1);
+    expect(onRun).toHaveBeenCalledWith(TEXT);
+
+    // Back to a connection without its own splitter
+    rerender({ projectId: 'p1', filePath: FILE, enabled: true, onRun });
+    expect(editor.arrowLines()).toEqual([1, 3]);
+  });
+
   it('runs nothing on a click in the text, on a git change marker, or on a line without an arrow', () => {
     const editor = fakeEditor(fakeModel(FILE, TEXT));
     mockEditors = [editor];

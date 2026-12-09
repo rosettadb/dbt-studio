@@ -67,6 +67,38 @@ describe('dbt: the connection a project’s plain .sql files run against', () =>
     expect(result.current[0]).toBe('other-conn');
   });
 
+  it('gives the type of the connection in use, for its statement splitter', () => {
+    mockConnections = [saved('project-conn'), saved('other-conn', 'oracle')];
+    const { result } = renderHook(() =>
+      useProjectSqlConnection('p1', 'project-conn'),
+    );
+    expect(result.current[2]).toBe('postgres');
+
+    act(() => result.current[1]('other-conn'));
+
+    expect(result.current[2]).toBe('oracle');
+  });
+
+  it('keeps the pick for this session when saving it fails (storage full)', () => {
+    const setItem = jest
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('QuotaExceededError');
+      });
+    const sidebar = renderHook(() =>
+      useProjectSqlConnection('p3', 'project-conn'),
+    );
+    const fileView = renderHook(() =>
+      useProjectSqlConnection('p3', 'project-conn'),
+    );
+
+    act(() => sidebar.result.current[1]('other-conn'));
+
+    expect(sidebar.result.current[0]).toBe('other-conn');
+    expect(fileView.result.current[0]).toBe('other-conn');
+    setItem.mockRestore();
+  });
+
   it("falls back to the project's connection when the pick was deleted", () => {
     pick({ p1: 'deleted-conn' });
 

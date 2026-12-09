@@ -1,6 +1,10 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { dbtSqlFileView } from '../../../src/extensions/dbt/renderer/run/DbtSqlFileView';
+import {
+  installIpcRendererMock,
+  setMockPlatform,
+} from '../__setup__/ipcRenderer.mock';
 
 // --- what the view uses from Studio and the rest of the extension ----------
 
@@ -24,6 +28,7 @@ type RunArrowsArgs = {
   projectId: string;
   filePath?: string;
   enabled: boolean;
+  parseStatements: unknown;
   onRun: (sql: string) => void;
 };
 
@@ -34,6 +39,8 @@ const mockExecute = jest.fn();
 const mockRunPlainSql = jest.fn();
 const mockToastInfo = jest.fn();
 let mockConnectionId: string | undefined;
+let mockConnectionType: string | undefined;
+const mockOracleParse = jest.fn();
 let mockSettings: { dbtPath?: string };
 const PLAIN_FILE = '/shop/scratch/orders.sql';
 const MODEL_FILE = '/shop/models/orders.sql';
@@ -99,7 +106,11 @@ jest.mock('../../../src/extensions/dbt/renderer/run/useDbt', () => ({
 jest.mock(
   '../../../src/extensions/dbt/renderer/data/useProjectSqlConnection',
   () => ({
-    useProjectSqlConnection: () => [mockConnectionId, jest.fn()],
+    useProjectSqlConnection: () => [
+      mockConnectionId,
+      jest.fn(),
+      mockConnectionType,
+    ],
   }),
 );
 jest.mock(
@@ -108,6 +119,10 @@ jest.mock(
     runPlainSql: (args: unknown) => mockRunPlainSql(args),
   }),
 );
+jest.mock('../../../src/extensionApi/studio/connectionsRegistry', () => ({
+  getConnectionUi: (type?: string) =>
+    type === 'oracle' ? { parseEditorStatements: mockOracleParse } : {},
+}));
 // The real statement picking; the editor lookup and the gutter arrows are
 // stood in for (they have their own test).
 jest.mock('../../../src/extensions/dbt/renderer/run/useSqlRunArrows', () => ({
@@ -165,10 +180,16 @@ const clickRun = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockConnectionType = undefined;
   mockConnectionId = 'picked-conn';
   mockSettings = { dbtPath: '/venv/bin/dbt' };
   mockEditor = fakeEditor(FILE);
   mockExecute.mockResolvedValue({ success: true });
+});
+
+afterEach(() => {
+  // A test may switch the mocked platform to win32
+  installIpcRendererMock();
 });
 
 describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => {
@@ -278,6 +299,34 @@ describe('dbt SQL file view: a plain SQL file (outside the dbt folders)', () => 
     act(() => mockRunArrowsArgs.onRun('   '));
 
     expect(mockRunPlainSql).not.toHaveBeenCalled();
+  });
+
+  it("splits statements the picked connection's own way when it has one (Oracle)", async () => {
+    mockConnectionType = 'oracle';
+    mockOracleParse.mockReturnValue([
+      {
+        text: 'BEGIN\n  NULL;\nEND;',
+        startLine: 1,
+        startColumn: 1,
+        endLine: 3,
+        endColumn: 5,
+      },
+    ]);
+    renderView();
+
+    expect(mockRunArrowsArgs.parseStatements).toBe(mockOracleParse);
+    await clickRun();
+    expect(mockRunPlainSql.mock.calls[0][0].sql).toBe('BEGIN\n  NULL;\nEND;');
+  });
+
+  it('splits statements the generic way for other connections', () => {
+    mockConnectionType = 'postgres';
+    renderView();
+
+    expect(mockRunArrowsArgs.parseStatements).toBe(
+      jest.requireActual('../../../src/extensionApi/studio/sqlStatements')
+        .parseSqlEditorStatements,
+    );
   });
 
   it('runs nothing while the editor is not on screen', async () => {
@@ -397,7 +446,7 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     await runArgs.compile(project, runArgs.modelName);
     expect(mockCompile).toHaveBeenCalledWith(
       project,
-      '"path:analyses/orders.sql"',
+      "'path:analyses/orders.sql'",
     );
   });
 
@@ -419,11 +468,11 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     await runArgs.compile(project, runArgs.modelName);
     expect(mockCompile).toHaveBeenCalledWith(
       project,
-      '"path:analyses/orders.sql"',
+      "'path:analyses/orders.sql'",
     );
   });
 
-  it('quotes a path with spaces and ( ), so the shell hands it to dbt as one argument', async () => {
+  it('quotes a path with spaces and ( ) for bash, so dbt gets it as one argument', async () => {
     const spacedFile = '/shop/analyses/my reports (2026)/orders.sql';
     mockActiveFilePath = spacedFile;
     renderView();
@@ -441,8 +490,44 @@ describe('dbt SQL file view: an analysis (inside analyses/)', () => {
     await runArgs.compile(project, runArgs.modelName);
     expect(mockCompile).toHaveBeenCalledWith(
       project,
-      '"path:analyses/my reports (2026)/orders.sql"',
+      "'path:analyses/my reports (2026)/orders.sql'",
     );
+  });
+
+  const compiledSelectorOf = async (filePath: string) => {
+    mockActiveFilePath = filePath;
+    renderView();
+    await act(async () => {
+      await mockEditorTabsProps.onExecuteQuery!({
+        sql: 'select 1',
+        filePath,
+        modelName: '',
+        compileModel: true,
+      });
+    });
+    const runArgs = mockExecute.mock.calls[0][0];
+    await runArgs.compile(project, runArgs.modelName);
+    return mockCompile.mock.calls[0][1];
+  };
+
+  it('keeps a $ in the path as written for bash (Mac and Linux)', async () => {
+    expect(await compiledSelectorOf('/shop/analyses/cost$USD/report.sql')).toBe(
+      "'path:analyses/cost$USD/report.sql'",
+    );
+  });
+
+  it("keeps a ' in the path for bash", async () => {
+    expect(await compiledSelectorOf("/shop/analyses/o'brien.sql")).toBe(
+      "'path:analyses/o'\\''brien.sql'",
+    );
+  });
+
+  it('uses double quotes for cmd on Windows', async () => {
+    setMockPlatform('win32');
+
+    expect(
+      await compiledSelectorOf('/shop/analyses/my reports (2026)/orders.sql'),
+    ).toBe('"path:analyses/my reports (2026)/orders.sql"');
   });
 });
 

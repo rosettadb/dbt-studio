@@ -19,6 +19,7 @@ import { CustomTable } from '../../../../../extensionApi/studio/customTable';
 import { QueryResultVisualization } from '../../../../../extensionApi/studio/queryResultVisualization';
 import { client } from '../../../../../extensionApi/studio/ipcClient';
 import { useTabs } from '../../../../../extensionApi/studio/tabs';
+import { projectTypeOf } from '../../../../../extensionApi/studio/projectTypes';
 import type { QueryResponseType } from '../../../../../extensionApi/studio/types';
 import { sqlFileKindOf } from '../sqlFileKind';
 import { drawChartLegend } from './drawChartLegend';
@@ -63,6 +64,11 @@ const exportChartPng = async (chartContainer: HTMLElement) => {
       img.onerror = () => reject(new Error('Failed to load the chart image'));
       img.src = svgUrl;
     });
+    // A new run while the image loaded takes the chart off the screen
+    if (!svgElement.isConnected) {
+      toast.error('The chart changed before it could be exported');
+      return;
+    }
     const rect = svgElement.getBoundingClientRect();
     const canvas = document.createElement('canvas');
     canvas.width = rect.width * 2;
@@ -287,13 +293,19 @@ export const plainSqlResultsPanel: TerminalPanelDefinition = {
   useState: ({ project }) => {
     const run = usePlainSqlRun();
     const { activeFilePath } = useTabs();
+    // Other project types have no way to run a plain .sql file
+    if (!projectTypeOf(project).capabilities.dbt) {
+      return { visible: false, activity: undefined };
+    }
     const isThisProject = run.projectId === project.id;
     const isPlainSqlFileOpen =
       !!activeFilePath?.endsWith('.sql') &&
       sqlFileKindOf(project.path, activeFilePath) === 'plain';
     return {
       visible: isPlainSqlFileOpen || (isThisProject && run.activity > 0),
-      activity: isThisProject ? run.activity : undefined,
+      // 0, not undefined, before this project's first run: the panel bar
+      // only brings a tab forward on a rise from a number
+      activity: isThisProject ? run.activity : 0,
     };
   },
   Component: PlainSqlResultsPanel,

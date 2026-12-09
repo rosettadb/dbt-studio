@@ -7,6 +7,9 @@ import {
 } from '../../../../extensionApi/studio/sqlStatements';
 import './sqlRunArrows.css';
 
+/** Splits editor text into statements, as the picked connection does. */
+export type ParseStatements = typeof parseSqlEditorStatements;
+
 /** The code editor that shows this project file, once it is on screen. */
 export const findEditorOfFile = (
   projectId: string,
@@ -23,7 +26,10 @@ export const findEditorOfFile = (
  * When two statements share the cursor's line (select 1; select 2;), the
  * last one that starts at or before the cursor.
  */
-export const sqlAtCursor = (editor: monaco.editor.ICodeEditor): string => {
+export const sqlAtCursor = (
+  editor: monaco.editor.ICodeEditor,
+  parseStatements: ParseStatements = parseSqlEditorStatements,
+): string => {
   const model = editor.getModel();
   if (!model) return '';
   const selection = editor.getSelection();
@@ -33,7 +39,7 @@ export const sqlAtCursor = (editor: monaco.editor.ICodeEditor): string => {
   const cursor = editor.getPosition();
   const cursorLine = cursor?.lineNumber ?? 1;
   const cursorColumn = cursor?.column ?? 1;
-  const onCursorLine = parseSqlEditorStatements(model).filter(
+  const onCursorLine = parseStatements(model).filter(
     (s) => s.startLine <= cursorLine && s.endLine >= cursorLine,
   );
   const statement =
@@ -47,6 +53,7 @@ export const sqlAtCursor = (editor: monaco.editor.ICodeEditor): string => {
 // clicked. Returns what undoes it.
 const attachRunArrows = (
   editor: monaco.editor.ICodeEditor,
+  parseStatements: ParseStatements,
   onRun: (sql: string) => void,
 ): (() => void) => {
   const model = editor.getModel();
@@ -59,7 +66,7 @@ const attachRunArrows = (
   let statements: ParsedStatement[] = [];
   const arrows = editor.createDecorationsCollection();
   const refreshArrows = () => {
-    statements = parseSqlEditorStatements(model);
+    statements = parseStatements(model);
     arrows.set(
       statements.map((statement) => ({
         range: new monaco.Range(statement.startLine, 1, statement.startLine, 1),
@@ -116,11 +123,14 @@ export const useSqlRunArrows = ({
   projectId,
   filePath,
   enabled,
+  parseStatements = parseSqlEditorStatements,
   onRun,
 }: {
   projectId: string;
   filePath?: string;
   enabled: boolean;
+  /** Redraws the arrows when it changes, as when the connection changes. */
+  parseStatements?: ParseStatements;
   onRun: (sql: string) => void;
 }) => {
   const onRunRef = React.useRef(onRun);
@@ -138,7 +148,9 @@ export const useSqlRunArrows = ({
       detach = undefined;
       const editor = findEditorOfFile(projectId, filePath);
       if (editor) {
-        detach = attachRunArrows(editor, (sql) => onRunRef.current(sql));
+        detach = attachRunArrows(editor, parseStatements, (sql) =>
+          onRunRef.current(sql),
+        );
       }
     };
     const watch = (editor: monaco.editor.ICodeEditor) => {
@@ -160,5 +172,5 @@ export const useSqlRunArrows = ({
       watchers.forEach((watcher) => watcher.dispose());
       detach?.();
     };
-  }, [projectId, filePath, enabled]);
+  }, [projectId, filePath, enabled, parseStatements]);
 };

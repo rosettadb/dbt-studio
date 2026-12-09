@@ -40,6 +40,8 @@ import {
 } from './useSqlRunArrows';
 import { runPlainSql } from './plainSqlResults/plainSqlRunStore';
 import { useProjectSqlConnection } from '../data/useProjectSqlConnection';
+import { getConnectionUi } from '../../../../extensionApi/studio/connectionsRegistry';
+import { parseSqlEditorStatements } from '../../../../extensionApi/studio/sqlStatements';
 
 /**
  * A `.sql` file of a dbt project. The same editor as any other file, with
@@ -88,9 +90,15 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       ) {
         return { modelName, compile: dbtCompileModel };
       }
-      // Quoted: the dbt command runs through a shell (bash, or cmd on
-      // Windows), where a space or ( in the path would break it apart.
-      const fileSelector = `"path:${toPosix(nodePath.relative(project.path, queryFilePath))}"`;
+      // Quoted: the dbt command runs through a shell, where a space or ( in
+      // the path would break it apart. cmd on Windows takes double quotes;
+      // bash gets single quotes, so a $ or ` in the path stays as written.
+      const selector = `path:${toPosix(nodePath.relative(project.path, queryFilePath))}`;
+      const fileSelector =
+        nodePath.sep === '\\'
+          ? `"${selector}"`
+          : `'${selector.replace(/'/g, "'\\''")}'`;
+
       return {
         modelName: nodePath.parse(queryFilePath).name,
         compile: (compileProject: Parameters<typeof dbtCompileModel>[0]) =>
@@ -181,10 +189,14 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   );
 
   // --- Plain SQL, run as written ----------------------------------------
-  const [connectionId] = useProjectSqlConnection(
+  const [connectionId, , pickedConnectionType] = useProjectSqlConnection(
     project.id,
     project.connectionId,
   );
+  // Some databases split statements their own way (Oracle's PL/SQL blocks)
+  const parseStatements =
+    getConnectionUi(pickedConnectionType)?.parseEditorStatements ??
+    parseSqlEditorStatements;
   const runPlainSqlOnPickedConnection = (sql: string) => {
     if (!sql.trim()) return;
     if (!connectionId) {
@@ -197,13 +209,16 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
     projectId: project.id,
     filePath,
     enabled: isPlainSqlFile,
+    parseStatements,
     onRun: runPlainSqlOnPickedConnection,
   });
   const handleRunAtCursor = () => {
     if (!filePath) return;
     // The button sits in this editor's toolbar, so the editor is on screen
     const editor = findEditorOfFile(project.id, filePath);
-    if (editor) runPlainSqlOnPickedConnection(sqlAtCursor(editor));
+    if (editor) {
+      runPlainSqlOnPickedConnection(sqlAtCursor(editor, parseStatements));
+    }
   };
 
   // --- AI actions on .sql models ----------------------------------------

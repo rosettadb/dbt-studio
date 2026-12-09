@@ -29,8 +29,9 @@ jest.mock('../../../src/extensionApi/studio/connectorsService', () => ({
   getConnectionById: (id: string) => mockGetConnectionById(id),
   queryData: (body: unknown) => mockQueryData(body),
 }));
+const mockSaveFile = jest.fn();
 jest.mock('../../../src/extensionApi/studio/ipcClient', () => ({
-  client: { post: jest.fn() },
+  client: { post: (...args: unknown[]) => mockSaveFile(...args) },
 }));
 jest.mock('../../../src/extensionApi/studio/tabs', () => ({
   useTabs: () => ({ activeFilePath: mockActiveFilePath }),
@@ -51,7 +52,11 @@ jest.mock('../../../src/extensionApi/studio/customTable', () => ({
   ),
 }));
 jest.mock('../../../src/extensionApi/studio/queryResultVisualization', () => ({
-  QueryResultVisualization: () => <div data-testid="result-chart" />,
+  QueryResultVisualization: () => (
+    <div data-testid="result-chart">
+      <svg data-testid="chart-svg" />
+    </div>
+  ),
 }));
 
 const project = { id: 'p1', name: 'shop', path: '/shop' } as any;
@@ -244,7 +249,8 @@ describe('dbt plain SQL runs: the SQL RESULTS panel', () => {
       usePanelState({ project: otherProject }),
     );
 
-    expect(result.current).toEqual({ visible: false, activity: undefined });
+    // A number before the first run, so that run counts as a rise
+    expect(result.current).toEqual({ visible: false, activity: 0 });
   });
 
   it('comes to the front on a run of its project, and only its project', async () => {
@@ -257,7 +263,17 @@ describe('dbt plain SQL runs: the SQL RESULTS panel', () => {
 
     expect(mine.result.current.visible).toBe(true);
     expect(mine.result.current.activity).toBeGreaterThan(before);
-    expect(other.result.current.activity).toBeUndefined();
+    expect(other.result.current.activity).toBe(0);
+  });
+
+  it('stays out of projects that are not dbt projects, even for a .sql file', () => {
+    mockActiveFilePath = '/shop/queries/example.sql';
+
+    const { result } = renderHook(() =>
+      usePanelState({ project: { ...otherProject, type: 'analytics' } }),
+    );
+
+    expect(result.current).toEqual({ visible: false, activity: undefined });
   });
 
   it('shows the result as a table, with the SQL and how long it took', async () => {
@@ -324,5 +340,53 @@ describe('dbt plain SQL runs: the SQL RESULTS panel', () => {
     expect(
       screen.getByText(/Run a statement of a plain .sql file/),
     ).toBeInTheDocument();
+  });
+});
+
+describe('dbt plain SQL runs: exporting the chart as PNG', () => {
+  const { Component: Panel } = plainSqlResultsPanel;
+  // The test browser loads no images: the test says when one has loaded
+  let loadImage: () => void;
+  const RealImage = window.Image;
+
+  beforeEach(() => {
+    (window as any).Image = function FakeImage(this: any) {
+      Object.defineProperty(this, 'src', {
+        set: () => {
+          loadImage = () => this.onload();
+        },
+      });
+    };
+    (URL as any).createObjectURL = jest.fn(() => 'blob:chart');
+    (URL as any).revokeObjectURL = jest.fn();
+    jest
+      .spyOn(SVGElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ width: 400, height: 200 } as DOMRect);
+  });
+
+  afterEach(() => {
+    window.Image = RealImage;
+    jest.restoreAllMocks();
+  });
+
+  it('saves nothing when a new run takes the chart away while it loads', async () => {
+    mockQueryData.mockResolvedValueOnce(rowsOf({ day: 'mon', total: 3 }));
+    await act(() => run('select day, total from sales'));
+    render(<Panel project={project} />);
+    fireEvent.click(screen.getByTestId('plain-sql-view-chart'));
+    fireEvent.click(screen.getByRole('button', { name: /export png/i }));
+
+    // A new run starts before the chart image has loaded
+    deferredQuery();
+    act(() => {
+      run('select 1');
+    });
+    expect(screen.queryByTestId('chart-svg')).toBeNull();
+    await act(async () => loadImage());
+
+    expect(mockSaveFile).not.toHaveBeenCalled();
+    expect(mockToastError).toHaveBeenCalledWith(
+      'The chart changed before it could be exported',
+    );
   });
 });

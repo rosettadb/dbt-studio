@@ -349,5 +349,33 @@ describe('dbt: the Data section under the file tree', () => {
         120,
       );
     });
+
+    it('starts a drag from the height as drawn, not a taller saved one', () => {
+      // Saved in a taller window; drawn smaller here
+      localStorage.setItem('dbt.dataSection.height', '720');
+      jest
+        .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+        .mockReturnValue(300);
+      renderSection();
+      const divider = screen.getByTestId('project-data-section-divider');
+
+      fireEvent.mouseDown(divider, { clientY: 500 });
+      act(() => {
+        window.dispatchEvent(new MouseEvent('mousemove', { clientY: 400 }));
+        window.dispatchEvent(new MouseEvent('mouseup'));
+      });
+
+      expect(JSON.parse(localStorage.getItem('dbt.dataSection.height')!)).toBe(
+        400,
+      );
+    });
+
+    it('never grows over the file tree, whatever height was saved', () => {
+      renderSection();
+
+      expect(screen.getByTestId('project-data-section')).toHaveStyle({
+        maxHeight: 'calc(100% - 80px)',
+      });
+    });
   });
 });
