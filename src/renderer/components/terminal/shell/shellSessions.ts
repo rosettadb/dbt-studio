@@ -10,6 +10,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import type {
   PtyDataEvent,
   PtyExitEvent,
+  PtyRunRequest,
   PtySessionInfo,
   PtyTitleEvent,
   ShellProfilesResult,
@@ -36,6 +37,11 @@ export interface ShellSessionsState {
   /** False until the sessions that survived a window reload were restored. */
   ready: boolean;
   restoreError?: string;
+  /**
+   * Goes up each time a command run starts in a session, so the terminal
+   * panel can come to the front for it. Opening a plain shell leaves it.
+   */
+  runActivity: number;
 }
 
 export interface ShellAppearance {
@@ -118,6 +124,7 @@ export class ShellSessionManager {
     sessions: [],
     activeByProject: {},
     ready: false,
+    runActivity: 0,
   };
 
   private listeners = new Set<() => void>();
@@ -196,10 +203,12 @@ export class ShellSessionManager {
     );
   }
 
+  /** With `run` the session runs that one command instead of a shell. */
   async create(
     projectId: string,
     cwd: string,
     profileId?: string,
+    run?: PtyRunRequest,
   ): Promise<PtySessionInfo> {
     const info = await this.deps.api.createPtySession({
       projectId,
@@ -207,11 +216,13 @@ export class ShellSessionManager {
       profileId,
       cols: this.lastSize.cols,
       rows: this.lastSize.rows,
+      ...(run ? { run } : {}),
     });
     this.register(info, false);
     this.setState({
       sessions: [...this.state.sessions, info],
       activeByProject: { ...this.state.activeByProject, [projectId]: info.id },
+      runActivity: this.state.runActivity + (run ? 1 : 0),
     });
     return info;
   }
@@ -610,8 +621,12 @@ export class ShellSessionManager {
     }
 
     // The user ended the shell themselves (`exit`, Ctrl+D): close the tab,
-    // as terminals do. A failure stays on screen so it can be read.
-    if (event.exitCode === 0) {
+    // as terminals do. A failure stays on screen so it can be read, and so
+    // does a command run, whose output is the point of the session.
+    const isRun = this.state.sessions.some(
+      (session) => session.id === event.id && session.runId !== undefined,
+    );
+    if (event.exitCode === 0 && !isRun) {
       this.kill(event.id).catch(() => undefined);
       return;
     }

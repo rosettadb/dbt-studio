@@ -10,7 +10,7 @@ import type { ConnectionInput, Project } from './backend';
  * - Definitions and lookups: src/shared/projectTypes.ts
  * - Main process (scaffold, connection changes, clone/import detection):
  *   src/main/services/projectTypes.service.ts
- * - Renderer (type icons, top bar actions):
+ * - Renderer (type icons):
  *   src/renderer/components/projectTypes/
  *
  * Screens, services and hooks never compare `project.type`; they read the
@@ -101,12 +101,41 @@ export interface ImportedProject {
   hasConnection: boolean;
 }
 
+/**
+ * One thing the Run button of the top bar can run for a project: a dbt
+ * command, a Rosetta layer generation, an entry an extension added. The
+ * extension that owns it adds it with `api.projectMenu` (extensionApi).
+ */
+export interface ProjectRunOption {
+  id: string;
+  label: string;
+  subTitle?: string;
+  icon?: React.ReactNode;
+  dividerBefore?: boolean;
+  run: () => void;
+  /** Given, the Run button is Stop while this option `isRunning`. */
+  stop?: () => void;
+  isRunning?: boolean;
+  disabled?: boolean;
+  /** Why the option can't run, or anything else worth a tooltip. */
+  tooltip?: string;
+  /**
+   * What the Run button runs until the user picks something else. The
+   * first option that says so wins.
+   */
+  isDefault?: boolean;
+  /**
+   * Runs apart from the others (a server that stays up): it does not keep
+   * them from starting, and they do not keep it from starting. Without it,
+   * while one option runs the others wait for it.
+   */
+  independent?: boolean;
+}
+
 /** Renderer side of one project type (components/projectTypes). */
 export interface ProjectTypeUi {
   /** Type icon at `size` px. */
   Icon: React.ComponentType<{ size?: number }>;
-  /** Actions in the project workspace's top bar; none when absent. */
-  TopMenuActions?: React.ComponentType<{ project: Project }>;
 }
 
 /** Main-process behaviour of one project type (projectTypes.service.ts). */

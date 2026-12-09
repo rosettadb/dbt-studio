@@ -4,8 +4,8 @@ import type { ProjectType, ProjectTypeUi } from '../../../types/projectTypes';
 import { getProjectType } from '../../../shared/projectTypes';
 
 /**
- * Renderer side of project types (plan 95a): each type's icon and its
- * actions in the Project screen's top bar.
+ * Renderer side of project types (plan 95a): each type's icon. What a
+ * project can run is not here: extensions add it with `api.projectMenu`.
  */
 
 // MUI FolderOutlined path: a 2px folder outline with a transparent inside
@@ -34,9 +34,8 @@ const AnalyticsIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
 );
 
 /**
- * One entry per type. Analytics is Studio's own and has no top bar actions;
- * an extension adds the one of its type (the dbt extension: the dbt logo
- * and the dbt run menu).
+ * One entry per type. Analytics is Studio's own; an extension adds the one
+ * of its type (the dbt extension: the dbt logo).
  */
 const uis = new Map<ProjectType, ProjectTypeUi>([
   ['analytics', { Icon: AnalyticsIcon }],
@@ -65,7 +64,7 @@ export function registerProjectTypeUi(
 
 /**
  * The UI of a type. A type whose extension is not running gets the
- * Analytics icon and no top bar actions.
+ * Analytics icon.
  */
 export function getProjectTypeUi(type: ProjectType): ProjectTypeUi {
   return uis.get(type) ?? { Icon: AnalyticsIcon };

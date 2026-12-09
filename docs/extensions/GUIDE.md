@@ -93,9 +93,10 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.fileTree.addIcon(icon)` | The icon of matching files in the project file tree |
 | `api.statusBar.addItem(item)` | An entry at the right end of the status bar |
 | `api.console.addCommand(command)` | A tool the user can run by name from the CONSOLE panel of the project screen |
-| `api.projectTypes.register(definition, ui)` | A kind of project: its icon and top bar actions (section 6.5) |
+| `api.projectTypes.register(definition, ui)` | A kind of project and its icon (section 6.5) |
 | `api.setup.addItem(item)` | Questions and an install row in the first-run setup wizard |
-| `api.projectMenu.addItem(item)` | An entry in the run menu of the project screen's top bar |
+| `api.projectMenu.addItem(item)` | An entry in the dropdown of the project's Run button, in the top bar |
+| `api.projectMenu.addGroup(group)` | Several such entries that share state, from one component |
 | `api.editor.addAction(action)` | A button in the bar above the code editor, next to the file's breadcrumb |
 | `api.monaco` | The Monaco namespace all editors share: languages, autocomplete, formatting, hover |
 | `api.files.onWillSave / onDidSave / onDidOpen / onDidClose` | Hooks before and after a file is saved, and when it is opened or closed |
@@ -159,6 +160,29 @@ A screen renders inside `AppLayout`, which sets the side panel and the top bar f
 ```
 
 Always use `AppLayout`; without it the previous screen's side panel stays visible.
+
+**The Run button of the top bar.** The top bar has one Run button for whatever is in front: the project's selected command, the open SQL tab, the open notebook, the open pipeline. When your screen or file view has something to run, put it there instead of drawing your own Run button:
+
+```jsx
+import { useRunAction } from '@rosetta/studio-api';
+
+useRunAction(
+  job
+    ? {
+        id: 'my-jobs.run',        // unique; one entry per id
+        label: 'Run Job',
+        run: () => start(job),
+        stop: () => cancel(job),  // optional: the button is Stop while isRunning
+        isRunning,
+        disabled: !canRun,
+        tooltip: canRun ? undefined : 'Pick a connection first',
+        priority: 100,            // optional, see below
+      }
+    : null,                       // null: nothing to run right now
+);
+```
+
+The action is on the button while the component is mounted; with nothing registered the button is hidden. The handlers may change on every render. Without `stop` the button shows a spinner while `isRunning`. When several actions are registered the highest `priority` is shown (the latest among equals): a whole screen uses the default `0`, and the file or item that is open inside a screen uses `100` so it takes the button over while it is in front, as an open pipeline does on the project screen. `options`, `selectedOptionId` and `onSelectOption` add a dropdown of things to pick from.
 
 ### 4.3 Components inside an existing screen (slots)
 
@@ -280,15 +304,46 @@ api.fileTree.addIcon({
 
 The first icon whose `when` accepts a file replaces the one Studio picks from the file name. Folders keep theirs.
 
-A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed). The run menu is the split button in the top bar of the project screen; it belongs to the project type, and today dbt projects have one (the dbt extension's, with the dbt commands).
+A row action renders its own button and may return `null` when it does not apply (for example when a tool is not installed).
 
-More a run menu entry can say:
+**The dropdown of the project's Run button.** On the project screen the Run button of the top bar has a dropdown: picking an entry makes it what the Run button runs (Studio remembers the pick per project), and `onSelect` is called when the user then presses Run. Everything in it comes from extensions, followed by the user's own commands; Studio itself adds none and does not know which extension added what.
 
-- `order` below 0 puts it before the menu's own entries (the Rosetta layers come before the dbt commands); 0 and above after them.
-- `useIsBusy` is a React hook that returns true while what the entry started is still running. The menu button is disabled and shows progress meanwhile.
-- `command: { id, label }` also offers the entry in the command palette while the menu can be used.
+More an entry can say:
 
-`src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` uses all three. A component that shows such a menu reads the entries with `useProjectMenuItems()`.
+- `when: (project) => boolean` is which projects get it; without it, every project. Decide it from the project yourself (`projectTypeOf(project).capabilities`, for example).
+- `order` is its position among the entries and groups of all extensions, lowest first. The Rosetta layers use -300 to -100, the dbt commands 0, "Run Pipeline" 100 and 200.
+- `isDefault: true` makes it what the Run button runs until the user picks something else. The first one in the dropdown that says so wins; without any, the first entry.
+- `useIsBusy` is a React hook that returns true while what the entry started is still running. The Run button shows progress meanwhile, and the other entries wait.
+- `command: { id, label }` also offers the entry in the command palette while it can be run.
+
+`src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` uses all of these but `isDefault`.
+
+**Entries that share state** (several commands on one runner, with one dialog) come from a group: a component that is mounted while a matching project is open, calls `children` with its options on every render, and renders what that returns next to its own dialogs. It draws no button.
+
+```jsx
+const JobOptions = ({ project, children }) => {
+  const { start, cancel, isRunning } = useJobs(project);
+  return children([
+    {
+      id: 'my-jobs.run-all',
+      label: 'Run all jobs',
+      run: start,
+      stop: cancel,           // optional: the Run button is Stop while isRunning
+      isRunning,
+      isDefault: true,
+    },
+  ]);
+};
+
+api.projectMenu.addGroup({
+  id: 'my-jobs',
+  order: 300,
+  when: (project) => projectTypeOf(project).id === 'jobs',
+  Component: JobOptions,
+});
+```
+
+An option can also say `disabled`, `tooltip`, `subTitle`, `icon`, `dividerBefore`, and `independent: true` for something that runs apart from the rest (a server that stays up): it neither waits for the others nor makes them wait. `src/extensions/dbt/renderer/run/ProjectDbtRunOptions.tsx` is the dbt commands.
 
 To open a dialog from a row button or a menu entry, keep the "what should be open" state in a small store of your own and render the dialog from a contribution to `STUDIO_SLOTS.projectOverlays`.
 
@@ -813,7 +868,6 @@ api.projectTypes.register(jobsProjectType, {
 // UI half
 api.projectTypes.register(jobsProjectType, {
   Icon: JobsIcon,                                        // receives { size }
-  TopMenuActions: JobsRunMenu,                           // optional; receives { project }
 });
 ```
 
@@ -863,7 +917,8 @@ Where to look for a real example of each injection point:
 | Slots, file tree buttons, project menu entries | `src/extensions/pipeline/renderer/index.ts` |
 | File handler | `src/extensions/pipeline/renderer/PipelineFileView.tsx` |
 | File handler for a kind of file in one kind of project, built on the code editor | `src/extensions/dbt/renderer/run/DbtSqlFileView.tsx` |
-| Run menu entries before the menu's own, with busy state and palette commands | `src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` |
+| Entries in the dropdown of the project's Run button, with busy state and palette commands | `src/extensions/rosetta-cli/renderer/layers/layerMenuItems.tsx` |
+| A group of such entries that share state | `src/extensions/dbt/renderer/run/ProjectDbtRunOptions.tsx` |
 | Bottom panel, settings page, app provider, commands | `src/extensions/pipeline/renderer/index.ts` |
 | Home card with its own action | `src/extensions/analytics/renderer/contributions.tsx` (`onSelect`) |
 | Backend handlers | `src/extensions/sql/main/index.ts` |

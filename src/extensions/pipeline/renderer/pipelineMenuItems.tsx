@@ -2,13 +2,19 @@ import React from 'react';
 import { AccountTree } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import type { ProjectMenuItem } from '../../../extensionApi/renderer';
+import { projectTypeOf } from '../../../extensionApi/studio/projectTypes';
+import type { Project } from '../../../extensionApi/studio/types';
 import { pipelineRunStore } from './pipelineRunStore';
 import { getRunnerInfo } from './pipelineServices';
 
 const PipelineMenuIcon: React.FC = () => <AccountTree sx={{ fontSize: 16 }} />;
 
-// "Run Pipeline" in the project run menu, when Studio runs things on the
-// cloud: pick a pipeline, then run it.
+// The projects that have pipelines, as for the Create Pipeline button.
+const hasPipelines = (project: Project): boolean =>
+  projectTypeOf(project).capabilities.pipelines;
+
+// "Run Pipeline" in the dropdown of the project's Run button, when Studio
+// runs things on the cloud: pick a pipeline, then run it.
 export const pipelineRunOnCloudItem: ProjectMenuItem = {
   id: 'pipeline.run-cloud',
   order: 100,
@@ -17,6 +23,7 @@ export const pipelineRunOnCloudItem: ProjectMenuItem = {
   icon: PipelineMenuIcon,
   cloudOnly: true,
   dividerBefore: true,
+  when: hasPipelines,
   onSelect: () => pipelineRunStore.openSelector('cloud'),
 };
 
@@ -29,6 +36,7 @@ export const pipelineRunLocallyItem: ProjectMenuItem = {
   icon: PipelineMenuIcon,
   localOnly: true,
   dividerBefore: true,
+  when: hasPipelines,
   onSelect: async () => {
     if (!(await getRunnerInfo())) {
       toast.info('The local runner is not available on this machine');

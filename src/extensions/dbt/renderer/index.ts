@@ -13,6 +13,7 @@ import { registerJinjaSqlCompletions } from './languageIntelligence/jinjaSqlComp
 import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtCompletions';
 import { lineagePanel } from './lineage/LineagePanel';
 import { dbtSqlFileView } from './run/DbtSqlFileView';
+import { dbtRunGroup } from './run/ProjectDbtRunOptions';
 import { plainSqlResultsPanel } from './run/plainSqlResults/PlainSqlResultsPanel';
 import { projectDataSection } from './data/ProjectDataSection';
 import { runHistoryPanel } from './runHistory/RunHistoryPanel';
@@ -28,8 +29,10 @@ const useRuntime: DbtRendererExports['useRuntime'] = () => {
 
 /** UI half of the dbt extension. */
 const activate = (api: ExtensionRendererApi): DbtRendererExports => {
-  // dbt projects: their logo and the dbt run menu of the top bar.
+  // dbt projects and their logo.
   api.projectTypes.register(dbtProjectType, dbtProjectTypeUi);
+  // The dbt commands in the dropdown of the project's Run button.
+  api.projectMenu.addGroup(dbtRunGroup);
 
   api.statusBar.addItem(dbtStatusBarItem);
 

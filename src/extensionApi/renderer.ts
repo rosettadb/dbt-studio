@@ -19,6 +19,7 @@ import type {
 } from '../extensionHost/renderer/documents.renderer';
 import type { Project, SettingsType, Table } from '../types/backend';
 import type {
+  ProjectRunOption,
   ProjectTypeDefinition,
   ProjectTypeUi,
 } from '../types/projectTypes';
@@ -46,7 +47,7 @@ import type {
 
 export type { ConnectionFormProps, ConnectionUi };
 
-export type { ProjectTypeDefinition, ProjectTypeUi };
+export type { ProjectRunOption, ProjectTypeDefinition, ProjectTypeUi };
 
 /**
  * A database an extension adds, UI side: its facts (`descriptor`, the same
@@ -74,6 +75,7 @@ export type {
 };
 export {
   Slot,
+  useProjectMenuGroups,
   useProjectMenuItems,
   useSchemaViews,
   useSlot,
@@ -219,13 +221,16 @@ export interface ProjectMenuContext {
   settings?: SettingsType;
 }
 
-/** An entry in the run menu of the project screen's top bar. */
+/**
+ * An entry in the dropdown of the Run button, in the top bar of the project
+ * screen. Picking it makes it what the Run button runs; `onSelect` is called
+ * when the user then presses Run.
+ */
 export interface ProjectMenuItem {
   id: string;
   /**
-   * Position among the contributed entries. Entries with an order below 0
-   * come before the menu's own entries (the dbt commands of a dbt project),
-   * the others after them.
+   * Position in the dropdown, lowest first, among all entries and groups
+   * (`ProjectMenuGroup`) of all extensions.
    */
   order?: number;
   name: string;
@@ -236,18 +241,44 @@ export interface ProjectMenuItem {
   /** Shown only when Studio runs things on Rosetta Cloud. */
   cloudOnly?: boolean;
   dividerBefore?: boolean;
+  /** The projects that get the entry. Absent: every project. */
+  when?: (project: Project) => boolean;
+  /**
+   * What the Run button runs until the user picks something else. The
+   * first entry or option of the dropdown that says so wins.
+   */
+  isDefault?: boolean;
   onSelect: (context: ProjectMenuContext) => void;
   /**
    * A React hook: true while what this entry started is still running. The
-   * menu button is disabled and shows progress meanwhile, so nothing else
-   * is started on top of it.
+   * Run button shows progress meanwhile, so nothing else is started on top
+   * of it.
    */
   useIsBusy?: () => boolean;
   /**
    * Also offers the entry in the command palette under this id and label,
-   * while the menu can be used.
+   * while it can be run.
    */
   command?: { id: string; label: string };
+}
+
+/**
+ * Several entries of the Run button's dropdown that share state: the dbt
+ * commands, which all use one command runner and one dialog. `Component`
+ * is mounted while a matching project is open. It calls `children` with its
+ * options on every render and renders what that returns, next to dialogs
+ * of its own; it draws no button.
+ */
+export interface ProjectMenuGroup {
+  id: string;
+  /** Position of the whole group; see `ProjectMenuItem.order`. */
+  order?: number;
+  /** The projects that get the group. Absent: every project. */
+  when?: (project: Project) => boolean;
+  Component: React.ComponentType<{
+    project: Project;
+    children: (options: ProjectRunOption[]) => React.ReactNode;
+  }>;
 }
 
 /**
@@ -568,7 +599,10 @@ export interface ExtensionRendererApi {
     addIcon: (icon: FileTreeIcon) => Disposable;
   };
   readonly projectMenu: {
+    /** One entry in the dropdown of the project's Run button. */
     addItem: (item: ProjectMenuItem) => Disposable;
+    /** Entries that share state, from a component that provides them. */
+    addGroup: (group: ProjectMenuGroup) => Disposable;
   };
   readonly panels: {
     /** A tab in the bottom panel of the project screen. */
@@ -581,8 +615,9 @@ export interface ExtensionRendererApi {
   readonly projectTypes: {
     /**
      * Adds a kind of project, UI side: what it is (`definition`, the same
-     * object the main half registers) and its icon and top bar actions
-     * (`ui`). An id that is already taken is refused.
+     * object the main half registers) and its icon (`ui`). An id that is
+     * already taken is refused. What its projects can run is added with
+     * `projectMenu`.
      */
     register: (
       definition: ProjectTypeDefinition,

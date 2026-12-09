@@ -62,6 +62,26 @@ export type RosettaConnection = {
   token?: string; // Add token field
 };
 
+/**
+ * A command the user added to a project's Run menu ("python main.py",
+ * "uvicorn app:app --reload", "mvn test"). It runs in its own terminal
+ * session on this machine.
+ */
+export type ProjectRunCommand = {
+  id: string;
+  /** Label in the Run menu and on the terminal session. */
+  name: string;
+  /** Command line, as typed in a shell. */
+  command: string;
+  /**
+   * Folder the command runs in: absolute, or relative to the project
+   * folder. Empty means the project folder.
+   */
+  cwd?: string;
+  /** Extra environment variables. Stored as plain text: not for secrets. */
+  env?: Record<string, string>;
+};
+
 export type Project = {
   id: string;
   name: string;
@@ -90,6 +110,10 @@ export type Project = {
    * triggered exclusively from this app, so we are the source of truth.
    */
   pipelineRuns?: Record<string, string>;
+  /** The user's own commands in the Run menu of the top bar. */
+  runCommands?: ProjectRunCommand[];
+  /** Id of the Run menu option picked last; the Run button runs it. */
+  selectedRunOptionId?: string;
 };
 
 export type CloudDeploymentPayload = {

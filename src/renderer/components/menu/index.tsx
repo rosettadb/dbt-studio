@@ -32,6 +32,7 @@ import { Icon } from '../icon';
 import { useAppContext } from '../../hooks';
 import { ExpandRightIcon } from '../sidebar/collapse-icons';
 import { CommandPalette } from '../commandPalette';
+import { RunActionBar } from '../runActions/RunActionBar';
 import { CloudLocalEnvironmentSwitch } from './CloudLocalEnvironmentSwitch';
 import { screens as screenRegistry } from '../../../extensionHost/renderer/contributions.renderer';
 import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
@@ -111,6 +112,8 @@ export const Menu: React.FC<MenuProps> = ({ actions }) => {
       </IconsContainer>
       <IconsContainer sx={{ gap: 2 }}>
         <CommandPalette />
+        {/* What the screen in front can run; nothing when it has nothing */}
+        <RunActionBar />
         {isProjectSelected && !isOnHome && actions}
         {/* Authentication - Only show when not logged in (on Home it's in the Dashboard header) */}
         {!isOnHome && !apiKey && (

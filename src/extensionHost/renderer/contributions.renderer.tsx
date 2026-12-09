@@ -8,6 +8,7 @@ import type {
   FileTreeIcon,
   FileTreeRowAction,
   NavigationItem,
+  ProjectMenuGroup,
   ProjectMenuItem,
   SchemaView,
   ScreenDefinition,
@@ -48,6 +49,9 @@ export const fileTreeIcons = createRegistry<FileTreeIcon>({ compare: byOrder });
 export const projectMenuItems = createRegistry<ProjectMenuItem>({
   compare: byOrder,
 });
+export const projectMenuGroups = createRegistry<ProjectMenuGroup>({
+  compare: byOrder,
+});
 
 export const setupItems = createRegistry<SetupItem>({ compare: byOrder });
 export const consoleCommands = createRegistry<ConsoleCommand>({
@@ -58,11 +62,15 @@ export const statusBarItems = createRegistry<StatusBarItem>({
 });
 
 /**
- * The entries extensions added to the run menu of the project screen, for
- * the component that shows that menu.
+ * The entries extensions added to the dropdown of the project's Run
+ * button, for the component that builds it (components/projectRun).
  */
 export const useProjectMenuItems = (): ReadonlyArray<ProjectMenuItem> =>
   useRegistry(projectMenuItems);
+
+/** The groups of entries extensions added to the same dropdown. */
+export const useProjectMenuGroups = (): ReadonlyArray<ProjectMenuGroup> =>
+  useRegistry(projectMenuGroups);
 
 const workspaceTabRegistries = new Map<string, Registry<WorkspaceTab>>();
 
