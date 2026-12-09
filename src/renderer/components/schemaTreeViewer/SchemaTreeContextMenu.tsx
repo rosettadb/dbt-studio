@@ -10,7 +10,6 @@ import {
 import {
   ContentCopy,
   Code,
-  AccountTree,
   DriveFileRenameOutline,
   Input,
   PlayArrow,
@@ -32,7 +31,6 @@ export type SchemaTreeMenuAction =
   | 'generate-count-by'
   | 'preview'
   | 'rename'
-  | 'er-diagram'
   | 'refresh';
 
 export type SchemaTreeContextMenuState = {
@@ -50,8 +48,16 @@ export type SchemaTreeMenuCapabilities = {
   rename?: boolean;
   /** Host can refresh the schema. */
   refresh?: boolean;
-  /** Host can show an ER diagram of a schema. */
-  erDiagram?: boolean;
+};
+
+/** An entry the host adds to the menu of every schema. */
+export type SchemaTreeSchemaAction = {
+  /** Also the entry's test id: `schema-tree-menu-<id>`. */
+  id: string;
+  label: string;
+  /** Rendered with `fontSize="small"`. */
+  icon: React.ComponentType<any>;
+  onSelect: (schema: string) => void;
 };
 
 type Props = {
@@ -59,6 +65,8 @@ type Props = {
   onClose: () => void;
   onAction: (action: SchemaTreeMenuAction, node: SchemaTreeNodeRef) => void;
   capabilities?: SchemaTreeMenuCapabilities;
+  /** Shown under the menu's own entries of a schema, in this order. */
+  schemaActions?: ReadonlyArray<SchemaTreeSchemaAction>;
 };
 
 type Entry =
@@ -68,6 +76,7 @@ type Entry =
       label: string;
       icon: React.ReactNode;
     }
+  | { type: 'schema-action'; schemaAction: SchemaTreeSchemaAction }
   | { type: 'divider' }
   | { type: 'header'; label: string };
 
@@ -85,6 +94,7 @@ const codeIcon = <Code fontSize="small" />;
 const buildEntries = (
   node: SchemaTreeNodeRef,
   caps: SchemaTreeMenuCapabilities,
+  schemaActions: ReadonlyArray<SchemaTreeSchemaAction>,
 ): Entry[] => {
   const entries: Entry[] = [];
   const push = (...items: Entry[]) => entries.push(...items);
@@ -99,13 +109,11 @@ const buildEntries = (
         push(item('insert-name', 'Insert name', <Input fontSize="small" />));
       }
       push(item('copy-name', 'Copy name', copyIcon));
-      if (caps.erDiagram) {
+      if (node.schema && schemaActions.length > 0) {
         push(
           divider(),
-          item(
-            'er-diagram',
-            'Show ER diagram',
-            <AccountTree fontSize="small" />,
+          ...schemaActions.map(
+            (schemaAction): Entry => ({ type: 'schema-action', schemaAction }),
           ),
         );
       }
@@ -199,20 +207,24 @@ const buildEntries = (
   return entries;
 };
 
+const NO_SCHEMA_ACTIONS: ReadonlyArray<SchemaTreeSchemaAction> = [];
+
 /**
  * Right-click menu for Data tree nodes. Purely presentational: it decides
  * which entries to show from the node kind and host capabilities, and reports
- * the chosen action through `onAction`.
+ * the chosen action through `onAction`. An entry the host added to schemas
+ * (`schemaActions`) calls its own `onSelect` instead.
  */
 export const SchemaTreeContextMenu: React.FC<Props> = ({
   state,
   onClose,
   onAction,
   capabilities = {},
+  schemaActions = NO_SCHEMA_ACTIONS,
 }) => {
   const entries = React.useMemo(
-    () => (state ? buildEntries(state.node, capabilities) : []),
-    [state, capabilities],
+    () => (state ? buildEntries(state.node, capabilities, schemaActions) : []),
+    [state, capabilities, schemaActions],
   );
 
   const handleClick = (action: SchemaTreeMenuAction) => {
@@ -220,6 +232,13 @@ export const SchemaTreeContextMenu: React.FC<Props> = ({
     const { node } = state;
     onClose();
     onAction(action, node);
+  };
+
+  const handleSchemaAction = (schemaAction: SchemaTreeSchemaAction) => {
+    if (!state) return;
+    const { schema } = state.node;
+    onClose();
+    if (schema) schemaAction.onSelect(schema);
   };
 
   return (
@@ -250,16 +269,29 @@ export const SchemaTreeContextMenu: React.FC<Props> = ({
             </ListSubheader>
           );
         }
+        const id = entry.type === 'item' ? entry.action : entry.schemaAction.id;
+        const label =
+          entry.type === 'item' ? entry.label : entry.schemaAction.label;
         return (
           <MenuItem
-            key={entry.action}
-            onClick={() => handleClick(entry.action)}
-            data-testid={`schema-tree-menu-${entry.action}`}
+            key={id}
+            onClick={() =>
+              entry.type === 'item'
+                ? handleClick(entry.action)
+                : handleSchemaAction(entry.schemaAction)
+            }
+            data-testid={`schema-tree-menu-${id}`}
             sx={{ fontSize: '0.8rem', py: 0.5, px: 1.5 }}
           >
-            <ListItemIcon sx={{ minWidth: 28 }}>{entry.icon}</ListItemIcon>
+            <ListItemIcon sx={{ minWidth: 28 }}>
+              {entry.type === 'item' ? (
+                entry.icon
+              ) : (
+                <entry.schemaAction.icon fontSize="small" />
+              )}
+            </ListItemIcon>
             <ListItemText
-              primary={entry.label}
+              primary={label}
               primaryTypographyProps={{ fontSize: '0.8rem' }}
             />
           </MenuItem>

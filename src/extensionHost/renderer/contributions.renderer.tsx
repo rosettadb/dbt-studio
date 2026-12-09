@@ -9,6 +9,7 @@ import type {
   FileTreeRowAction,
   NavigationItem,
   ProjectMenuItem,
+  SchemaView,
   ScreenDefinition,
   SettingsPage,
   SetupItem,
@@ -80,6 +81,21 @@ export const workspaceTabRegistry = (
 export const useWorkspaceTabs = (
   screenId: string,
 ): ReadonlyArray<WorkspaceTab> => useRegistry(workspaceTabRegistry(screenId));
+
+const schemaViewRegistries = new Map<string, Registry<SchemaView>>();
+
+/** The schema views contributed to one screen, created the first time it is asked for. */
+export const schemaViewRegistry = (screenId: string): Registry<SchemaView> => {
+  const existing = schemaViewRegistries.get(screenId);
+  if (existing) return existing;
+  const created = createRegistry<SchemaView>({ compare: byOrder });
+  schemaViewRegistries.set(screenId, created);
+  return created;
+};
+
+/** The schema views contributed to a screen, for the screen that hosts them. */
+export const useSchemaViews = (screenId: string): ReadonlyArray<SchemaView> =>
+  useRegistry(schemaViewRegistry(screenId));
 
 const slotRegistries = new Map<string, Registry<SlotContribution>>();
 

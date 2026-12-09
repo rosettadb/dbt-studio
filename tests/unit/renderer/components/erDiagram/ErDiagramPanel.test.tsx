@@ -12,8 +12,22 @@ import type {
 
 // React Flow can't lay out in jsdom; the stub shows what it was given.
 jest.mock('../../../../../src/renderer/components/erDiagram/ErDiagram', () => ({
-  ErDiagram: ({ graph }: { graph: ErGraph }) => (
-    <div data-testid="diagram">{graph.tables.map((t) => t.name).join(',')}</div>
+  ErDiagram: ({
+    graph,
+    layoutKey,
+    exportName,
+  }: {
+    graph: ErGraph;
+    layoutKey?: string;
+    exportName?: string;
+  }) => (
+    <div
+      data-testid="diagram"
+      data-layout-key={layoutKey ?? ''}
+      data-export-name={exportName ?? ''}
+    >
+      {graph.tables.map((t) => t.name).join(',')}
+    </div>
   ),
 }));
 
@@ -57,8 +71,29 @@ describe('ErDiagramPanel', () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId('diagram')).toHaveTextContent('customers,orders');
     expect(
-      screen.getByText(/2 tables · 1 relationships \(1 matched by name\)/),
+      screen.getByText(/2 tables · 1 relationship \(1 matched by name\)/),
     ).toBeInTheDocument();
+  });
+
+  it('says table and relationship in the singular for one', () => {
+    wrap(<ErDiagramPanel tables={tables} initialSchema="audit" />);
+
+    expect(screen.getByText('1 table · 0 relationships')).toBeInTheDocument();
+  });
+
+  it('names the export after the connection and the shown schema', () => {
+    wrap(
+      <ErDiagramPanel
+        tables={tables}
+        initialSchema="sales"
+        exportPrefix="DBT connection g"
+      />,
+    );
+
+    expect(screen.getByTestId('diagram')).toHaveAttribute(
+      'data-export-name',
+      'DBT connection g-sales',
+    );
   });
 
   it('switches schema from the dropdown', () => {
@@ -196,5 +231,116 @@ describe('ErDiagramPanel', () => {
     );
 
     expect(screen.getByTestId('diagram')).toHaveTextContent('customers,orders');
+  });
+
+  describe('remembering', () => {
+    beforeEach(() => window.localStorage.clear());
+
+    it('opens on the schema shown last time when none is given', () => {
+      const { unmount } = wrap(
+        <ErDiagramPanel tables={tables} storageKey="conn-1" />,
+      );
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
+      fireEvent.click(screen.getByRole('option', { name: 'sales' }));
+      unmount();
+
+      wrap(<ErDiagramPanel tables={tables} storageKey="conn-1" />);
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent(
+        'customers,orders',
+      );
+    });
+
+    it('keeps the last schema per connection', () => {
+      const { unmount } = wrap(
+        <ErDiagramPanel tables={tables} storageKey="conn-1" />,
+      );
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
+      fireEvent.click(screen.getByRole('option', { name: 'sales' }));
+      unmount();
+
+      wrap(<ErDiagramPanel tables={tables} storageKey="conn-2" />);
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent('events');
+    });
+
+    it('still opens on the schema it was opened for', () => {
+      const { unmount } = wrap(
+        <ErDiagramPanel tables={tables} storageKey="conn-1" />,
+      );
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
+      fireEvent.click(screen.getByRole('option', { name: 'sales' }));
+      unmount();
+
+      wrap(
+        <ErDiagramPanel
+          tables={tables}
+          storageKey="conn-1"
+          initialSchema="audit"
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent('events');
+    });
+
+    it('uses the default schema when nothing was remembered', () => {
+      wrap(
+        <ErDiagramPanel
+          tables={tables}
+          storageKey="conn-1"
+          defaultSchema="sales"
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent(
+        'customers,orders',
+      );
+    });
+
+    it('skips a remembered schema that is gone', () => {
+      window.localStorage.setItem(
+        'dbt-studio:er-diagram:last-schema:conn-1',
+        JSON.stringify('dropped'),
+      );
+
+      wrap(
+        <ErDiagramPanel
+          tables={tables}
+          storageKey="conn-1"
+          defaultSchema="sales"
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent(
+        'customers,orders',
+      );
+    });
+
+    it('gives the diagram a layout key per connection and schema', () => {
+      wrap(
+        <ErDiagramPanel
+          tables={tables}
+          storageKey="conn-1"
+          initialSchema="sales"
+        />,
+      );
+
+      const diagram = screen.getByTestId('diagram');
+      expect(diagram).toHaveAttribute(
+        'data-layout-key',
+        JSON.stringify(['conn-1', 'sales']),
+      );
+      expect(diagram).toHaveAttribute('data-export-name', 'sales');
+    });
+
+    it('remembers nothing without a storage key', () => {
+      wrap(<ErDiagramPanel tables={tables} initialSchema="sales" />);
+
+      expect(screen.getByTestId('diagram')).toHaveAttribute(
+        'data-layout-key',
+        '',
+      );
+      expect(window.localStorage.length).toBe(0);
+    });
   });
 });

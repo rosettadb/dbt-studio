@@ -217,4 +217,47 @@ describe('PostgreSQL Connector Integration', () => {
       'fk_shop.order_lines.line_no NO ACTION',
     ]);
   });
+
+  it('marks primary keys only from the table itself, not a same-named table in another schema', async () => {
+    // Both keys get the default name items_pkey.
+    const statements = [
+      'CREATE SCHEMA pk_a',
+      'CREATE SCHEMA pk_b',
+      'CREATE TABLE pk_a.items (id INTEGER PRIMARY KEY, order_id INTEGER)',
+      'CREATE TABLE pk_b.items (order_id INTEGER, line INTEGER, PRIMARY KEY (order_id, line))',
+    ];
+    const errors = await statements.reduce<Promise<(string | undefined)[]>>(
+      async (previous, statement) => {
+        const done = await previous;
+        const result = await executePostgresQuery(config, statement);
+        return [...done, result.error];
+      },
+      Promise.resolve([]),
+    );
+    expect(errors).toEqual(statements.map(() => undefined));
+
+    const extractor = new PGSchemaExtractor({
+      user: config.username,
+      host: config.host,
+      database: config.database,
+      password: config.password,
+      port: config.port,
+    });
+    await extractor.connect();
+    let tables: Table[];
+    try {
+      ({ tables } = await extractor.extractSchema());
+    } finally {
+      await extractor.disconnect();
+    }
+
+    const keysOf = (schema: string) =>
+      tables
+        .find((t) => t.schema === schema && t.name === 'items')!
+        .columns.filter((c) => c.primaryKey)
+        .map((c) => c.name);
+
+    expect(keysOf('pk_a')).toEqual(['id']);
+    expect(keysOf('pk_b')).toEqual(['order_id', 'line']);
+  });
 });
