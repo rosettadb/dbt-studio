@@ -214,6 +214,18 @@ describe('dbt: the Data section under the file tree', () => {
     ).toEqual({ p1: 'other-conn' });
   });
 
+  it('puts the filter above the connection dropdown', () => {
+    renderSection();
+
+    const filter = screen.getByPlaceholderText('Filter tables');
+    const dropdown = screen.getByTestId('connection-select');
+    expect(
+      // eslint-disable-next-line no-bitwise
+      filter.compareDocumentPosition(dropdown) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('filters the tables by what is typed', () => {
     renderSection();
 

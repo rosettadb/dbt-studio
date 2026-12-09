@@ -9,6 +9,7 @@ import {
 } from '@mui/material';
 import { ChevronRight, ExpandMore, Refresh } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
+import { treeItemClasses } from '@mui/x-tree-view';
 import {
   PanelHeaderDropdown,
   buildConnectionDropdownItems,
@@ -203,6 +204,16 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
           overflow: 'hidden',
         }}
       >
+        <Box sx={{ px: 1, py: 0.75 }}>
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Filter tables"
+            value={tableFilter}
+            onChange={(event) => setTableFilter(event.target.value)}
+            InputProps={{ sx: { height: 28, fontSize: '0.8rem' } }}
+          />
+        </Box>
         <Box sx={{ display: 'flex', px: 1 }}>
           <PanelHeaderDropdown
             data-testid="project-sql-connection-select"
@@ -221,17 +232,21 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
             onAdd={() => navigate('/app/add-connection')}
           />
         </Box>
-        <Box sx={{ px: 1, py: 0.75 }}>
-          <TextField
-            fullWidth
-            size="small"
-            placeholder="Filter tables"
-            value={tableFilter}
-            onChange={(event) => setTableFilter(event.target.value)}
-            InputProps={{ sx: { height: 28, fontSize: '0.8rem' } }}
-          />
-        </Box>
-        <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+        <Box
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'auto',
+            // The dropdown above names the connection, so the tree's own
+            // connection row is hidden and its schemas sit at the left edge
+            [`& [role="tree"] > li > .${treeItemClasses.content}`]: {
+              display: 'none',
+            },
+            [`& [role="tree"] > li > .${treeItemClasses.groupTransition}`]: {
+              marginLeft: 0,
+            },
+          }}
+        >
           {connection && (
             <SchemaTreeViewerWithSchema
               databaseName={connection.connection.name}
