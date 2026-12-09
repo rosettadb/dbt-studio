@@ -83,6 +83,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.screens.add(screen)` | A page under `/app/...` |
 | `api.slots.add(slotId, contribution)` | A component inside an existing screen's slot |
 | `api.workspaceTabs.add(screenId, tab)` | A tab in a screen that works on one connection (SQL Editor, Notebooks) |
+| `api.schemaViews.add(screenId, view)` | A view of one schema in the SQL Editor, opened from the schema's right-click menu |
 | `api.connections.register({ descriptor, ui })` | The tile, form, icon and label of a database (section 4.8) |
 | `api.dashboard.addCard(card)` | A card on Home |
 | `api.settings.addPage(page)` | A page in Settings |
@@ -208,6 +209,20 @@ api.workspaceTabs.add(STUDIO_WORKSPACES.sql, {
 ```
 
 `state` is whatever the tab needs to remember while the screen is open (the item that is open, for example). `Sidebar` and `Main` share it, and it is reset when the connection changes. Call `onSchemaChange()` after the tab created or dropped a table, so the screen reloads its Data tree; a screen may not give one, so check it first.
+
+**A view of a schema.** The SQL Editor (`STUDIO_WORKSPACES.sql`) takes schema views: an entry in the right-click menu of every schema in its Data tree, and what the main area shows, in place of the editor, after it is picked. Studio's ER diagram is added this way.
+
+```js
+api.schemaViews.add(STUDIO_WORKSPACES.sql, {
+  id: 'my-view',          // the menu entry's test id is schema-tree-menu-my-view
+  order: 200,
+  label: 'Show my view',
+  icon: MyIcon,
+  Component: MyView,      // receives { connectionId, connectionName, schema, tables, schemaNames, isLoading, error, onClose }
+});
+```
+
+`schema` is the schema that was right-clicked; `tables` are the tables of every schema of the connection, as the Data tree has them, and are empty while `isLoading`. The component fills the main area and is mounted anew every time the entry is picked. Call `onClose()` to go back to the editor (a "Back to editor" button). The screen closes the view itself when the user switches the connection or the editor tab, or does something that needs the editor. The editor stays mounted underneath, so the query and a running query survive.
 
 ### 4.4 File handlers
 
@@ -844,6 +859,7 @@ Where to look for a real example of each injection point:
 | Screen with the assistant button | `src/extensions/notebooks/renderer/index.ts` (`assistant: true`) |
 | A tab in a connection screen | none built in yet; the hosting side is `src/extensions/sql/renderer/SqlScreen.tsx` |
 | A screen that takes tabs from others | `src/extensions/sql/renderer/SqlScreen.tsx` (`useWorkspaceTabs`) |
+| A view of a schema | `src/renderer/components/erDiagram/ErDiagramSchemaView.tsx` (Studio's own, added to the registry directly); the hosting side is `SqlScreen.tsx` (`useSchemaViews`) |
 | Slots, file tree buttons, project menu entries | `src/extensions/pipeline/renderer/index.ts` |
 | File handler | `src/extensions/pipeline/renderer/PipelineFileView.tsx` |
 | File handler for a kind of file in one kind of project, built on the code editor | `src/extensions/dbt/renderer/run/DbtSqlFileView.tsx` |

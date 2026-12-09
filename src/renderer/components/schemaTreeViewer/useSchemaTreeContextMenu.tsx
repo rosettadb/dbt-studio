@@ -4,6 +4,7 @@ import {
   SchemaTreeContextMenu,
   type SchemaTreeContextMenuState,
   type SchemaTreeMenuAction,
+  type SchemaTreeSchemaAction,
 } from './SchemaTreeContextMenu';
 import { RenameSchemaObjectDialog } from './RenameSchemaObjectDialog';
 import type { SchemaTreeNodeRef } from './types';
@@ -43,8 +44,8 @@ export type SchemaTreeContextMenuOptions = {
   describeRename?: (node: SchemaTreeNodeRef) => string | undefined;
   /** Refresh the schema tree. */
   onRefresh?: () => void;
-  /** Show the ER diagram of a schema. */
-  onShowErDiagram?: (schema: string) => void;
+  /** Entries added to the menu of every schema, under its own, in this order. */
+  schemaActions?: ReadonlyArray<SchemaTreeSchemaAction>;
   /** Number of rows for generated SELECTs and previews. Defaults to 100. */
   previewLimit?: number;
 };
@@ -152,7 +153,7 @@ export const useSchemaTreeContextMenu = (
     onRename,
     describeRename,
     onRefresh,
-    onShowErDiagram,
+    schemaActions,
     previewLimit = 100,
   } = options;
 
@@ -176,9 +177,6 @@ export const useSchemaTreeContextMenu = (
       switch (action) {
         case 'refresh':
           onRefresh?.();
-          return;
-        case 'er-diagram':
-          if (node.schema) onShowErDiagram?.(node.schema);
           return;
         case 'rename':
           setRenameTarget(node);
@@ -220,14 +218,7 @@ export const useSchemaTreeContextMenu = (
         }
       }
     },
-    [
-      connectionType,
-      onInsertText,
-      onPreviewSql,
-      onRefresh,
-      onShowErDiagram,
-      previewLimit,
-    ],
+    [connectionType, onInsertText, onPreviewSql, onRefresh, previewLimit],
   );
 
   const capabilities = React.useMemo(
@@ -236,9 +227,8 @@ export const useSchemaTreeContextMenu = (
       preview: !!onPreviewSql,
       rename: !!onRename,
       refresh: !!onRefresh,
-      erDiagram: !!onShowErDiagram,
     }),
-    [onInsertText, onPreviewSql, onRename, onRefresh, onShowErDiagram],
+    [onInsertText, onPreviewSql, onRename, onRefresh],
   );
 
   const renameCurrentName = renameTarget
@@ -254,6 +244,7 @@ export const useSchemaTreeContextMenu = (
         onClose={close}
         onAction={handleAction}
         capabilities={capabilities}
+        schemaActions={schemaActions}
       />
       <RenameSchemaObjectDialog
         open={renameTarget !== null}

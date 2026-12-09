@@ -33,7 +33,6 @@ export * from './dbtMonoIcon';
 export * from './duckLakeCompletions';
 export * from './ducklakeShared';
 export * from './editor';
-export * from './erDiagram';
 export * from './fileViews';
 export * from './gitService';
 export * from './helpers';

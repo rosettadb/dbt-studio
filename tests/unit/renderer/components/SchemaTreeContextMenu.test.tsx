@@ -151,14 +151,22 @@ describe('SchemaTreeContextMenu', () => {
     expect(screen.queryByRole('menuitem')).toBeNull();
   });
 
-  it('offers the ER diagram on schemas only, when the host supports it', () => {
+  it('shows the entries the host adds on schemas only', () => {
     const schemaNode: SchemaTreeNodeRef = { kind: 'schema', schema: 'sales' };
+    const schemaActions = [
+      {
+        id: 'er-diagram',
+        label: 'Show ER diagram',
+        icon: () => null,
+        onSelect: () => {},
+      },
+    ];
     const { rerender } = wrap(
       <SchemaTreeContextMenu
         state={{ mouseX: 10, mouseY: 10, node: schemaNode }}
         onClose={() => {}}
         onAction={() => {}}
-        capabilities={{ erDiagram: true }}
+        schemaActions={schemaActions}
       />,
     );
     expect(menuItems()).toEqual(['copy-name', 'er-diagram']);
@@ -166,7 +174,7 @@ describe('SchemaTreeContextMenu', () => {
 
     const renderFor = (
       node: SchemaTreeNodeRef,
-      capabilities: { erDiagram?: boolean },
+      actions: typeof schemaActions | undefined,
     ) =>
       rerender(
         <ThemeProvider theme={theme}>
@@ -174,18 +182,18 @@ describe('SchemaTreeContextMenu', () => {
             state={{ mouseX: 10, mouseY: 10, node }}
             onClose={() => {}}
             onAction={() => {}}
-            capabilities={capabilities}
+            schemaActions={actions}
           />
         </ThemeProvider>,
       );
 
-    renderFor(schemaNode, {});
+    renderFor(schemaNode, undefined);
     expect(menuItems()).not.toContain('er-diagram');
-    renderFor(tableNode, { erDiagram: true });
+    renderFor(tableNode, schemaActions);
     expect(menuItems()).not.toContain('er-diagram');
-    renderFor(columnNode, { erDiagram: true });
+    renderFor(columnNode, schemaActions);
     expect(menuItems()).not.toContain('er-diagram');
-    renderFor({ kind: 'database', databaseName: 'db' }, { erDiagram: true });
+    renderFor({ kind: 'database', databaseName: 'db' }, schemaActions);
     expect(menuItems()).not.toContain('er-diagram');
   });
 });
@@ -369,12 +377,19 @@ describe('useSchemaTreeContextMenu', () => {
     expect(onRename).toHaveBeenCalledWith(columnNode, 'order_number');
   });
 
-  it('opens the ER diagram for the right-clicked schema', () => {
-    const onShowErDiagram = jest.fn();
+  it('runs an entry the host added with the right-clicked schema', () => {
+    const onSelect = jest.fn();
     const SchemaHost = () => {
       const { onContextMenu, menu } = useSchemaTreeContextMenu({
         connectionType: 'postgres',
-        onShowErDiagram,
+        schemaActions: [
+          {
+            id: 'er-diagram',
+            label: 'Show ER diagram',
+            icon: () => null,
+            onSelect,
+          },
+        ],
       });
       return (
         <>
@@ -395,6 +410,6 @@ describe('useSchemaTreeContextMenu', () => {
     fireEvent.contextMenu(screen.getByTestId('row'));
     fireEvent.click(screen.getByTestId('schema-tree-menu-er-diagram'));
 
-    expect(onShowErDiagram).toHaveBeenCalledWith('sales');
+    expect(onSelect).toHaveBeenCalledWith('sales');
   });
 });

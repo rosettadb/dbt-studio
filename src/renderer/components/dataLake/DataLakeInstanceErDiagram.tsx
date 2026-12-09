@@ -11,9 +11,11 @@ import {
  * The instance's ER Diagram tab: every schema, one at a time. The schema is
  * loaded when the tab is opened, since the page only renders the shown tab.
  */
-export const DataLakeInstanceErDiagram: React.FC<{ instanceId: string }> = ({
-  instanceId,
-}) => {
+export const DataLakeInstanceErDiagram: React.FC<{
+  instanceId: string;
+  /** Put before the schema in the exported file's name. */
+  instanceName: string;
+}> = ({ instanceId, instanceName }) => {
   const schemaQuery = useDuckLakeSchema(instanceId);
   const tables = useMemo(
     () => duckLakeErTables(schemaQuery.data),
@@ -38,8 +40,11 @@ export const DataLakeInstanceErDiagram: React.FC<{ instanceId: string }> = ({
       <ErDiagramPanel
         tables={tables}
         schemaNames={schemaNames}
-        // DuckLake's default schema, not whichever comes first by name.
-        initialSchema={schemaNames.includes('main') ? 'main' : undefined}
+        // The schema shown last time, else DuckLake's default schema, not
+        // whichever comes first by name.
+        defaultSchema="main"
+        storageKey={`ducklake-instance:${instanceId}`}
+        exportPrefix={instanceName}
         isLoading={schemaQuery.isLoading}
         error={
           schemaQuery.isError
