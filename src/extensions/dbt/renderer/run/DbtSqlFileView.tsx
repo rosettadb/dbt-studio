@@ -1,5 +1,6 @@
 import React from 'react';
-import { AutoAwesome, AutoFixHigh } from '@mui/icons-material';
+import { IconButton, Tooltip } from '@mui/material';
+import { AutoAwesome, AutoFixHigh, PlayArrow } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import yaml from 'js-yaml';
 import type {
@@ -21,17 +22,37 @@ import {
 } from '../../../../extensionApi/studio/controllers';
 import { projectsServices } from '../../../../extensionApi/studio/services';
 import { utils } from '../../../../extensionApi/studio/helpers';
-import { path as nodePath } from '../../../../extensionApi/studio/path';
+import {
+  isInside,
+  path as nodePath,
+  toPosix,
+} from '../../../../extensionApi/studio/path';
 import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 import type { SupportedConnectionTypes } from '../../../../extensionApi/studio/types';
 import { AI_PROMPTS } from './aiPrompts';
 import { ModelSplitButton } from './ModelSplitButton';
 import useDbt from './useDbt';
+import { sqlFileKindOf } from './sqlFileKind';
+import {
+  findEditorOfFile,
+  sqlAtCursor,
+  useSqlRunArrows,
+} from './useSqlRunArrows';
+import { runPlainSql } from './plainSqlResults/plainSqlRunStore';
+import { useProjectSqlConnection } from '../data/useProjectSqlConnection';
 
 /**
- * A `.sql` file of a dbt project: dbt SQL. The same editor as any other
- * file, with what dbt adds: Jinja, the Execute code lenses (which run the
- * compiled model), the AI actions on a model, and the model's run menu.
+ * A `.sql` file of a dbt project. The same editor as any other file, with
+ * what dbt adds: Jinja highlighting, the AI actions and the model's run menu.
+ *
+ * A file in the project's `models/` or `analyses/` folder is dbt Jinja SQL:
+ * the Execute code lenses run it compiled by dbt. Files in `macros/`,
+ * `tests/` and `snapshots/` are dbt definitions, not queries, so they get no
+ * run controls. Any other `.sql` file is plain SQL, run as written like a
+ * database console: the ▶ button runs the selection or the statement at the
+ * cursor, and a green arrow in the gutter runs its statement. Plain SQL runs
+ * on the connection picked in the sidebar's Data section, and its rows land
+ * in the SQL RESULTS panel.
  */
 const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const {
@@ -50,6 +71,34 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const filePath = activeTab?.path;
   const fileContent = activeTab?.content;
   const isSqlFile = !!filePath?.endsWith('.sql');
+  const sqlFileKind = filePath
+    ? sqlFileKindOf(project.path, filePath)
+    : 'plain';
+  const isPlainSqlFile = isSqlFile && sqlFileKind === 'plain';
+
+  // How dbt compiles the file. A model goes by its name under models/
+  // (staging.orders), which the editor passes. Anything else, like an
+  // analysis, goes by its file path, which matches only that file even when
+  // a model has the same name; it is still shown by its file name.
+  const dbtCompileOf = React.useCallback(
+    (queryFilePath: string, modelName?: string) => {
+      if (
+        modelName &&
+        isInside(nodePath.join(project.path, 'models'), queryFilePath)
+      ) {
+        return { modelName, compile: dbtCompileModel };
+      }
+      // Quoted: the dbt command runs through a shell (bash, or cmd on
+      // Windows), where a space or ( in the path would break it apart.
+      const fileSelector = `"path:${toPosix(nodePath.relative(project.path, queryFilePath))}"`;
+      return {
+        modelName: nodePath.parse(queryFilePath).name,
+        compile: (compileProject: Parameters<typeof dbtCompileModel>[0]) =>
+          dbtCompileModel(compileProject, fileSelector),
+      };
+    },
+    [project.path, dbtCompileModel],
+  );
 
   // --- SQL execution from code lenses -----------------------------------
   const handleExecuteQuery = React.useCallback(
@@ -72,13 +121,21 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         project,
         filePath: queryFilePath,
         rawSql: sql,
-        modelName,
+        ...(compileModel
+          ? dbtCompileOf(queryFilePath, modelName)
+          : { modelName, compile: dbtCompileModel }),
         compileModel,
-        compile: dbtCompileModel,
         limit: queryState.limit,
       });
     },
-    [execute, project, settings?.dbtPath, queryState.limit, dbtCompileModel],
+    [
+      execute,
+      project,
+      settings?.dbtPath,
+      queryState.limit,
+      dbtCompileModel,
+      dbtCompileOf,
+    ],
   );
 
   const handleExecuteCte = React.useCallback(
@@ -104,16 +161,50 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
         filePath: queryFilePath,
         rawSql: sql,
         querySql: sql,
-        modelName,
+        ...(compileModel
+          ? dbtCompileOf(queryFilePath, modelName)
+          : { modelName, compile: dbtCompileModel }),
         label: `CTE ${cteName}`,
         compileModel,
-        compile: dbtCompileModel,
         cteName,
         limit: queryState.limit,
       });
     },
-    [execute, project, settings?.dbtPath, queryState.limit, dbtCompileModel],
+    [
+      execute,
+      project,
+      settings?.dbtPath,
+      queryState.limit,
+      dbtCompileModel,
+      dbtCompileOf,
+    ],
   );
+
+  // --- Plain SQL, run as written ----------------------------------------
+  const [connectionId] = useProjectSqlConnection(
+    project.id,
+    project.connectionId,
+  );
+  const runPlainSqlOnPickedConnection = (sql: string) => {
+    if (!sql.trim()) return;
+    if (!connectionId) {
+      toast.info('Pick a connection in the Data section first');
+      return;
+    }
+    runPlainSql({ project, connectionId, sql, limit: queryState.limit });
+  };
+  useSqlRunArrows({
+    projectId: project.id,
+    filePath,
+    enabled: isPlainSqlFile,
+    onRun: runPlainSqlOnPickedConnection,
+  });
+  const handleRunAtCursor = () => {
+    if (!filePath) return;
+    // The button sits in this editor's toolbar, so the editor is on screen
+    const editor = findEditorOfFile(project.id, filePath);
+    if (editor) runPlainSqlOnPickedConnection(sqlAtCursor(editor));
+  };
 
   // --- AI actions on .sql models ----------------------------------------
   const [noAiSetModal, setNoAiSetModal] = React.useState(false);
@@ -279,10 +370,32 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       <EditorTabs
         project={project}
         sqlLanguage="jinja-sql"
-        onExecuteQuery={handleExecuteQuery}
-        onExecuteCte={handleExecuteCte}
+        // Only dbt SQL has the Execute code lenses
+        onExecuteQuery={sqlFileKind === 'dbt' ? handleExecuteQuery : undefined}
+        onExecuteCte={sqlFileKind === 'dbt' ? handleExecuteCte : undefined}
         extraActions={
           <>
+            {isPlainSqlFile && (
+              <Tooltip
+                title={
+                  connectionId
+                    ? 'Run statement at cursor (or selection)'
+                    : 'Pick a connection in the Data section first'
+                }
+              >
+                <span>
+                  <IconButton
+                    size="small"
+                    data-testid="sql-file-run"
+                    onClick={handleRunAtCursor}
+                    disabled={!connectionId}
+                    sx={{ color: 'success.main' }}
+                  >
+                    <PlayArrow fontSize="small" />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            )}
             {menuItems.length > 0 && (
               <SplitButton
                 title="AI"

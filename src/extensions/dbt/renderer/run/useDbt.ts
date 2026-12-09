@@ -486,6 +486,8 @@ const useDbt = (
               const line = dbtOutputLines[i].replace(/\[[0-9;]*m/g, ''); // Remove ANSI codes
 
               if (line.includes("Compiled node '") && line.includes(' is:')) {
+                // A second node's SQL must not be joined onto the first's
+                if (inSqlBlock) break;
                 inSqlBlock = true;
               } else if (inSqlBlock) {
                 // Stop at warning patterns or timestamp, but not at empty lines within SQL
