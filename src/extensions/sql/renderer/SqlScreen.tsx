@@ -24,7 +24,6 @@ import {
   Tab,
 } from '@mui/material';
 import {
-  ArrowBack,
   Stop,
   TableChart,
   Refresh,
@@ -67,6 +66,7 @@ import { getConnectionInput } from '../../../extensionApi/studio/helpersUtils';
 import { SqlTabManager } from './sqlTabs';
 import {
   STUDIO_WORKSPACES,
+  useSchemaViews,
   useWorkspaceTabs,
   type WorkspaceTabProps,
 } from '../../../extensionApi/renderer';
@@ -79,7 +79,6 @@ import {
   useRenameDuckLakeColumn,
 } from '../../../extensionApi/studio/controllers';
 import { SchemaTreeViewerWithSchema } from '../../../extensionApi/studio/schemaTreeViewer';
-import { ErDiagramPanel } from '../../../extensionApi/studio/erDiagram';
 import { SavedQueriesList } from './sqlEditor/SavedQueriesList';
 import { SqlEditorActions } from './sqlEditor/SqlEditorActions';
 import { AppContext } from '../../../extensionApi/studio/context';
@@ -773,52 +772,70 @@ const Sql = () => {
   const renameDuckLakeTable = useRenameDuckLakeTable();
   const renameDuckLakeColumn = useRenameDuckLakeColumn();
 
-  // Schema whose ER diagram is shown in place of the editor, or null when
-  // the editor is shown. It belongs to the open tab and its connection, so
-  // switching either goes back to the editor. Anything that writes into the
-  // editor or shows results also goes back, or it would happen out of sight.
-  const [erDiagramSchema, setErDiagramSchema] = useState<string | null>(null);
-  // Counts Show ER diagram clicks, so clicking the schema already shown still
-  // starts the panel fresh on it, not on one picked in its dropdown.
-  const [erDiagramOpenCount, setErDiagramOpenCount] = useState(0);
-  // The tab and connection the diagram was opened for. The effect below goes
-  // back to the editor only after the switch has drawn once, so the diagram
-  // is shown only while these still match: else it would draw, and remember
-  // its schema, for the new connection.
+  // The schema view shown in place of the editor (the ER diagram is one),
+  // or null when the editor is shown. It belongs to the open tab and its
+  // connection, so switching either goes back to the editor. Anything that
+  // writes into the editor or shows results also goes back, or it would
+  // happen out of sight.
+  const schemaViews = useSchemaViews(STUDIO_WORKSPACES.sql);
+  // The tab and connection a view is opened for. The effect below goes back
+  // to the editor only after the switch has drawn once, so the view is shown
+  // only while these still match: else it would draw for the new connection.
   const tabAndConnection = JSON.stringify([activeTabId, activeConnectionId]);
-  const [erDiagramOpenedFor, setErDiagramOpenedFor] = useState('');
-  const shownErDiagramSchema =
-    erDiagramOpenedFor === tabAndConnection ? erDiagramSchema : null;
-  const showErDiagram = useCallback(
-    (schema: string) => {
-      setErDiagramSchema(schema);
-      setErDiagramOpenedFor(tabAndConnection);
-      setErDiagramOpenCount((count) => count + 1);
-    },
-    [tabAndConnection],
+  const [openSchemaView, setOpenSchemaView] = useState<{
+    viewId: string;
+    schema: string;
+    openedFor: string;
+    // Counts the opens, so picking the view again, also for the schema
+    // already shown, starts it fresh.
+    openCount: number;
+  } | null>(null);
+  const closeSchemaView = useCallback(() => setOpenSchemaView(null), []);
+  const shownSchemaView =
+    openSchemaView?.openedFor === tabAndConnection
+      ? schemaViews.find((view) => view.id === openSchemaView.viewId)
+      : undefined;
+  const schemaActions = useMemo(
+    () =>
+      schemaViews.map((view) => ({
+        id: view.id,
+        label: view.label,
+        icon: view.icon,
+        onSelect: (schema: string) =>
+          setOpenSchemaView((previous) => ({
+            viewId: view.id,
+            schema,
+            openedFor: tabAndConnection,
+            openCount: (previous?.openCount ?? 0) + 1,
+          })),
+      })),
+    [schemaViews, tabAndConnection],
   );
   useEffect(() => {
-    setErDiagramSchema(null);
+    setOpenSchemaView(null);
   }, [activeTabId, activeConnectionId]);
 
   const handleSchemaInsertText = useCallback(
     (text: string, options: { asStatement: boolean }) => {
-      setErDiagramSchema(null);
+      closeSchemaView();
       if (!sqlEditorRef.current?.insertText(text, options)) {
         toast.info('Open a SQL editor tab to insert text');
       }
     },
-    [],
+    [closeSchemaView],
   );
 
-  const handleSchemaPreview = useCallback((sql: string) => {
-    setErDiagramSchema(null);
-    if (!sqlEditorRef.current) {
-      toast.info('Open a SQL editor tab to preview data');
-      return;
-    }
-    sqlEditorRef.current.runQuery(sql);
-  }, []);
+  const handleSchemaPreview = useCallback(
+    (sql: string) => {
+      closeSchemaView();
+      if (!sqlEditorRef.current) {
+        toast.info('Open a SQL editor tab to preview data');
+        return;
+      }
+      sqlEditorRef.current.runQuery(sql);
+    },
+    [closeSchemaView],
+  );
 
   // DuckLake tables in the default schema can be renamed through the existing
   // IPC. Everything else gets an ALTER statement inserted for the user to
@@ -875,7 +892,7 @@ const Sql = () => {
             )
           : buildRenameTableStatement(ref, newName, connectionInput?.type);
 
-      setErDiagramSchema(null);
+      closeSchemaView();
       if (sqlEditorRef.current?.insertText(sql, { asStatement: true })) {
         toast.info('Rename statement inserted. Review it, then run it.');
       } else {
@@ -888,15 +905,16 @@ const Sql = () => {
       renameDuckLakeColumn,
       renameDuckLakeTable,
       handleRefreshSchema,
+      closeSchemaView,
     ],
   );
 
-  // Every schema for the diagram's picker, not the tree's filtered list.
-  let erDiagramSchemaNames: string[] | undefined;
+  // Every schema for a schema view, not the tree's filtered list.
+  let allSchemaNames: string[] | undefined;
   if (isDuckLakeConnection) {
-    erDiagramSchemaNames = duckLakeSchemaNames;
+    allSchemaNames = duckLakeSchemaNames;
   } else if (activeConnectionId) {
-    erDiagramSchemaNames = tabSchemaNames[activeConnectionId];
+    allSchemaNames = tabSchemaNames[activeConnectionId];
   }
 
   const { onContextMenu: handleSchemaContextMenu, menu: schemaContextMenu } =
@@ -907,7 +925,7 @@ const Sql = () => {
       onRename: handleSchemaRename,
       describeRename: describeSchemaRename,
       onRefresh: handleRefreshSchema,
-      onShowErDiagram: showErDiagram,
+      schemaActions,
     });
 
   const renderSash = () => (
@@ -1207,7 +1225,7 @@ const Sql = () => {
               <SavedQueriesList
                 connectionId={activeConnectionId}
                 onOpenQuery={(query) => {
-                  setErDiagramSchema(null);
+                  closeSchemaView();
                   if (activeTabId) {
                     updateTabQuery(activeTabId, query);
                   }
@@ -1290,7 +1308,7 @@ const Sql = () => {
                           query={activeTab.query}
                           queryHistory={queryHistory}
                           onQuerySelect={(query) => {
-                            setErDiagramSchema(null);
+                            closeSchemaView();
                             updateTabQuery(activeTab.id, query);
                             connectorsServices
                               .updateConnectionQuery(
@@ -1392,77 +1410,42 @@ const Sql = () => {
 
                     {activeTab &&
                       connectionInput &&
-                      shownErDiagramSchema !== null && (
-                        <Box
-                          sx={{ height: '100%' }}
-                          data-testid="sql-er-diagram"
-                        >
-                          <ErDiagramPanel
-                            // Every Show ER diagram starts on the schema clicked.
-                            key={erDiagramOpenCount}
-                            tables={
-                              isDuckLakeConnection
-                                ? duckLakeTables
-                                : activeSchema
-                            }
-                            schemaNames={erDiagramSchemaNames}
-                            initialSchema={shownErDiagramSchema}
-                            // Zoom and moved tables are remembered per
-                            // connection and schema; a DuckLake shares them
-                            // with its instance page.
-                            storageKey={
-                              activeConnectionId?.startsWith('ducklake-')
-                                ? `ducklake-instance:${activeConnectionId.replace(
-                                    'ducklake-',
-                                    '',
-                                  )}`
-                                : `connection:${activeConnectionId}`
-                            }
-                            exportPrefix={activeConnectionDisplayName}
-                            // While a refresh runs the tables are empty; show
-                            // loading, not "No tables in this schema."
-                            isLoading={
-                              isDuckLakeConnection
-                                ? duckLakeSchemaLoading
-                                : isLoadingSchema
-                            }
-                            // A failed DuckLake load shows its error, not "No
-                            // tables in this schema."
-                            error={
-                              isDuckLakeConnection ? duckLakeSchemaError : null
-                            }
-                            headerSx={{ px: 2, py: 1.5 }}
-                            headerStart={
-                              <Box
-                                sx={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 1.5,
-                                }}
-                              >
-                                <Button
-                                  size="small"
-                                  startIcon={<ArrowBack />}
-                                  onClick={() => setErDiagramSchema(null)}
-                                >
-                                  Back to editor
-                                </Button>
-                                <Typography variant="subtitle1">
-                                  ER Diagram
-                                </Typography>
-                              </Box>
-                            }
-                          />
-                        </Box>
+                      activeConnectionId &&
+                      openSchemaView &&
+                      shownSchemaView && (
+                        <shownSchemaView.Component
+                          // Every open starts the view fresh on the schema
+                          // clicked.
+                          key={openSchemaView.openCount}
+                          connectionId={activeConnectionId}
+                          connectionName={activeConnectionDisplayName}
+                          schema={openSchemaView.schema}
+                          tables={
+                            isDuckLakeConnection ? duckLakeTables : activeSchema
+                          }
+                          schemaNames={allSchemaNames}
+                          // While a refresh runs the tables are empty; the
+                          // view shows loading, not "no tables".
+                          isLoading={
+                            isDuckLakeConnection
+                              ? duckLakeSchemaLoading
+                              : isLoadingSchema
+                          }
+                          // A failed DuckLake load shows its error, not "no
+                          // tables".
+                          error={
+                            isDuckLakeConnection ? duckLakeSchemaError : null
+                          }
+                          onClose={closeSchemaView}
+                        />
                       )}
 
-                    {/* Hidden, not removed, while the diagram is shown, so the
+                    {/* Hidden, not removed, while a schema view is shown, so the
                         query, its undo history and a running query survive. */}
                     <Box
                       sx={{
                         height: '100%',
-                        display:
-                          shownErDiagramSchema !== null ? 'none' : 'block',
+                        display: shownSchemaView ? 'none' : 'block',
                       }}
                     >
                       {activeTab &&

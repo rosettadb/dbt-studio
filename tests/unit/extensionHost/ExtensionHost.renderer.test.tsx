@@ -3,6 +3,7 @@ import { ExtensionHostRenderer } from '../../../src/extensionHost/renderer/Exten
 import {
   dashboardCards,
   navigationItems,
+  schemaViewRegistry,
   screens,
   slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
@@ -58,6 +59,12 @@ const contributeEverything = (api: ExtensionRendererApi) => {
   });
   api.screens.add({ id: 'hello', paths: ['hello'], Component: Noop });
   api.slots.add('test.slot', { id: 'hello', Component: Noop });
+  api.schemaViews.add('test.screen', {
+    id: 'hello',
+    label: 'Hello',
+    icon: Noop,
+    Component: Noop,
+  });
   api.dashboard.addCard({
     id: 'hello',
     title: 'Hello',
@@ -86,6 +93,7 @@ const contributionsPresent = () => ({
   navigation: has(navigationItems.list(), 'hello'),
   screen: has(screens.list(), 'hello'),
   slot: has(slotRegistry('test.slot').list(), 'hello'),
+  schemaView: has(schemaViewRegistry('test.screen').list(), 'hello'),
   card: has(dashboardCards.list(), 'hello'),
   fileView: has(listFileViews(), 'hello'),
   panel: has(listTerminalPanels(), 'hello'),
@@ -96,6 +104,7 @@ const allPresent = {
   navigation: true,
   screen: true,
   slot: true,
+  schemaView: true,
   card: true,
   fileView: true,
   panel: true,
@@ -105,6 +114,7 @@ const nonePresent = {
   navigation: false,
   screen: false,
   slot: false,
+  schemaView: false,
   card: false,
   fileView: false,
   panel: false,
