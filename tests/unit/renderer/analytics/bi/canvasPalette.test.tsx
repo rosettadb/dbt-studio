@@ -157,3 +157,67 @@ describe('canvas element panel', () => {
     expect(screen.queryByTestId('bi-element-panel')).toBeNull();
   });
 });
+
+describe('drops between blocks and the edit dialog', () => {
+  const TWO = [
+    '---',
+    'title: Sales',
+    '---',
+    '',
+    '<Divider />',
+    '',
+    '<Divider />',
+  ].join('\n');
+
+  it('places a drop in the gap between two blocks there, not at the end', () => {
+    const { onMarkdownChange } = renderCanvas(TWO);
+    fireEvent.click(screen.getByRole('tab', { name: 'Layout' }));
+    fireEvent.dragStart(screen.getByRole('button', { name: 'Add Header' }), {
+      dataTransfer: { setData: jest.fn(), effectAllowed: '' },
+    });
+    // jsdom has no layout: block 0 spans 0-100, block 1 spans 120-220.
+    screen.getAllByTestId('canvas-block').forEach((block, i) => {
+      // eslint-disable-next-line no-param-reassign
+      block.getBoundingClientRect = () =>
+        ({ top: i * 120, height: 100 }) as DOMRect;
+    });
+    const canvas = screen.getByTestId('bi-canvas');
+    const withY = (event: Event) => {
+      Object.defineProperty(event, 'clientY', { value: 110 });
+      return event;
+    };
+    fireEvent(
+      canvas,
+      withY(createEvent.dragOver(canvas, { dataTransfer: { dropEffect: '' } })),
+    );
+    fireEvent(
+      canvas,
+      withY(
+        createEvent.drop(canvas, { dataTransfer: { getData: () => 'Header' } }),
+      ),
+    );
+
+    const next = onMarkdownChange.mock.calls[0][0] as string;
+    expect(next.indexOf('<Header')).toBeGreaterThan(
+      next.indexOf('<Divider />'),
+    );
+    expect(next.indexOf('<Header')).toBeLessThan(
+      next.lastIndexOf('<Divider />'),
+    );
+  });
+
+  it('opens the edit dialog for an element right after it is added', () => {
+    renderCanvas();
+    fireEvent.click(screen.getByRole('tab', { name: 'Charts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Bar Chart' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByText('Edit BarChart')).toBeTruthy();
+  });
+
+  it('does not open the dialog for a plain container', () => {
+    renderCanvas();
+    fireEvent.click(screen.getByRole('tab', { name: 'Layout' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Row' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

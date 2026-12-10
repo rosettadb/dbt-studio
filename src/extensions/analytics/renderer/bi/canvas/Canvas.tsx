@@ -41,10 +41,15 @@ import {
   topLevelBlocks,
 } from '../../../shared/analyticsBi/canvas/blocks';
 import { parsePage } from '../../../shared/analyticsBi/parser';
-import type { ComponentNode, RawProp } from '../../../shared/analyticsBi/types';
+import type {
+  ComponentNode,
+  PageNode,
+  RawProp,
+} from '../../../shared/analyticsBi/types';
 import { getComponentSpec } from '../../../shared/analyticsBi/specs';
 import { PropEditorDialog, type PropDraft } from './PropEditorDialog';
 import { CanvasEditContext } from './CanvasEditContext';
+import { PaletteThumbnail } from './PaletteThumbnail';
 
 /** Undo and redo state of the canvas, for the page header to show. */
 export interface CanvasHistoryState {
@@ -74,6 +79,82 @@ interface PaletteItem {
   /** Needs a SQL block to read from. */
   needsData: boolean;
   snippet: (dataName: string) => string;
+}
+
+/** Containers are not configured right after they are dropped. */
+const NO_EDITOR_AFTER_DROP = new Set([
+  'Row',
+  'Grid',
+  'Stack',
+  'Box',
+  'Tabs',
+  'Accordion',
+  'Divider',
+]);
+
+/** The component whose opening tag is on `line` (1-based), at any depth. */
+function findComponentAt(
+  nodes: PageNode[],
+  line: number,
+): ComponentNode | null {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (node.type === 'component' && node.line === line) return node;
+    const { children } = node as { children?: PageNode[] };
+    if (Array.isArray(children)) {
+      const found = findComponentAt(children, line);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * 1-based line of the element just inserted: the first new line that matches the
+ * opening line of its snippet. Null when it cannot be found.
+ */
+function insertedLine(
+  before: string,
+  after: string,
+  snippet: string,
+): number | null {
+  const opening = snippet.trim().split('\n')[0].trim();
+  const oldLines = before.split('\n');
+  const newLines = after.split('\n');
+  let common = 0;
+  while (
+    common < oldLines.length &&
+    common < newLines.length &&
+    oldLines[common] === newLines[common]
+  ) {
+    common += 1;
+  }
+  for (let i = common; i < newLines.length; i += 1) {
+    if (newLines[i].trim() === opening) return i + 1;
+  }
+  return null;
+}
+
+/**
+ * Insertion index for a pointer over empty canvas space, such as the gap between
+ * two blocks: before the first block whose middle lies below the pointer.
+ */
+function insertIndexAt(
+  container: HTMLElement,
+  clientY: number,
+  fallback: number,
+): number {
+  const items = Array.from(container.children).filter(
+    (el): el is HTMLElement =>
+      el.getAttribute('data-testid') === 'canvas-block',
+  );
+  for (let i = 0; i < items.length; i += 1) {
+    const rect = items[i].getBoundingClientRect();
+    if (clientY < rect.top + rect.height / 2) {
+      return Number(items[i].dataset.blockIndex);
+    }
+  }
+  return fallback;
 }
 
 const CHART_ITEMS: PaletteItem[] = [
@@ -347,13 +428,26 @@ export const Canvas: React.FC<CanvasProps> = ({
     return { name: 'data', text: sqlBlock('data', DEFAULT_DATA_QUERY) };
   };
 
+  /** Opens the edit dialog for the element a drop or click has just placed. */
+  const openEditorForNew = (before: string, after: string, snippet: string) => {
+    const line = insertedLine(before, after, snippet);
+    if (line === null) return;
+    const node = findComponentAt(parsePage(after).nodes, line);
+    if (!node || NO_EDITOR_AFTER_DROP.has(node.tag)) return;
+    const spec = getComponentSpec(node.tag);
+    if (!spec || spec.props.length === 0) return;
+    setEditing({ line, tag: node.tag, props: node.props });
+  };
+
   /** Places an element before the block at `index` (past the end: at the end). */
   const insertItem = (item: PaletteItem, index: number) => {
     const data = item.needsData ? firstDataName() : undefined;
     let next = markdown;
     if (data?.text) next = appendBlock(next, data.text);
-    next = insertBlock(next, index, item.snippet(data?.name ?? ''));
+    const snippet = item.snippet(data?.name ?? '');
+    next = insertBlock(next, index, snippet);
     commit(next);
+    openEditorForNew(markdown, next, snippet);
   };
 
   /** Places an element inside the container opening on `parentLine`. */
@@ -366,14 +460,10 @@ export const Canvas: React.FC<CanvasProps> = ({
     const data = item.needsData ? firstDataName() : undefined;
     let next = markdown;
     if (data?.text) next = appendBlock(next, data.text);
-    next = insertInside(
-      next,
-      parentLine,
-      parentTag,
-      beforeLine,
-      item.snippet(data?.name ?? ''),
-    );
+    const snippet = item.snippet(data?.name ?? '');
+    next = insertInside(next, parentLine, parentTag, beforeLine, snippet);
     commit(next);
+    openEditorForNew(markdown, next, snippet);
   };
 
   /** Saves the edit dialog's changes to the component whose tag starts on `line`. */
@@ -552,8 +642,13 @@ export const Canvas: React.FC<CanvasProps> = ({
             />
           </Tabs>
           <Stack spacing={1} sx={{ p: 1.5, overflow: 'auto', minHeight: 0 }}>
-            <Typography variant="caption" color="text.secondary">
-              Drag an element onto the canvas, or click it to add it at the end.
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
+            >
+              <DragIndicator sx={{ fontSize: 16 }} />
+              Drag to place, or click to add.
             </Typography>
             {visibleItems.map((item) => (
               <Box
@@ -579,8 +674,8 @@ export const Canvas: React.FC<CanvasProps> = ({
                 onDragEnd={endDrag}
                 sx={{
                   display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 1,
+                  alignItems: 'center',
+                  gap: 1.25,
                   p: 1,
                   border: 1,
                   borderColor: 'divider',
@@ -591,9 +686,7 @@ export const Canvas: React.FC<CanvasProps> = ({
                   '&:focus-visible': { outline: 'none' },
                 }}
               >
-                <DragIndicator
-                  sx={{ fontSize: 18, color: 'text.secondary', mt: 0.25 }}
-                />
+                <PaletteThumbnail label={item.label} />
                 <Box sx={{ minWidth: 0 }}>
                   <Typography variant="body2" sx={{ fontWeight: 500 }}>
                     {item.label}
@@ -613,12 +706,12 @@ export const Canvas: React.FC<CanvasProps> = ({
           if (readOnly || !dragging) return;
           // Only empty space reaches here: blocks and sections handle their own drops.
           e.preventDefault();
-          setDropAt(blocks.length);
+          setDropAt(insertIndexAt(e.currentTarget, e.clientY, blocks.length));
         }}
         onDrop={(e) => {
           if (readOnly || !dragging) return;
           e.preventDefault();
-          dropOn(blocks.length);
+          dropOn(insertIndexAt(e.currentTarget, e.clientY, blocks.length));
         }}
         sx={{
           display: 'flex',
@@ -654,6 +747,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               {lineAbove === index && dropLine}
               <Box
                 data-testid="canvas-block"
+                data-block-index={index}
                 onDragOver={(e) => {
                   if (readOnly) return;
                   if (dragFrom === null && paletteDrag === null) return;
