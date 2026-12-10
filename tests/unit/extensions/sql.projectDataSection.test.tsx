@@ -1,6 +1,8 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { projectDataSection } from '../../../src/extensions/dbt/renderer/data/ProjectDataSection';
+import { projectDataSection } from '../../../src/extensions/sql/renderer/fileView/data/ProjectDataSection';
+import { bindDbtApi } from '../../../src/extensions/sql/renderer/fileView/runsAsWritten';
+import { isDbtSqlFile } from '../../../src/extensions/dbt/renderer/run/sqlFileKind';
 
 // --- what the section uses from Studio ------------------------------------
 
@@ -69,6 +71,11 @@ jest.mock('../../../src/extensionApi/studio/schemaTreeViewer', () => {
   };
 });
 
+// Which files are dbt SQL is asked from the dbt extension, as when both run.
+bindDbtApi({
+  extensions: { getExports: () => ({ isDbtSqlFile }) },
+} as any);
+
 const project = {
   id: 'p1',
   name: 'shop',
@@ -95,14 +102,16 @@ beforeEach(() => {
   ];
 });
 
-describe('dbt: the Data section under the file tree', () => {
-  it('is added for dbt projects only', () => {
-    expect(projectDataSection.when!({ project })).toBe(true);
-    expect(
-      projectDataSection.when!({
-        project: { ...project, type: 'analytics' },
-      }),
-    ).toBe(false);
+describe('SQL Editor: the Data section under the file tree', () => {
+  it('is added for every kind of project', () => {
+    expect(projectDataSection.when).toBeUndefined();
+  });
+
+  it('opens for any .sql file in a project without dbt', () => {
+    mockActiveFilePath = '/shop/models/orders.sql';
+    renderSection({ project: { ...project, type: 'analytics' } });
+
+    expect(isOpen()).toBe(true);
   });
 
   it('starts folded', () => {

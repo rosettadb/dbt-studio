@@ -9,8 +9,10 @@ import {
 import {
   runPlainSql,
   usePlainSqlRun,
-} from '../../../src/extensions/dbt/renderer/run/plainSqlResults/plainSqlRunStore';
-import { plainSqlResultsPanel } from '../../../src/extensions/dbt/renderer/run/plainSqlResults/PlainSqlResultsPanel';
+} from '../../../src/extensions/sql/renderer/fileView/results/plainSqlRunStore';
+import { plainSqlResultsPanel } from '../../../src/extensions/sql/renderer/fileView/results/PlainSqlResultsPanel';
+import { bindDbtApi } from '../../../src/extensions/sql/renderer/fileView/runsAsWritten';
+import { isDbtSqlFile } from '../../../src/extensions/dbt/renderer/run/sqlFileKind';
 
 // --- what the store and the panel use from Studio --------------------------
 
@@ -59,6 +61,11 @@ jest.mock('../../../src/extensionApi/studio/queryResultVisualization', () => ({
   ),
 }));
 
+// Which files are dbt SQL is asked from the dbt extension, as when both run.
+bindDbtApi({
+  extensions: { getExports: () => ({ isDbtSqlFile }) },
+} as any);
+
 const project = { id: 'p1', name: 'shop', path: '/shop' } as any;
 const warehouse = { id: 'c1', connection: { type: 'postgres', name: 'wh' } };
 
@@ -88,7 +95,7 @@ beforeEach(() => {
   mockGetConnectionById.mockResolvedValue(warehouse);
 });
 
-describe('dbt plain SQL runs: the run store', () => {
+describe('SQL Editor, plain SQL runs: the run store', () => {
   it('runs the SQL as written on the picked connection and keeps the result', async () => {
     mockQueryData.mockResolvedValue(rowsOf({ id: 1 }));
     const { result } = renderHook(() => usePlainSqlRun());
@@ -219,13 +226,14 @@ describe('dbt plain SQL runs: the run store', () => {
   });
 });
 
-describe('dbt plain SQL runs: the SQL RESULTS panel', () => {
+describe('SQL Editor, plain SQL runs: the SQL RESULTS panel', () => {
   const { useState: usePanelState, Component: Panel } = plainSqlResultsPanel;
   const otherProject = { ...project, id: 'p2' };
 
   it('is a tab of its own, apart from Studio’s Query Results', () => {
     expect(plainSqlResultsPanel).toEqual(
       expect.objectContaining({
+        // The id is from when the dbt extension had the panel
         id: 'dbt.plainSqlResults',
         label: 'SQL RESULTS',
       }),
@@ -266,14 +274,30 @@ describe('dbt plain SQL runs: the SQL RESULTS panel', () => {
     expect(other.result.current.activity).toBe(0);
   });
 
-  it('stays out of projects that are not dbt projects, even for a .sql file', () => {
+  it('shows in a project without dbt too, where every .sql file is plain SQL', () => {
+    const analyticsProject = { ...otherProject, type: 'analytics' };
     mockActiveFilePath = '/shop/queries/example.sql';
+    const inQueries = renderHook(() =>
+      usePanelState({ project: analyticsProject }),
+    );
+    expect(inQueries.result.current.visible).toBe(true);
+
+    // A folder named models means nothing without dbt
+    mockActiveFilePath = '/shop/models/orders.sql';
+    const inModels = renderHook(() =>
+      usePanelState({ project: analyticsProject }),
+    );
+    expect(inModels.result.current.visible).toBe(true);
+  });
+
+  it('stays hidden for a file that is not SQL', () => {
+    mockActiveFilePath = '/shop/README.md';
 
     const { result } = renderHook(() =>
-      usePanelState({ project: { ...otherProject, type: 'analytics' } }),
+      usePanelState({ project: otherProject }),
     );
 
-    expect(result.current).toEqual({ visible: false, activity: undefined });
+    expect(result.current).toEqual({ visible: false, activity: 0 });
   });
 
   it('shows the result as a table, with the SQL and how long it took', async () => {
@@ -343,7 +367,7 @@ describe('dbt plain SQL runs: the SQL RESULTS panel', () => {
   });
 });
 
-describe('dbt plain SQL runs: exporting the chart as PNG', () => {
+describe('SQL Editor, plain SQL runs: exporting the chart as PNG', () => {
   const { Component: Panel } = plainSqlResultsPanel;
   // The test browser loads no images: the test says when one has loaded
   let loadImage: () => void;

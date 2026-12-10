@@ -1,7 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { buildModelUri } from '../../../src/extensionApi/studio/monacoUri';
-import { useSqlRunArrows } from '../../../src/extensions/dbt/renderer/run/useSqlRunArrows';
-import { sqlFileKindOf } from '../../../src/extensions/dbt/renderer/run/sqlFileKind';
+import { useSqlRunArrows } from '../../../src/extensions/sql/renderer/fileView/useSqlRunArrows';
 
 // --- a stand-in Monaco: the editors on screen and what was drawn on them ---
 
@@ -167,7 +166,7 @@ beforeEach(() => {
   mockCreateListeners = [];
 });
 
-describe('dbt: green run arrows in the gutter of a plain .sql file', () => {
+describe('SQL Editor: green run arrows in the gutter of a plain .sql file', () => {
   it('draws one arrow per statement, in their own lane, on the editor showing the file', () => {
     const editor = fakeEditor(fakeModel(FILE, TEXT));
     const elsewhere = fakeEditor(fakeModel('/shop/scratch/other.sql', TEXT));
@@ -330,24 +329,5 @@ describe('dbt: green run arrows in the gutter of a plain .sql file', () => {
     unmount();
 
     expect(editor.updateOptions).not.toHaveBeenCalled();
-  });
-});
-
-describe('dbt: what a .sql file of a project is, by its folder', () => {
-  it.each([
-    ['/shop/models/orders.sql', 'dbt'],
-    ['/shop/models/staging/stg_orders.sql', 'dbt'],
-    ['/shop/analyses/orders.sql', 'dbt'],
-    ['/shop/macros/cents.sql', 'definition'],
-    ['/shop/tests/positive.sql', 'definition'],
-    ['/shop/snapshots/orders.sql', 'definition'],
-    ['/shop/scratch/check.sql', 'plain'],
-    ['/shop/check.sql', 'plain'],
-    // Only the project's own folders count, not a folder of that name deeper
-    ['/shop/scratch/models/orders.sql', 'plain'],
-    // A folder that only starts with the name
-    ['/shop/models_backup/orders.sql', 'plain'],
-  ])('%s is %s', (filePath, kind) => {
-    expect(sqlFileKindOf('/shop', filePath)).toBe(kind);
   });
 });

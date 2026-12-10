@@ -1,13 +1,13 @@
 /**
  * Project SQL Files Tests
  *
- * How a dbt project's `.sql` files run, all added by the dbt extension:
- * - plain SQL (outside the dbt folders): the top bar's Run runs the whole
- *   file and a green gutter arrow one statement, as written, on the
- *   connection picked in the Data section under the file tree; the rows
- *   show in the SQL RESULTS tab
- * - models/ and analyses/: the Execute Query link (compiled by dbt), no
- *   gutter arrows
+ * How a dbt project's `.sql` files run:
+ * - plain SQL (outside the dbt folders), by the SQL Editor extension: the
+ *   top bar's Run runs the whole file and a green gutter arrow one
+ *   statement, as written, on the connection picked in the Data section
+ *   under the file tree; the rows show in the SQL RESULTS tab
+ * - models/ and analyses/, by the dbt extension on top of it: the Execute
+ *   Query link (compiled by dbt), no gutter arrows
  * - macros/: no run controls at all
  *
  * Models are not run here: compiling needs dbt installed on the machine.

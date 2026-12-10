@@ -10,8 +10,8 @@ import type {
 } from '../../../../../extensionApi/studio/types';
 
 // What the SQL RESULTS panel shows: the last run of a plain .sql file of a
-// dbt project. Plain SQL runs as written on the connection picked in the
-// Data section, without dbt, so the extension runs it itself.
+// project. Plain SQL runs as written on the connection picked in the Data
+// section.
 export type PlainSqlRunState = {
   projectId?: string;
   sql?: string;
