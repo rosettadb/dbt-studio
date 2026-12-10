@@ -4,6 +4,7 @@ import type {
 } from '../../../extensionApi/main';
 import { SavedQueriesService } from './savedQueries.service';
 import { createSqlAgent } from './sqlAgent';
+import { bindDbtTools } from './dbtTools';
 
 /**
  * Main-process half of the SQL Editor extension: the saved queries of each
@@ -12,6 +13,9 @@ import { createSqlAgent } from './sqlAgent';
  */
 
 const activate = (api: ExtensionMainApi): void => {
+  // The dbt tools of a linked dbt project come from the dbt extension.
+  bindDbtTools(api);
+
   // The assistant of the SQL Editor screen.
   api.agents.add('sql', (base, context) =>
     createSqlAgent(base, {

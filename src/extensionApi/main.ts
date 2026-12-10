@@ -26,13 +26,24 @@ import type {
   ProjectToolInfo,
 } from '../main/services/ai/agents/projectToolsets';
 import type {
+  FactoryResetTarget,
+  FactoryResetTargetProvider,
+} from '../main/services/factoryResetTargets';
+import type { ProjectAgentProfile } from '../main/services/ai/agents/projectAgentProfiles';
+import type {
+  ProjectTypeDefinition,
+  ProjectTypeMain,
+  ScaffoldInput,
+} from '../types/projectTypes';
+import type { SelectedFileEnhancer } from '../main/services/selectedFileEnhancers';
+import type {
   ScreenAgentContext,
   ScreenAgentFactory,
   ScreenAgentOptions,
   ScreenAgentToolCall,
 } from '../main/services/ai/agents/screenAgents';
 
-export type { ProjectAgentToolset, ProjectToolInfo };
+export type { ProjectAgentProfile, ProjectAgentToolset, ProjectToolInfo };
 
 export type {
   ScreenAgentContext,
@@ -42,6 +53,12 @@ export type {
 };
 
 export type { ConnectionDefinition, QueryContext, TestResult };
+
+export type { FactoryResetTarget, FactoryResetTargetProvider };
+
+export type { SelectedFileEnhancer };
+
+export type { ProjectTypeDefinition, ProjectTypeMain, ScaffoldInput };
 
 /**
  * A database an extension adds, main-process side: its facts
@@ -141,6 +158,12 @@ export interface ExtensionMainApi {
       factory: ScreenAgentFactory,
       options?: ScreenAgentOptions,
     ) => Disposable;
+    /**
+     * Adds what this extension knows about the file the user has open, when
+     * that file goes to an assistant as context: its kind, a summary, what
+     * it depends on. The first enhancer that returns something is used.
+     */
+    addFileContextEnhancer: (enhancer: SelectedFileEnhancer) => Disposable;
   };
   readonly projectAgent: {
     /**
@@ -150,13 +173,24 @@ export interface ExtensionMainApi {
      * only be written with these tools.
      */
     addTools: (toolset: ProjectAgentToolset) => Disposable;
+    /**
+     * Says how the project agent works in one kind of project: the tools
+     * it gets there and the instructions it runs with. One profile per
+     * project type; a type without one gets Studio's general instructions.
+     */
+    setProfile: (
+      projectType: string,
+      profile: ProjectAgentProfile,
+    ) => Disposable;
   };
   readonly connections: {
     /**
      * Adds a database Studio can connect to: it can be saved, tested,
      * queried from the SQL Editor and Notebooks, and its tables show in the
      * Data tree. Studio's own databases register the same way. A type that
-     * is already taken is refused. dbt projects cannot use it yet.
+     * is already taken is refused. With dbt support in `integrations` (see
+     * `DbtConnectionSupport` in `extensionApi/dbt.ts`) dbt projects can use
+     * it too.
      */
     register: (connection: ExtensionConnection | Connection<any>) => Disposable;
     /**
@@ -167,6 +201,39 @@ export interface ExtensionMainApi {
     onWillDelete: (
       listener: (connectionId: string) => Promise<void> | void,
     ) => Disposable;
+  };
+  readonly projectTypes: {
+    /**
+     * Adds a kind of project, main-process side: what it is (`definition`,
+     * the same object the UI half registers) and what it does (`main`):
+     * writing a new project's files, reacting to its connection changing,
+     * reading fields from its own config files, and recognizing a cloned or
+     * imported folder as one. An id that is already taken is refused.
+     */
+    register: (
+      definition: ProjectTypeDefinition,
+      main: ProjectTypeMain,
+    ) => Disposable;
+  };
+  readonly mcp: {
+    /**
+     * Says which program a local (stdio) MCP server is started with, in
+     * place of the command in the server's saved entry. `resolve` runs each
+     * time the server is started; undefined leaves the saved command.
+     */
+    setServerCommand: (
+      serverId: string,
+      resolve: () => Promise<string | undefined> | string | undefined,
+    ) => Disposable;
+  };
+  readonly factoryReset: {
+    /**
+     * Names files and folders this extension keeps outside Studio's own
+     * folders, so "Reset to factory settings" deletes them too. `provider`
+     * runs when a reset starts; if it throws, the reset stops before
+     * anything was deleted.
+     */
+    addTargets: (provider: FactoryResetTargetProvider) => Disposable;
   };
   /**
    * Studio's own backend pieces (see `StudioMainApi`). An installed

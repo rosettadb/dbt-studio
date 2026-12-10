@@ -27,10 +27,8 @@ import {
   Edit as EditIcon,
   GetApp as ExportIcon,
   MoreVert as MoreIcon,
-  PlayArrow as RunAllIcon,
   PowerSettingsNew as ShutdownIcon,
   RestartAlt as RestartIcon,
-  Stop as InterruptIcon,
   SwapHoriz as ChangeVersionIcon,
   UnfoldLess as CollapseAllIcon,
   UnfoldMore as ExpandAllIcon,
@@ -49,9 +47,6 @@ interface KernelBarProps {
   runtime: NotebookRuntime;
   envMessage?: string;
   kernel: KernelState | undefined;
-  isRunningAll: boolean;
-  onRunAll: () => void;
-  onInterrupt: () => void;
   onRestart: () => void;
   onShutdown: () => void;
   onRecreateEnv: () => void;
@@ -88,9 +83,6 @@ export const KernelBar: React.FC<KernelBarProps> = ({
   runtime,
   envMessage,
   kernel,
-  isRunningAll,
-  onRunAll,
-  onInterrupt,
   onRestart,
   onShutdown,
   onRecreateEnv,
@@ -111,7 +103,6 @@ export const KernelBar: React.FC<KernelBarProps> = ({
   const closeMenu = () => setMenuAnchor(null);
   const kernelStatus = kernel?.status ?? 'stopped';
   const envReady = runtime.status === 'ready';
-  const busy = kernelStatus === 'busy' || isRunningAll;
 
   const iconButtonSx = {
     width: 28,
@@ -209,31 +200,6 @@ export const KernelBar: React.FC<KernelBarProps> = ({
       </Box>
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-        <Tooltip title="Run all cells">
-          <span>
-            <IconButton
-              size="small"
-              onClick={onRunAll}
-              disabled={!envReady || busy}
-              sx={iconButtonSx}
-              data-testid="python-run-all"
-            >
-              <RunAllIcon sx={{ fontSize: 18 }} />
-            </IconButton>
-          </span>
-        </Tooltip>
-        <Tooltip title="Interrupt kernel">
-          <span>
-            <IconButton
-              size="small"
-              onClick={onInterrupt}
-              disabled={kernelStatus !== 'busy'}
-              sx={iconButtonSx}
-            >
-              <InterruptIcon sx={{ fontSize: 18 }} />
-            </IconButton>
-          </span>
-        </Tooltip>
         <Tooltip title="Restart kernel">
           <span>
             <IconButton

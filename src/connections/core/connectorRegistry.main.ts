@@ -7,6 +7,13 @@ import {
 import type { ConnectionDescriptor } from './descriptor.shared';
 import type { AgentHintContext } from './agentHints.main';
 import type { QueryResponseType, Table } from '../../types/backend';
+import { DefinedDbtConnector } from './DefinedDbtConnector.main';
+import {
+  DBT_INTEGRATION_ID,
+  ROSETTA_INTEGRATION_ID,
+  type DbtIntegration,
+  type RosettaIntegration,
+} from './integrations.shared';
 
 /**
  * The databases that can be used in this run: Studio's own and the ones
@@ -64,6 +71,13 @@ export type ConnectionDefinition<Conn = any> = {
   validatesOnSave?: boolean;
   /** Clean-up when the database is taken out or Studio quits. */
   dispose?: () => void;
+  /**
+   * What the database declares for other extensions, keyed by extension
+   * id. Under `rosetta.dbt`: how a dbt project uses it (its dbt adapter and
+   * its profiles.yml), which makes it a connection dbt projects accept.
+   * Under `rosetta.rosetta-cli`: its JDBC URL for the Rosetta CLI.
+   */
+  integrations?: Readonly<Record<string, unknown>>;
 };
 
 // A connection's settings, without its name, in a stable order.
@@ -80,6 +94,8 @@ class DefinedConnector extends Connection<any> {
 
   readonly validatesOnSave: boolean;
 
+  readonly integrations: Readonly<Record<string, unknown>>;
+
   private readonly definition: ConnectionDefinition;
 
   constructor(definition: ConnectionDefinition) {
@@ -95,6 +111,7 @@ class DefinedConnector extends Connection<any> {
     this.definition = definition;
     this.descriptor = definition.descriptor;
     this.validatesOnSave = definition.validatesOnSave === true;
+    this.integrations = definition.integrations ?? {};
   }
 
   async validate(conn: any): Promise<void> {
@@ -136,10 +153,57 @@ class DefinedConnector extends Connection<any> {
   }
 }
 
-/** The connector for a database written as a plain object. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The dbt block of a definition, checked; undefined when it has none. */
+const dbtIntegrationOf = (
+  definition: ConnectionDefinition,
+): DbtIntegration | undefined => {
+  const block = definition.integrations?.[DBT_INTEGRATION_ID];
+  if (block === undefined) return undefined;
+  const type = definition?.descriptor?.type;
+  if (
+    !isRecord(block) ||
+    typeof block.adapterType !== 'string' ||
+    !block.adapterType.trim() ||
+    typeof block.toProfileOutput !== 'function'
+  ) {
+    throw new Error(
+      `Connection "${type}": its dbt support needs an \`adapterType\` and a \`toProfileOutput\` function`,
+    );
+  }
+  return block as unknown as DbtIntegration;
+};
+
+const rosettaIntegrationOf = (
+  definition: ConnectionDefinition,
+): RosettaIntegration | undefined => {
+  const block = definition.integrations?.[ROSETTA_INTEGRATION_ID];
+  if (block === undefined) return undefined;
+  if (!isRecord(block) || typeof block.toJdbcUrl !== 'function') {
+    throw new Error(
+      `Connection "${definition?.descriptor?.type}": its Rosetta support needs a \`toJdbcUrl\` function`,
+    );
+  }
+  return block as unknown as RosettaIntegration;
+};
+
+/**
+ * The connector for a database written as a plain object. One that declares
+ * dbt support is a dbt connector.
+ */
 export const connectorFromDefinition = (
   definition: ConnectionDefinition,
-): Connection<any> => new DefinedConnector(definition);
+): Connection<any> => {
+  const dbt = dbtIntegrationOf(definition);
+  // Checked also without dbt support, so a wrong block is reported.
+  if (!dbt) rosettaIntegrationOf(definition);
+  const plain = new DefinedConnector(definition);
+  return dbt
+    ? new DefinedDbtConnector(plain, dbt, rosettaIntegrationOf(definition))
+    : plain;
+};
 
 /** Exact type. Unknown or removed types (a legacy 'db2' row) return undefined. */
 export function getConnector(

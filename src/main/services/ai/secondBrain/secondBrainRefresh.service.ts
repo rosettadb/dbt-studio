@@ -15,7 +15,10 @@ import MainDatabaseService, {
 import ProjectsService from '../../projects.service';
 import ConnectorsService from '../../connectors.service';
 import { listNotebooksOfConnection } from '../../notebookCatalog';
-import { DbtCoreVersionService } from '../../dbtCoreVersion.service';
+import {
+  collectDbtRuntimeEvidence,
+  type DbtRuntimeEvidence,
+} from './dbtRuntimeEvidence';
 import { getVercelModel } from '../agentAdapter';
 import SecondBrainService, {
   isSecondBrainGeneratedPageId,
@@ -187,7 +190,7 @@ type SecondBrainRefreshDependencies = {
   loadConnections?: typeof ConnectorsService.loadConnections;
   listNotebooks?: typeof listNotebooksOfConnection;
   collectGitStatus?: (projectPath: string) => Promise<Record<string, unknown>>;
-  collectDbtRuntimeEvidence?: typeof DbtCoreVersionService.getInstalledDbtCore;
+  collectDbtRuntimeEvidence?: () => Promise<DbtRuntimeEvidence>;
 };
 
 const operationZodSchema: z.ZodType<SecondBrainRefreshProposal> = z.object({
@@ -438,7 +441,7 @@ export default class SecondBrainRefreshService {
     projectPath: string,
   ) => Promise<Record<string, unknown>>;
 
-  private readonly collectDbtRuntimeEvidence: typeof DbtCoreVersionService.getInstalledDbtCore;
+  private readonly collectDbtRuntimeEvidence: () => Promise<DbtRuntimeEvidence>;
 
   constructor(
     secondBrain: SecondBrainService,
@@ -480,8 +483,7 @@ export default class SecondBrainRefreshService {
         };
       });
     this.collectDbtRuntimeEvidence =
-      dependencies.collectDbtRuntimeEvidence ??
-      DbtCoreVersionService.getInstalledDbtCore.bind(DbtCoreVersionService);
+      dependencies.collectDbtRuntimeEvidence ?? collectDbtRuntimeEvidence;
   }
 
   public async refresh(

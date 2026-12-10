@@ -50,6 +50,8 @@ import { extensionHostRenderer } from '../extensionHost/renderer/index.renderer'
 import { builtinRendererExtensions } from '../extensionHost/renderer/builtinExtensions.renderer';
 // Studio's own databases, registered before any extension adds one.
 import '../connections/registry.renderer';
+// Studio's own schema view of the SQL Editor (the ER diagram).
+import './components/erDiagram/ErDiagramSchemaView';
 import * as studioApiShared from '../extensionApi/shared';
 import * as studioApiRenderer from '../extensionApi/renderer';
 import * as studioApiStudio from '../extensionApi/studio';
@@ -97,9 +99,7 @@ const App: React.FC = () => {
           <Route path="settings/duckdb" element={<Settings />} />
           <Route path="settings/profile" element={<Settings />} />
           <Route path="settings/ai-providers" element={<Settings />} />
-          <Route path="settings/dbt" element={<Settings />} />
           <Route path="settings/python" element={<Settings />} />
-          <Route path="settings/rosetta" element={<Settings />} />
           <Route path="settings/installation" element={<Settings />} />
           <Route path="settings/about" element={<Settings />} />
           <Route path="settings/flowfile" element={<Settings />} />

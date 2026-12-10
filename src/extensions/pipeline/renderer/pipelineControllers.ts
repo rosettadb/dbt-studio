@@ -16,6 +16,7 @@ import * as pipelineServices from './pipelineServices';
 // react-query hooks over the pipeline tool's main-process handlers.
 
 const RUNNER_PLUGINS_QUERY_KEY = 'GET_RUNNER_PLUGINS';
+const RUNNER_INFO_QUERY_KEY = 'GET_RUNNER_INFO';
 
 export const useListPipelines = (projectId?: string) => {
   return useQuery({
@@ -42,6 +43,15 @@ export const useExtractRequiredEnvVars = (
     },
   });
 };
+
+// The local runner of this app version (path and version), or null when it
+// has none. Asked from main, which works it out from the app version; it is
+// not kept in settings.
+export const useGetRunnerInfo = () =>
+  useQuery<{ path: string; version: string } | null, CustomError>({
+    queryKey: [RUNNER_INFO_QUERY_KEY],
+    queryFn: () => pipelineServices.getRunnerInfo(),
+  });
 
 // The plugins of the local runner, read from its plugin manifest. The
 // manifest only changes when the runner does (an app update).

@@ -18,15 +18,21 @@ import {
 } from '../shared/protocol.shared';
 import {
   appProviders,
+  consoleCommands,
   dashboardCards,
   editorActions,
   fileTreeHoverPreviews,
+  fileTreeIcons,
   fileTreeRowActions,
   navigationItems,
+  projectMenuGroups,
   projectMenuItems,
+  schemaViewRegistry,
   screens,
   settingsPages,
+  setupItems,
   slotRegistry,
+  statusBarItems,
   workspaceTabRegistry,
 } from './contributions.renderer';
 import { loadExtensionModule } from './moduleLoader.renderer';
@@ -41,6 +47,8 @@ import { registerFileView } from '../../renderer/components/fileViews/registry';
 import { registerTerminalPanel } from '../../renderer/components/terminal/panels/registry';
 import { registerCommand } from '../../renderer/components/commandPalette/commands';
 import { registerConnectionUi } from '../../connections/core/uiRegistry.renderer';
+import { registerProjectTypeUi } from '../../renderer/components/projectTypes';
+import { registerProjectType } from '../../shared/projectTypes';
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
 
 const messageOf = (error: unknown): string =>
@@ -313,6 +321,9 @@ export class ExtensionHostRenderer {
       workspaceTabs: {
         add: (screenId, tab) => track(workspaceTabRegistry(screenId).add(tab)),
       },
+      schemaViews: {
+        add: (screenId, view) => track(schemaViewRegistry(screenId).add(view)),
+      },
       connections: {
         register: (connection) => {
           const descriptor = completeExtensionDescriptor(
@@ -363,15 +374,44 @@ export class ExtensionHostRenderer {
       fileTree: {
         addRowAction: (action) => track(fileTreeRowActions.add(action)),
         addHoverPreview: (preview) => track(fileTreeHoverPreviews.add(preview)),
+        addIcon: (icon) => track(fileTreeIcons.add(icon)),
       },
       projectMenu: {
         addItem: (item) => track(projectMenuItems.add(item)),
+        addGroup: (group) => track(projectMenuGroups.add(group)),
       },
       panels: {
         add: (panel) => track(registerTerminalPanel(panel)),
       },
       commands: {
         add: (command) => track(toDisposable(registerCommand(command))),
+      },
+      projectTypes: {
+        register: (definition, ui) => {
+          // Both or neither: a type without its UI is not left behind.
+          const removeDefinition = registerProjectType(definition);
+          try {
+            const removeUi = registerProjectTypeUi(definition.id, ui);
+            return track(
+              toDisposable(() => {
+                removeUi();
+                removeDefinition();
+              }),
+            );
+          } catch (error) {
+            removeDefinition();
+            throw error;
+          }
+        },
+      },
+      setup: {
+        addItem: (item) => track(setupItems.add(item)),
+      },
+      console: {
+        addCommand: (command) => track(consoleCommands.add(command)),
+      },
+      statusBar: {
+        addItem: (item) => track(statusBarItems.add(item)),
       },
       ipc: {
         // Extension channels are not in Studio's channel list, hence the cast.

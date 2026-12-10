@@ -1,5 +1,5 @@
 /* eslint-disable prefer-promise-reject-errors, consistent-return */
-import pg from 'pg';
+import pg, { QueryResult } from 'pg';
 import fs from 'fs';
 import { QueryResponseType, RedshiftConnection } from '../../types/backend';
 
@@ -65,7 +65,12 @@ export const executeRedshiftQuery = async (
 
   try {
     await client.connect();
-    const result = await client.query(query);
+    // Several statements in one text give one result each, after all of
+    // them ran: show the last one, as other database tools do.
+    const results: QueryResult | QueryResult[] = await client.query(query);
+    const result: QueryResult = Array.isArray(results)
+      ? results[results.length - 1]
+      : results;
     return {
       success: true,
       data: result.rows,

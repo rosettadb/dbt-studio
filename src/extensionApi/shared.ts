@@ -25,6 +25,8 @@ export type {
 } from '../connections/core/descriptor.shared';
 export { DEFAULT_SECRETS } from '../connections/core/descriptor.shared';
 export type { ExtensionConnectionDescriptor } from '../connections/registry.shared';
+/** Whether a kind of connection can be the connection of a dbt project. */
+export { canUseAsDbtConnection } from '../connections/registry.shared';
 
 export interface ExtensionLogger {
   info: (...args: unknown[]) => void;

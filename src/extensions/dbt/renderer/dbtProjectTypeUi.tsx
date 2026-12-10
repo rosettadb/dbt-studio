@@ -1,0 +1,18 @@
+import React from 'react';
+import type { ProjectTypeUi } from '../../../extensionApi/renderer';
+import { icons } from '../../../extensionApi/studio/icons';
+
+// The coloured dbt logo as a plain <img> (the Home "dbt" card uses the same
+// file), so it needs no fetch and reads in light and dark themes.
+const DbtIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
+  <img
+    src={icons.dbtTm}
+    alt="dbt"
+    style={{ width: size, height: size, objectFit: 'contain' }}
+  />
+);
+
+/** A dbt project in the UI: the dbt logo. */
+export const dbtProjectTypeUi: ProjectTypeUi = {
+  Icon: DbtIcon,
+};

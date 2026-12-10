@@ -13,7 +13,7 @@ import {
   createSqlResultInspectorTools,
 } from '../../../extensionApi/studioMain/sqlTools';
 import { composeAgentRuntime } from '../../../extensionApi/studioMain/composeAgentRuntime';
-import { createDbtTools } from '../../../extensionApi/studioMain/dbtTools';
+import { createDbtTools } from './dbtTools';
 import { createFilesystemTools } from '../../../extensionApi/studioMain/filesystemTools';
 
 import { EnrichedConnectionMeta } from '../../../extensionApi/studioMain/agentTypes';

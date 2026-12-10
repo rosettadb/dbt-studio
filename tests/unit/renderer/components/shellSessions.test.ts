@@ -184,6 +184,7 @@ const setup = (
         cwd: request.cwd,
         cols: request.cols,
         rows: request.rows,
+        ...(request.run ? { runId: request.run.runId } : {}),
       });
     }),
     listPtySessions: jest.fn(async () => options.existing ?? []),
@@ -675,5 +676,42 @@ describe('ShellSessionManager', () => {
       await flushPromises();
       expect(terminal.pasted).toEqual([]);
     });
+  });
+});
+
+describe('ShellSessionManager command runs', () => {
+  const run = { runId: 'custom.api', command: 'python main.py' };
+
+  it('starts the command and asks the terminal panel to come forward', async () => {
+    const { manager, api } = setup();
+    await manager.init();
+
+    await manager.create('p1', '/projects/demo');
+    expect(manager.getState().runActivity).toBe(0);
+
+    const info = await manager.create('p1', '/projects/demo', undefined, run);
+
+    expect(api.createPtySession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ projectId: 'p1', run }),
+    );
+    expect(info.runId).toBe('custom.api');
+    expect(manager.getState().runActivity).toBe(1);
+  });
+
+  it('keeps a finished run on screen instead of closing it', async () => {
+    const { manager, api, terminals, emitExit } = setup();
+    await manager.init();
+    const info = await manager.create('p1', '/projects/demo', undefined, run);
+
+    emitExit({ id: info.id, exitCode: 0, signal: null });
+    await flushPromises();
+
+    expect(manager.sessionsFor('p1')[0]).toMatchObject({
+      runId: 'custom.api',
+      exited: true,
+      exitCode: 0,
+    });
+    expect(terminals[0].written).toContain('[Process exited with code 0]');
+    expect(api.killPtySession).not.toHaveBeenCalled();
   });
 });

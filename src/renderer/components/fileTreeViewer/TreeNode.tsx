@@ -10,16 +10,15 @@ import {
   NoteAdd as CreateFileIcon,
   Delete as DeleteIcon,
   Cached as RefreshIcon,
-  InsertChartOutlined as ChartBoardIcon,
 } from '@mui/icons-material';
 import { getClassWithColor } from 'file-icons-js';
 import { YamlFileIcon } from '../fileIcon';
 import { FileNode, FileStatuses } from './types';
 import { GitStatusBadge } from './GitStatusBadge';
-import { isChartsBoardPath, isChartsPartial } from '../../../shared/dbtCharts';
 import type { FileTreeRow } from '../../../extensionApi/renderer';
 import {
   fileTreeHoverPreviews,
+  fileTreeIcons,
   fileTreeRowActions,
 } from '../../../extensionHost/renderer/contributions.renderer';
 import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
@@ -162,6 +161,10 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
   const HoverPreview = useRegistry(fileTreeHoverPreviews).find((preview) =>
     preview.when(row),
   )?.Component;
+  // An extension's own icon for this file (a dbt Charts board).
+  const ContributedIcon = useRegistry(fileTreeIcons).find((icon) =>
+    icon.when(row),
+  )?.Component;
   const rowActions = useRegistry(fileTreeRowActions).filter((action) =>
     action.when(row),
   );
@@ -221,15 +224,11 @@ export const TreeNode: React.FC<TreeNodeProps> = ({
         </FolderIconWrapper>
       );
     }
-    // dbt Charts board under the project-root charts/ folder (partials and
-    // meta.yml keep the YAML badge: they have no page of their own).
-    if (
-      isChartsBoardPath(projectPath, node.data.path) &&
-      !isChartsPartial(node.data.path)
-    ) {
+    if (ContributedIcon) {
       return (
         <FileIconWrapper>
-          <ChartBoardIcon fontSize="inherit" sx={{ color: 'primary.main' }} />
+          {/* eslint-disable-next-line react/jsx-props-no-spreading */}
+          <ContributedIcon {...row} />
         </FileIconWrapper>
       );
     }

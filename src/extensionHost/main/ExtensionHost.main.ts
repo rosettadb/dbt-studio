@@ -39,9 +39,16 @@ import {
   registerConnector,
 } from '../../connections/core/connectorRegistry.main';
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
+import { ConnectionDbt } from '../../connections/core/ConnectionDbt.main';
 import { registerScreenAgent } from '../../main/services/ai/agents/screenAgents';
 import { registerProjectToolset } from '../../main/services/ai/agents/projectToolsets';
+import { registerProjectAgentProfile } from '../../main/services/ai/agents/projectAgentProfiles';
 import { onWillDeleteConnection } from '../../main/services/connectionEvents';
+import { registerFactoryResetTargets } from '../../main/services/factoryResetTargets';
+import { registerMcpServerCommand } from '../../main/services/ai/mcp/mcpServerCommands';
+import { registerSelectedFileEnhancer } from '../../main/services/selectedFileEnhancers';
+import { registerProjectTypeMain } from '../../main/services/projectTypeMains';
+import { registerProjectType } from '../../shared/projectTypes';
 
 // `__non_webpack_require__` is webpack's handle to Node's real `require`; it
 // does not exist when this file runs outside a webpack bundle (jest).
@@ -142,8 +149,13 @@ export class ExtensionHostMain {
   /**
    * Adds an internal extension. Called before `start`, for the extensions
    * compiled into the app. `module` is absent when it has no main half.
+   * `options.locked` makes it one that cannot be switched off.
    */
-  registerBuiltin(manifest: unknown, module?: ExtensionMainModule): void {
+  registerBuiltin(
+    manifest: unknown,
+    module?: ExtensionMainModule,
+    options: { locked?: boolean } = {},
+  ): void {
     const parsed = parseExtensionManifest(manifest);
     if (!parsed.ok) {
       throw new Error(
@@ -158,6 +170,7 @@ export class ExtensionHostMain {
         source: 'builtin',
         enabled: true,
         state: 'inactive',
+        locked: options.locked || undefined,
       },
       builtinModule: module,
       tracked: [],
@@ -216,7 +229,10 @@ export class ExtensionHostMain {
         const { disabled } = readState();
         this.entries.forEach((entry) => {
           if (entry.broken) return;
-          const enabled = !disabled.includes(entry.description.id);
+          // A locked extension runs whatever the saved list says.
+          const enabled =
+            entry.description.locked === true ||
+            !disabled.includes(entry.description.id);
           entry.description.enabled = enabled;
           entry.liveEnabled = enabled;
         });
@@ -250,6 +266,11 @@ export class ExtensionHostMain {
   setEnabled(extensionId: string, enabled: boolean): Promise<void> {
     return this.enqueue(async () => {
       const entry = this.requireEntry(extensionId);
+      if (entry.description.locked && !enabled) {
+        throw new Error(
+          `"${extensionId}" is part of Studio and cannot be switched off`,
+        );
+      }
       entry.description.enabled = enabled;
 
       const state = readState();
@@ -620,29 +641,71 @@ export class ExtensionHostMain {
       agents: {
         add: (screenKey, factory, options) =>
           track(toDisposable(registerScreenAgent(screenKey, factory, options))),
+        addFileContextEnhancer: (enhancer) =>
+          track(toDisposable(registerSelectedFileEnhancer(enhancer))),
       },
       projectAgent: {
         addTools: (toolset) =>
           track(toDisposable(registerProjectToolset(toolset))),
+        setProfile: (projectType, profile) =>
+          track(
+            toDisposable(registerProjectAgentProfile(projectType, profile)),
+          ),
       },
       connections: {
         onWillDelete: (listener) =>
           track(toDisposable(onWillDeleteConnection(listener))),
-        register: (connection) =>
-          track(
-            toDisposable(
-              registerConnector(
-                connection instanceof Connection
-                  ? connection
-                  : connectorFromDefinition({
-                      ...connection,
-                      descriptor: completeExtensionDescriptor(
-                        connection?.descriptor,
-                      ),
-                    }),
-              ),
-            ),
-          ),
+        register: (connection) => {
+          if (connection instanceof Connection) {
+            return track(toDisposable(registerConnector(connection)));
+          }
+          const descriptor = completeExtensionDescriptor(
+            connection?.descriptor,
+          );
+          const connector = connectorFromDefinition({
+            ...connection,
+            descriptor,
+          });
+          // The descriptor (which the UI half states too) and the dbt
+          // support of this half must say the same.
+          if (
+            descriptor.capabilities.dbt !==
+            connector instanceof ConnectionDbt
+          ) {
+            throw new Error(
+              descriptor.capabilities.dbt
+                ? `Connection "${descriptor.type}" says dbt projects can use it (capabilities.dbt), but declares no dbt support in \`integrations\``
+                : `Connection "${descriptor.type}" declares dbt support in \`integrations\`, so its descriptor must say \`capabilities: { dbt: true }\``,
+            );
+          }
+          return track(toDisposable(registerConnector(connector)));
+        },
+      },
+      projectTypes: {
+        register: (definition, main) => {
+          // Both or neither: a type without its behaviour is not left behind.
+          const removeDefinition = registerProjectType(definition);
+          try {
+            const removeMain = registerProjectTypeMain(definition.id, main);
+            return track(
+              toDisposable(() => {
+                removeMain();
+                removeDefinition();
+              }),
+            );
+          } catch (error) {
+            removeDefinition();
+            throw error;
+          }
+        },
+      },
+      mcp: {
+        setServerCommand: (serverId, resolve) =>
+          track(toDisposable(registerMcpServerCommand(serverId, resolve))),
+      },
+      factoryReset: {
+        addTargets: (provider) =>
+          track(toDisposable(registerFactoryResetTargets(provider))),
       },
       get studio() {
         return (host.studioApi?.() ?? {}) as ExtensionMainApi['studio'];

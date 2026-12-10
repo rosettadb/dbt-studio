@@ -97,7 +97,7 @@ jest.mock('../../../../src/main/utils/rendererBroadcast', () => ({
   }),
 }));
 
-type ServerModule = typeof import('../../../../src/main/utils/dbtChartsServer');
+type ServerModule = typeof import('../../../../src/extensions/dbt-charts/main/dbtChartsServer');
 
 let health: http.Server;
 let healthPort = 0;
@@ -106,7 +106,7 @@ const loadModule = (): ServerModule => {
   let mod: ServerModule | undefined;
   jest.isolateModules(() => {
     // eslint-disable-next-line global-require
-    mod = require('../../../../src/main/utils/dbtChartsServer');
+    mod = require('../../../../src/extensions/dbt-charts/main/dbtChartsServer');
   });
   return mod!;
 };
@@ -121,7 +121,7 @@ const loadWithTasks = (): { server: ServerModule; tasks: TaskManager } => {
   let tasks: TaskManager | undefined;
   jest.isolateModules(() => {
     // eslint-disable-next-line global-require
-    server = require('../../../../src/main/utils/dbtChartsServer');
+    server = require('../../../../src/extensions/dbt-charts/main/dbtChartsServer');
     // eslint-disable-next-line global-require
     const taskModule = require('../../../../src/main/services/taskManager.service');
     tasks = taskModule.TaskManagerService;

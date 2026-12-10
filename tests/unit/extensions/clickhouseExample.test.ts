@@ -3,10 +3,21 @@ import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
 import { app } from 'electron';
+import yaml from 'js-yaml';
 import ConnectorsService from '../../../src/main/services/connectors.service';
+import {
+  generateProfilesYml,
+  generateRosettaYml,
+} from '../connections/characterization/dbtFiles';
 import { ExtensionHostMain } from '../../../src/extensionHost/main/ExtensionHost.main';
-import { getConnector } from '../../../src/connections/registry.main';
-import { getDescriptor } from '../../../src/connections/registry.shared';
+import {
+  getConnector,
+  getDbtConnector,
+} from '../../../src/connections/registry.main';
+import {
+  canUseAsDbtConnection,
+  getDescriptor,
+} from '../../../src/connections/registry.shared';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 
 // The proof for "a database as an installed extension": the example in
@@ -77,7 +88,7 @@ describe('the ClickHouse example extension', () => {
     });
     expect(getDescriptor('clickhouse')).toMatchObject({
       displayName: 'ClickHouse',
-      capabilities: { dbt: false, listedByDefault: true },
+      capabilities: { dbt: true, dbtV2: false, listedByDefault: true },
       sql: { rules: { quote: 'backtick' } },
     });
 
@@ -185,5 +196,54 @@ describe('the ClickHouse example extension', () => {
     await expect(ConnectorsService.testConnection(conn)).rejects.toThrow(
       'Unsupported connection type',
     );
+  });
+
+  it('can be the connection of a dbt project: its profiles.yml and main.conf are written from what it declared', async () => {
+    const host = new ExtensionHostMain({ studioVersion: '1.7.8' });
+    await host.start();
+    await host.install(EXAMPLE);
+
+    expect(canUseAsDbtConnection('clickhouse')).toBe(true);
+    expect(getDbtConnector('clickhouse')?.dbtAdapterType).toBe('clickhouse');
+
+    // The password and the user name are references, never values.
+    const profiles = yaml.load(
+      await generateProfilesYml('shop', conn),
+    );
+    expect(profiles).toEqual({
+      shop: {
+        target: 'dev',
+        outputs: {
+          dev: {
+            type: 'clickhouse',
+            driver: 'http',
+            host: 'ch.example.com',
+            port: 8443,
+            secure: true,
+            user: '{{ env_var("db-user-play") }}',
+            password: '{{ env_var("db-password-play") }}',
+            schema: 'shop',
+            threads: 4,
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(profiles)).not.toContain('secret');
+
+    // It declares no Rosetta support, so its main.conf entry has no URL.
+    const mainConf = yaml.load(
+      await generateRosettaYml(conn, 'shop'),
+    ) as any;
+    expect(mainConf.connections[0]).toMatchObject({
+      name: 'shop',
+      dbType: 'clickhouse',
+      url: '',
+    });
+
+    await host.uninstall(ID);
+    expect(canUseAsDbtConnection('clickhouse')).toBe(false);
+    await expect(
+      generateProfilesYml('shop', conn),
+    ).rejects.toThrow('Unsupported connection type');
   });
 });

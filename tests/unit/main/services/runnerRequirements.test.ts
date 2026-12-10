@@ -1,8 +1,10 @@
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
+import { app } from 'electron';
 import RunnerService from '../../../../src/extensions/pipeline/main/runner.service';
 import SettingsService from '../../../../src/main/services/settings.service';
+import { bindStudioTools } from '../../../../src/extensions/pipeline/main/studioTools';
 import {
   loadPluginDefinitions,
   resolveProjectMacroDirs,
@@ -32,8 +34,11 @@ describe('runner plugin requirements', () => {
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'runner-requires-'));
-    runnerHome = path.join(tempDir, 'plugins-home');
-    loadSettings.mockResolvedValue({ runnerHome });
+    // The runner of this app version: userData/runner/<version>.
+    (app.getPath as jest.Mock).mockReturnValue(tempDir);
+    (app.getVersion as jest.Mock).mockReturnValue('1.0.0');
+    runnerHome = path.join(tempDir, 'runner', '1.0.0', 'plugins-home');
+    loadSettings.mockResolvedValue({});
   });
 
   afterEach(async () => {
@@ -46,9 +51,22 @@ describe('runner plugin requirements', () => {
 
     await writeManifest({});
     expect(await loadPluginDefinitions()).toEqual([]);
+  });
 
-    loadSettings.mockResolvedValue({});
-    expect(await loadPluginDefinitions()).toEqual([]);
+  it('reads the manifest fresh on every call', async () => {
+    await writeManifest([{ name: 'a@v1', script: 'a.sh' }]);
+    expect((await loadPluginDefinitions()).map((p) => p.id)).toEqual([
+      'a@v1',
+    ]);
+
+    await writeManifest([
+      { name: 'a@v1', script: 'a.sh' },
+      { name: 'b@v1', script: 'b.sh' },
+    ]);
+    expect((await loadPluginDefinitions()).map((p) => p.id)).toEqual([
+      'a@v1',
+      'b@v1',
+    ]);
   });
 
   it('checks each tool the manifest lists', async () => {
@@ -106,11 +124,33 @@ describe('runner plugin requirements', () => {
       process.platform === 'win32' ? 'spark-tool.cmd' : 'spark-tool';
     await fs.outputFile(path.join(pythonDir, managedTool), '');
     loadSettings.mockResolvedValue({
-      runnerHome,
-      dbtPath: '/studio/venv/bin/dbt',
-      dbtVersion: '1.9.0',
       pythonPath: path.join(pythonDir, 'python'),
     });
+    // dbt is where the dbt extension says it is; the Rosetta CLI is not
+    // installed.
+    bindStudioTools({
+      extensions: {
+        getExports: (id: string) =>
+          id === 'rosetta.dbt'
+            ? {
+                apiVersion: 1,
+                getRuntime: async () => ({
+                  installed: true,
+                  engine: 'v1',
+                  version: '1.9.0',
+                  executablePath: '/studio/venv/bin/dbt',
+                }),
+              }
+            : {
+                apiVersion: 1,
+                getRuntime: async () => ({
+                  installed: false,
+                  version: null,
+                  executablePath: null,
+                }),
+              },
+      },
+    } as any);
     await writeManifest([
       {
         name: 'a@v1',

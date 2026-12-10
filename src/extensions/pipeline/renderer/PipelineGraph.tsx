@@ -38,8 +38,6 @@ import type { Theme } from '@mui/material';
 import CodeIcon from '@mui/icons-material/Code';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
 import SaveIcon from '@mui/icons-material/Save';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import StopIcon from '@mui/icons-material/Stop';
 import UndoIcon from '@mui/icons-material/Undo';
 import RedoIcon from '@mui/icons-material/Redo';
 import type { PipelineJob } from './types';
@@ -52,6 +50,8 @@ import { serializePipelineConfig } from './serializePipeline';
 import { validatePipelineGraph } from './validatePipeline';
 import { useTerminalMinimize } from '../../../extensionApi/studio/terminal';
 import { UnsavedChangesDialog } from '../../../extensionApi/studio/unsavedChangesDialog';
+import { useRunAction } from '../../../extensionApi/studio/runActions';
+import { PIPELINE_RUN_ACTION_ID } from './pipelineRunAction';
 
 export const nodeTypes = { pipelineNode: PipelineNode };
 
@@ -452,6 +452,23 @@ const PipelineGraphContent: React.FC<PipelineGraphProps> = ({
     [isEditing, onRun, onRunWithEnv, pipelineName, nodes, edges],
   );
 
+  // Run and Stop for this pipeline are the Run button of the top bar. It
+  // goes through handleRunClick, so unsaved edits still ask to be saved.
+  useRunAction(
+    onRun
+      ? {
+          id: PIPELINE_RUN_ACTION_ID,
+          priority: 100,
+          label: 'Run Pipeline',
+          run: () => handleRunClick(onRunWithEnv ? 'runWithEnv' : 'run'),
+          stop: onStop,
+          isRunning: Boolean(isRunning && onStop),
+          disabled: isSaving || Boolean(runDisabledReason),
+          tooltip: runDisabledReason,
+        }
+      : null,
+  );
+
   const handleConfirmSaveAndRun = useCallback(async () => {
     const saved = await handleSave();
     if (saved) {
@@ -781,34 +798,6 @@ const PipelineGraphContent: React.FC<PipelineGraphProps> = ({
           >
             Edit
           </Button>
-        )}
-        {onRun && isRunning && onStop && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="error"
-            onClick={onStop}
-            startIcon={<StopIcon sx={{ fontSize: 14 }} />}
-          >
-            Stop
-          </Button>
-        )}
-        {onRun && !(isRunning && onStop) && (
-          <Tooltip title={runDisabledReason || ''}>
-            <span>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() =>
-                  handleRunClick(onRunWithEnv ? 'runWithEnv' : 'run')
-                }
-                disabled={isSaving || Boolean(runDisabledReason)}
-                startIcon={<PlayArrowIcon sx={{ fontSize: 14 }} />}
-              >
-                Run
-              </Button>
-            </span>
-          </Tooltip>
         )}
         {isEditing && (
           <>

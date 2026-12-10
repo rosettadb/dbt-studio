@@ -27,7 +27,9 @@ describe('file view registry', () => {
   });
 
   it('falls back to the code view when nothing matches', () => {
-    expect(resolveFileView(tab('/p/models/a.sql')).id).toBe('code');
+    expect(
+      resolveFileView(tab('/p/models/a.sql'), { project: {} as any }).id,
+    ).toBe('code');
   });
 
   it('picks the first registered view whose matcher accepts the tab', () => {
@@ -42,15 +44,25 @@ describe('file view registry', () => {
       Component: Noop,
     });
 
-    expect(resolveFileView(tab('/p/rosetta/pipelines/ci.yml')).id).toBe('yaml');
-    expect(resolveFileView(tab('/p/rosetta/pipelines/ci.yaml')).id).toBe(
-      'pipeline-like',
-    );
-    expect(resolveFileView(tab('/p/README.md')).id).toBe('code');
+    expect(
+      resolveFileView(tab('/p/rosetta/pipelines/ci.yml'), {
+        project: {} as any,
+      }).id,
+    ).toBe('yaml');
+    expect(
+      resolveFileView(tab('/p/rosetta/pipelines/ci.yaml'), {
+        project: {} as any,
+      }).id,
+    ).toBe('pipeline-like');
+    expect(
+      resolveFileView(tab('/p/README.md'), { project: {} as any }).id,
+    ).toBe('code');
   });
 
   it('re-registering an id replaces the view in place', () => {
     registerFileView({ id: 'yaml', matches: () => false, Component: Noop });
-    expect(resolveFileView(tab('/p/a.yml')).id).not.toBe('yaml');
+    expect(
+      resolveFileView(tab('/p/a.yml'), { project: {} as any }).id,
+    ).not.toBe('yaml');
   });
 });

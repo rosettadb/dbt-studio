@@ -31,6 +31,12 @@ jest.mock('@aws-sdk/s3-request-presigner', () => ({
 }));
 
 import ConnectorsService from '../../../../src/main/services/connectors.service';
+import {
+  generateJdbcUrl,
+  generateProfilesYml,
+  loadConfigurations,
+  parseProjectConnectionFiles,
+} from '../../connections/characterization/dbtFiles';
 import { ProjectsService } from '../../../../src/main/services';
 
 const testPostgresConnection = jest.fn();
@@ -196,7 +202,7 @@ describe('ConnectorsService (main)', () => {
 
   describe('generateProfilesYml (kinetica)', () => {
     it('renders a dbt-kinetica profile that the adapter can load', async () => {
-      const yamlText = await ConnectorsService.generateProfilesYml('proj', {
+      const yamlText = await generateProfilesYml('proj', {
         type: 'kinetica',
         name: 'kin_01',
         host: 'kinetica.example.com',
@@ -246,7 +252,7 @@ describe('ConnectorsService (main)', () => {
 
       try {
         const result =
-          await ConnectorsService.parseProjectConnectionFiles(projectPath);
+          await parseProjectConnectionFiles(projectPath);
         expect(result.dbtConnection).toMatchObject({
           type: 'kinetica',
           host: 'tenant.kinetica.com/cluster-1/gpudb-0',
@@ -276,7 +282,7 @@ describe('ConnectorsService (main)', () => {
         path.join(os.tmpdir(), 'rosetta-kinetica-roundtrip-'),
       );
 
-      const yamlText = await ConnectorsService.generateProfilesYml('proj', {
+      const yamlText = await generateProfilesYml('proj', {
         type: 'kinetica',
         name: 'kin_rt',
         host: 'tenant.kinetica.com/cluster-1/gpudb-0',
@@ -299,7 +305,7 @@ describe('ConnectorsService (main)', () => {
 
       try {
         const result =
-          await ConnectorsService.parseProjectConnectionFiles(projectPath);
+          await parseProjectConnectionFiles(projectPath);
         expect(result.dbtConnection).toMatchObject({
           type: 'kinetica',
           host: 'tenant.kinetica.com/cluster-1/gpudb-0',
@@ -352,7 +358,7 @@ describe('ConnectorsService (main)', () => {
 
   describe('BigQuery Rosetta authentication', () => {
     it('generates a service-account JDBC URL using runtime environment values', async () => {
-      const url = await ConnectorsService.generateJdbcUrl({
+      const url = await generateJdbcUrl({
         type: 'bigquery',
         name: 'bigquery_01',
         project: 'analytics-project',
@@ -460,7 +466,7 @@ describe('ConnectorsService (main)', () => {
       const rmSyncSpy = jest.spyOn(fs, 'rmSync').mockImplementation(() => {});
 
       try {
-        await ConnectorsService.loadConfigurations(project.id);
+        await loadConfigurations(project.id);
 
         expect(getCredential).toHaveBeenCalledWith(
           'db-bigquery-saved-bigquery',

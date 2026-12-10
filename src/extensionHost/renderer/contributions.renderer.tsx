@@ -1,15 +1,21 @@
 import React from 'react';
 import type {
   AppProvider,
+  ConsoleCommand,
   DashboardCard,
   EditorAction,
   FileTreeHoverPreview,
+  FileTreeIcon,
   FileTreeRowAction,
   NavigationItem,
+  ProjectMenuGroup,
   ProjectMenuItem,
+  SchemaView,
   ScreenDefinition,
   SettingsPage,
+  SetupItem,
   SlotContribution,
+  StatusBarItem,
   WorkspaceTab,
 } from '../../extensionApi/renderer';
 import {
@@ -39,9 +45,32 @@ export const fileTreeRowActions = createRegistry<FileTreeRowAction>({
   compare: byOrder,
 });
 export const fileTreeHoverPreviews = createRegistry<FileTreeHoverPreview>();
+export const fileTreeIcons = createRegistry<FileTreeIcon>({ compare: byOrder });
 export const projectMenuItems = createRegistry<ProjectMenuItem>({
   compare: byOrder,
 });
+export const projectMenuGroups = createRegistry<ProjectMenuGroup>({
+  compare: byOrder,
+});
+
+export const setupItems = createRegistry<SetupItem>({ compare: byOrder });
+export const consoleCommands = createRegistry<ConsoleCommand>({
+  compare: byOrder,
+});
+export const statusBarItems = createRegistry<StatusBarItem>({
+  compare: byOrder,
+});
+
+/**
+ * The entries extensions added to the dropdown of the project's Run
+ * button, for the component that builds it (components/projectRun).
+ */
+export const useProjectMenuItems = (): ReadonlyArray<ProjectMenuItem> =>
+  useRegistry(projectMenuItems);
+
+/** The groups of entries extensions added to the same dropdown. */
+export const useProjectMenuGroups = (): ReadonlyArray<ProjectMenuGroup> =>
+  useRegistry(projectMenuGroups);
 
 const workspaceTabRegistries = new Map<string, Registry<WorkspaceTab>>();
 
@@ -60,6 +89,21 @@ export const workspaceTabRegistry = (
 export const useWorkspaceTabs = (
   screenId: string,
 ): ReadonlyArray<WorkspaceTab> => useRegistry(workspaceTabRegistry(screenId));
+
+const schemaViewRegistries = new Map<string, Registry<SchemaView>>();
+
+/** The schema views contributed to one screen, created the first time it is asked for. */
+export const schemaViewRegistry = (screenId: string): Registry<SchemaView> => {
+  const existing = schemaViewRegistries.get(screenId);
+  if (existing) return existing;
+  const created = createRegistry<SchemaView>({ compare: byOrder });
+  schemaViewRegistries.set(screenId, created);
+  return created;
+};
+
+/** The schema views contributed to a screen, for the screen that hosts them. */
+export const useSchemaViews = (screenId: string): ReadonlyArray<SchemaView> =>
+  useRegistry(schemaViewRegistry(screenId));
 
 const slotRegistries = new Map<string, Registry<SlotContribution>>();
 

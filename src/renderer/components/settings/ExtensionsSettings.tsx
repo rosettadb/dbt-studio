@@ -45,6 +45,11 @@ const statusOf = (
   return { tone: 'neutral', label: 'Disabled' };
 };
 
+const switchTitleOf = (extension: ExtensionStatus): string => {
+  if (extension.locked) return 'Always on: Studio relies on it';
+  return extension.enabled ? 'Disable' : 'Enable';
+};
+
 const describe = (extension: ExtensionStatus, detail?: string): string =>
   [
     extension.manifest.description,
@@ -96,20 +101,26 @@ export const ExtensionsSettings: React.FC = () => {
         description={describe(extension, status.detail)}
       >
         <SettingsStatus tone={status.tone}>{status.label}</SettingsStatus>
-        <Tooltip title={extension.enabled ? 'Disable' : 'Enable'}>
-          <Switch
-            size="small"
-            checked={extension.enabled}
-            disabled={busyId !== null}
-            inputProps={{
-              'aria-label': `Enable ${extension.manifest.displayName ?? extension.id}`,
-            }}
-            onChange={(_event, enabled) =>
-              run(extension.id, () =>
-                invoke('extensions:setEnabled', { id: extension.id, enabled }),
-              )
-            }
-          />
+        <Tooltip title={switchTitleOf(extension)}>
+          {/* The span keeps the tooltip working on a disabled switch. */}
+          <span>
+            <Switch
+              size="small"
+              checked={extension.locked ? true : extension.enabled}
+              disabled={extension.locked || busyId !== null}
+              inputProps={{
+                'aria-label': `Enable ${extension.manifest.displayName ?? extension.id}`,
+              }}
+              onChange={(_event, enabled) =>
+                run(extension.id, () =>
+                  invoke('extensions:setEnabled', {
+                    id: extension.id,
+                    enabled,
+                  }),
+                )
+              }
+            />
+          </span>
         </Tooltip>
         {extension.source !== 'builtin' && (
           <Tooltip title="Uninstall">
@@ -192,9 +203,9 @@ export const ExtensionsSettings: React.FC = () => {
 
       {internal.length > 0 && (
         <SettingsSection
-          title="Included with Studio"
+          title="Core Extensions"
           icon={<ExtensionOutlined fontSize="small" />}
-          description="Tools that ship with Studio as extensions. They can be switched off but not removed."
+          description="Tools that ship with Studio as extensions. They cannot be removed, and those Studio relies on cannot be switched off."
         >
           {internal.map(renderExtension)}
         </SettingsSection>

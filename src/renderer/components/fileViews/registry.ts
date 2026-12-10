@@ -1,7 +1,7 @@
 import type { EditorTabState } from '../../../types/editor';
 import { createRegistry } from '../../../extensionHost/renderer/registry.renderer';
 import type { Disposable } from '../../../extensionHost/shared/protocol.shared';
-import type { FileViewDefinition } from './types';
+import type { FileViewDefinition, FileViewMatchContext } from './types';
 
 // Highest priority first; equal priorities keep registration order.
 export const fileViewRegistry = createRegistry<FileViewDefinition<any>>({
@@ -23,8 +23,11 @@ export const registerFallbackFileView = (
 
 export const resolveFileView = (
   tab: EditorTabState,
+  context: FileViewMatchContext,
 ): FileViewDefinition<any> => {
-  const match = fileViewRegistry.list().find((view) => view.matches(tab));
+  const match = fileViewRegistry
+    .list()
+    .find((view) => view.matches(tab, context));
   if (match) return match;
   if (!fallback) {
     throw new Error('No fallback file view registered');

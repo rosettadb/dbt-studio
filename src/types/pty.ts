@@ -42,6 +42,24 @@ export interface PtySessionInfo {
   /** Set once the shell process ended. */
   exited: boolean;
   exitCode: number | null;
+  /**
+   * Set on a session started to run one command (a project's custom run
+   * command): the id of that command. Such a session ends when the command
+   * does, and stays listed afterwards so its output can be read.
+   */
+  runId?: string;
+}
+
+/** Runs one command in the shell instead of opening it for typing. */
+export interface PtyRunRequest {
+  /** Id of what is being run; copied to `PtySessionInfo.runId`. */
+  runId: string;
+  /** Command line, as the user would type it in the shell. */
+  command: string;
+  /** Label of the session in the session list. */
+  title?: string;
+  /** Extra environment variables, on top of the shell's own. */
+  env?: Record<string, string>;
 }
 
 export interface PtyCreateRequest {
@@ -51,6 +69,8 @@ export interface PtyCreateRequest {
   profileId?: string;
   cols: number;
   rows: number;
+  /** Omit to open an interactive shell. */
+  run?: PtyRunRequest;
 }
 
 export interface PtyDataEvent {

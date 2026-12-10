@@ -1,16 +1,18 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { ArboristTree } from '../../../../src/renderer/components/fileTreeViewer/ArboristTree';
 import { FileNode } from '../../../../src/types/backend';
 
 const mockTreeOpen = jest.fn();
 const mockTreeSelect = jest.fn();
+let mockTreeHeight: number | undefined;
 
 jest.mock('react-arborist', () => {
   // eslint-disable-next-line global-require
   const { forwardRef, useImperativeHandle } = require('react');
   return {
-    Tree: forwardRef((_props: unknown, ref: unknown) => {
+    Tree: forwardRef((props: { height: number }, ref: unknown) => {
+      mockTreeHeight = props.height;
       useImperativeHandle(ref, () => ({
         get: () => null,
         open: mockTreeOpen,
@@ -44,6 +46,30 @@ jest.mock(
     ExternalDropZone: ({ children }: { children: unknown }) => children,
   }),
 );
+
+// The test browser has no ResizeObserver: a stand-in the tests can fire
+let resizeObservers: { callback: () => void; disconnected: boolean }[] = [];
+(global as any).ResizeObserver = class {
+  entry: { callback: () => void; disconnected: boolean };
+
+  constructor(callback: () => void) {
+    this.entry = { callback, disconnected: false };
+    resizeObservers.push(this.entry);
+  }
+
+  observe() {
+    return this;
+  }
+
+  disconnect() {
+    this.entry.disconnected = true;
+  }
+};
+
+let mockClientHeight = 0;
+jest
+  .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+  .mockImplementation(() => mockClientHeight);
 
 const FOLDER_PATH = '/projects/shop/models/staging';
 
@@ -97,5 +123,51 @@ describe('ArboristTree revealing a folder', () => {
 
     expect(mockTreeSelect).not.toHaveBeenCalled();
     expect(onFolderRevealed).not.toHaveBeenCalled();
+  });
+});
+
+describe('ArboristTree height', () => {
+  beforeEach(() => {
+    resizeObservers = [];
+    mockClientHeight = 0;
+    mockTreeHeight = undefined;
+  });
+
+  it('takes the height of its box when it appears', () => {
+    mockClientHeight = 600;
+
+    renderTree({});
+
+    expect(mockTreeHeight).toBe(600);
+  });
+
+  it('follows its box when something under the tree grows or shrinks', () => {
+    mockClientHeight = 600;
+    renderTree({});
+
+    mockClientHeight = 250;
+    act(() => resizeObservers.forEach((observer) => observer.callback()));
+
+    expect(mockTreeHeight).toBe(250);
+  });
+
+  it('keeps its height while its box is hidden (zero high)', () => {
+    mockClientHeight = 600;
+    renderTree({});
+
+    mockClientHeight = 0;
+    act(() => resizeObservers.forEach((observer) => observer.callback()));
+
+    expect(mockTreeHeight).toBe(600);
+  });
+
+  it('stops watching its box once it is gone', () => {
+    const { unmount } = renderTree({});
+
+    unmount();
+
+    expect(resizeObservers.every((observer) => observer.disconnected)).toBe(
+      true,
+    );
   });
 });

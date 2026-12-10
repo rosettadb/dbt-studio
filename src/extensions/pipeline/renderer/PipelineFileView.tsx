@@ -26,7 +26,11 @@ import {
 } from '../../../extensionApi/studio/controllers';
 import { usePipelineActionId } from '../../../extensionApi/studio/cloudRunController';
 import { projectsServices } from '../../../extensionApi/studio/services';
+import { useIsDbtV2 } from './dbtApi';
 import { usePipelineMacros } from './usePipelineMacros';
+import { useRunAction } from '../../../extensionApi/studio/runActions';
+import { PIPELINE_RUN_ACTION_ID } from './pipelineRunAction';
+import { useGetRunnerInfo } from './pipelineControllers';
 import type {
   FileViewDefinition,
   FileViewProps,
@@ -45,12 +49,13 @@ const PipelineFileView: React.FC<FileViewProps> = ({ tab, project }) => {
   } = useTabs();
   const refreshProjectFiles = useRefreshProjectFiles();
   const { data: settings } = useGetSettings();
+  const { data: runner } = useGetRunnerInfo();
   const { data: connection } = useGetConnectionById(project.connectionId);
   const { publishViewed } = useCloudRuns();
   const { cancel: cancelTask } = useTaskManager();
 
   const isCloud = settings?.env === 'cloud';
-  const isDbtV2 = !!settings?.dbtVersion?.startsWith('2.');
+  const isDbtV2 = useIsDbtV2();
 
   const cloudFile = getPipelineCloudFile(tab.path, project.path);
   const localFile = getPipelineRelativePath(tab.path, project.path);
@@ -87,26 +92,47 @@ const PipelineFileView: React.FC<FileViewProps> = ({ tab, project }) => {
     if (isDbtV2) {
       return 'dbt Core v2 is in alpha and not yet supported for pipeline runs. Support will be added after the first official v2 release.';
     }
-    if (!isCloud && !settings?.runnerPath) {
+    if (!isCloud && !runner) {
       return 'The local runner is not available on this machine';
     }
     return undefined;
-  }, [isDbtV2, isCloud, settings?.runnerPath]);
+  }, [isDbtV2, isCloud, runner]);
 
   const handleRun = React.useCallback(() => {
     if (isCloud) {
       setCloudModalOpen(true);
       return;
     }
-    if (!settings?.runnerPath) return;
+    if (!runner) return;
     setEnvModalOpen(true);
-  }, [isCloud, settings?.runnerPath]);
+  }, [isCloud, runner]);
 
   // --- Code / visual toggle --------------------------------------------
   const [codeMode, setCodeMode] = React.useState(false);
   React.useEffect(() => {
     setCodeMode(false);
   }, [tab.path]);
+
+  // In the code view the pipeline stays on the Run button of the top bar
+  // (the visual editor registers the same entry itself, to ask about
+  // unsaved edits first). It runs the file as saved on disk.
+  useRunAction(
+    codeMode
+      ? {
+          id: PIPELINE_RUN_ACTION_ID,
+          priority: 100,
+          label: 'Run Pipeline',
+          run: handleRun,
+          stop:
+            !isCloud && runnerTask
+              ? () => cancelTask(runnerTask.id)
+              : undefined,
+          isRunning: !isCloud && isLocalRunning && Boolean(runnerTask),
+          disabled: Boolean(runDisabledReason),
+          tooltip: runDisabledReason,
+        }
+      : null,
+  );
 
   const handleVisualSave = React.useCallback(
     async (content: string) => {

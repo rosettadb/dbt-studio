@@ -12,8 +12,13 @@ let mockRevealedFolderPath: string | null = null;
 jest.mock('../../../../src/renderer/components', () => ({
   Loader: () => null,
   PanelHeaderDropdown: () => null,
-  ProjectDbtSplitButton: () => null,
   TerminalLayout: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+// The project's entry on the top bar's Run button (dbt commands, the user's
+// own commands) has its own tests.
+jest.mock('../../../../src/renderer/components/projectRun', () => ({
+  ProjectRunActions: () => null,
 }));
 
 jest.mock(

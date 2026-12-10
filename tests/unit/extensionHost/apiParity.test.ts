@@ -30,10 +30,19 @@ const sourceFilesUnder = (folder: string): string[] =>
 describe('what internal extensions use is what installed extensions get', () => {
   it('lists every main-process piece in the studioMain index', () => {
     const index = indexOf('studioMain');
+    // In the list under the same names through another file of the folder.
+    const listedThroughAnotherFile: Record<string, string> = {
+      projectsService: './services',
+      taskManagerService: './services',
+    };
     const missing = filesOf('studioMain').filter(
-      (name) => !index.includes(`'./${name}'`),
+      (name) =>
+        !index.includes(`'./${name}'`) && !listedThroughAnotherFile[name],
     );
     expect(missing).toEqual([]);
+    Object.values(listedThroughAnotherFile).forEach((file) =>
+      expect(index).toContain(`'${file}'`),
+    );
   });
 
   it('gives a name to every main-process piece that is a default export', () => {

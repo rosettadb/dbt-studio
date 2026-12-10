@@ -23,7 +23,7 @@ jest.mock('../../../src/main/adapters', () => {
 });
 jest.mock('../../../src/main/services', () => ({
   SettingsService: {
-    loadSettings: jest.fn(async () => ({ runnerPath: '/bin/runner' })),
+    loadSettings: jest.fn(async () => ({})),
     installPackage: jest.fn(),
     uninstallPySpark: jest.fn(),
   },
@@ -67,6 +67,9 @@ jest.mock('../../../src/extensions/pipeline/main/runner.service', () => ({
       onDownload(),
     ),
     copyBundledRunnerToUserData: jest.fn(async () => undefined),
+    getRunnerBinaryPath: jest.fn(() => '/bin/runner'),
+    getRunnerHome: jest.fn(async () => '/bin/plugins-home'),
+    getRunnerInfo: jest.fn(async () => null),
   },
 }));
 jest.mock('../../../src/extensions/pipeline/main/runnerEnvironment', () => ({
@@ -146,6 +149,7 @@ describe('Pipelines extension, main half', () => {
       'pipeline-templates:list',
       'pipeline-templates:fetch-content',
       'pipeline-templates:apply-zip',
+      'runner:info',
       'runner:plugins:manifest',
       'runner:plugins:macros',
       'runner:requirements:check',
@@ -224,6 +228,7 @@ describe('Pipelines extension, main half', () => {
           EXECUTION_MODE: 'pipeline',
           PIPELINE_FILE: 'load.yml',
           WORKSPACE_DIR: '/p',
+          RUNNER_HOME: '/bin/plugins-home',
         }),
       }),
     );
