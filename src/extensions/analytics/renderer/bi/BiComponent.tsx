@@ -19,8 +19,9 @@ import {
   PropWarnings,
 } from './ui/placeholders';
 import { BI_COMPONENTS } from './registry';
+import { CanvasNodeFrame } from './canvas/CanvasNodeFrame';
 
-export const BiComponent: React.FC<{
+const BiComponentBody: React.FC<{
   node: ComponentNode;
   inline?: boolean;
 }> = ({ node, inline = false }) => {
@@ -134,4 +135,16 @@ export const BiComponent: React.FC<{
       {body}
     </Box>
   );
+};
+
+/** One component. On the canvas, nested elements get their own hover controls. */
+export const BiComponent: React.FC<{
+  node: ComponentNode;
+  inline?: boolean;
+}> = ({ node, inline = false }) => {
+  const spec = getComponentSpec(node.tag);
+  const element = <BiComponentBody node={node} inline={inline} />;
+  // Inline text and children that a parent renders get no frame.
+  if (inline || spec?.parent) return element;
+  return <CanvasNodeFrame node={node}>{element}</CanvasNodeFrame>;
 };

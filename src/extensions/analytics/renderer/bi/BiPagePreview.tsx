@@ -6,7 +6,7 @@
  * at their defaults and can't be changed.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Typography, useTheme } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import {
   buildPageGraph,
   defaultInputState,
@@ -57,7 +57,6 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
   showQueries,
   parseDelayMs = 300,
 }) => {
-  const theme = useTheme();
   const [parsed, setParsed] = useState<ParsedPage>(() =>
     parsePage(markdownContent),
   );
@@ -163,7 +162,8 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
           overflow: 'auto',
           px: 3,
           py: 3,
-          bgcolor: theme.palette.mode === 'dark' ? '#121212' : '#f7f8fa',
+          // Same surface as the elements on the page, so blocks read as one canvas.
+          bgcolor: 'background.paper',
           height: '100%',
           // Grids follow the width of this pane, not the window.
           containerType: 'inline-size',
