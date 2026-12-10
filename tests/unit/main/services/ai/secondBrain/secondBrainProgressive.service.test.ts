@@ -62,7 +62,7 @@ describe('Second Brain progressive discovery', () => {
     await secondBrain.initializeRoot();
     projectKey = toSecondBrainScopeKey(42);
     scope = {
-      screenKey: 'project',
+      chatScope: 'project',
       projectId: 42,
       projectPath: '/project/forty-two',
     };
@@ -347,6 +347,9 @@ describe('Second Brain progressive discovery', () => {
         secondBrainTools: { wiki_read: 'trusted-wiki-tool' },
         mcpTools: { wiki_read: 'untrusted-collision', external: 'mcp' },
         loadSkillTool: 'load-skill',
+        skillFileTools: {},
+        attachmentTools: {},
+        disabledTools: [],
       } as any,
       'Base agent instructions',
       { native: 'native-tool' },

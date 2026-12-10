@@ -1,5 +1,4 @@
-import { ToolLoopAgent, stepCountIs, tool } from 'ai';
-import { z } from 'zod';
+import { ToolLoopAgent, stepCountIs } from 'ai';
 
 import type { BaseAgentConfig } from '../../../extensionApi/studioMain/agentBase';
 import { createStudioCloudTools } from '../../../extensionApi/studioMain/cloudTools';
@@ -7,7 +6,8 @@ import { createStudioConnectionsTools } from '../../../extensionApi/studioMain/c
 import { createStudioDuckLakeTools } from '../../../extensionApi/studioMain/duckLakeTools';
 import { agentHintFor } from '../../../extensionApi/studioMain/connectionsRegistry';
 import { isDuckLakeConnection } from '../../../extensionApi/studioMain/ducklakeShared';
-import { createStudioMonacoTools } from './monaco.tools';
+import { readOnlyToolNames } from '../../../extensionApi/studioMain/aiToolsets';
+import { sqlEditorToolset } from './sqlToolset';
 import {
   createStudioSqlTools,
   createSqlResultInspectorTools,
@@ -177,7 +177,9 @@ ${mcpToolsList}
     // Result inspector is connection-type agnostic — always included for both
     // standard SQL and DuckLake (QueryResultStore is populated for all query types)
     ...createSqlResultInspectorTools(options.conversationId),
-    ...createStudioMonacoTools(options.conversationId),
+    ...(await sqlEditorToolset.createTools({
+      conversationId: options.conversationId,
+    })),
   };
 
   // If a dbt project is linked, create the pure NodeJS filesystem/DBT tools
@@ -190,9 +192,9 @@ ${mcpToolsList}
     : {};
 
   const READ_ONLY_TOOLS = [
+    ...readOnlyToolNames(sqlEditorToolset),
     'studio_sql_schema_extract',
     'studio_ducklake_schema_extract',
-    'studio_monaco_read',
     'studio_connections_list',
     'studio_cloud_list_objects',
     'studio_cloud_preview_data',
@@ -206,19 +208,6 @@ ${mcpToolsList}
     'pathExists',
   ];
 
-  // Build a stub that immediately returns a "not available in Ask mode" error.
-  // This prevents infinite loaders: the model can call the tool but gets an
-  // immediate, clear rejection instead of hanging.
-  const makeAskModeStub = (toolName: string): any => {
-    return tool({
-      description: `[ASK MODE] ${toolName} is not available. Inform the user to switch to Code mode.`,
-      inputSchema: z.object({}),
-      execute: async () => ({
-        error: `"${toolName}" is not available in Ask mode. To execute queries or modify the editor, please switch to Code mode using the mode selector at the bottom of the chat.`,
-      }),
-    } as any);
-  };
-
   const baseTools: Record<string, any> = {};
 
   // Combine native UI tools and project filesystem tools
@@ -229,15 +218,17 @@ ${mcpToolsList}
     const isAllowedProjectTool = enabledTools && enabledTools[name];
 
     if ((isUI && enabledTools?.[name] !== false) || isAllowedProjectTool) {
-      if (isAskMode && !READ_ONLY_TOOLS.includes(name)) {
-        baseTools[name] = makeAskModeStub(name);
-      } else {
-        baseTools[name] = toolDef as any;
-      }
+      baseTools[name] = toolDef as any;
     }
   });
 
-  const runtime = composeAgentRuntime(base, systemInstructions, baseTools);
+  // In Ask mode the tools that are not read-only are given as a stub that
+  // tells the model to ask for Code mode.
+  const runtime = composeAgentRuntime(base, systemInstructions, baseTools, {
+    toolMode: options.toolMode,
+    readOnlyTools: READ_ONLY_TOOLS,
+    codeModeFor: 'execute queries or modify the editor',
+  });
 
   return new ToolLoopAgent({
     model: base.model as any,

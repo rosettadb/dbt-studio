@@ -366,9 +366,9 @@ export const SqlEditor = React.forwardRef<SqlEditorHandle, Props>(
 
     useSqlEditorBridge({
       enabled: isConnectionMode && !!connectionId,
+      connectionId,
       getContent: getEditorContent,
       setContent: setEditorContent,
-      setQueryResult: setQueryResults,
       runQuery: runEditorQuery,
     });
 

@@ -55,6 +55,7 @@ export type SettingsChannels =
   | 'kisql:check';
 
 export type ProjectChannels =
+  | 'projects:changed' // main → renderer: the assistant created or selected a project
   | 'project:get'
   | 'project:list'
   | 'project:add'
@@ -169,13 +170,6 @@ export type AIChannels =
   | 'ai:provider:get-all-models'
   | 'ai:provider:get-credential'
   | 'ai:provider:cleanup-api-keys'
-
-  // ChatGPT subscription sign-in (Plan 71)
-  | 'ai:chatgpt-auth:start'
-  | 'ai:chatgpt-auth:cancel'
-  | 'ai:chatgpt-auth:discard-pending'
-  | 'ai:chatgpt-auth:sign-out'
-  | 'ai:chatgpt-auth:event'
 
   // AI completion
   | 'ai:completion:generate'
@@ -517,37 +511,6 @@ export type AgentChannels =
   | 'agent:terminal-confirm'
   | 'agent:terminal-resolve'
   | 'agent:terminal:confirm-response'
-  | 'agent:editor:read-request'
-  | 'agent:editor:update-request'
-  | 'agent:editor:read-response'
-  | 'agent:editor:update-response'
-  | 'agent:editor:query-result'
-  | 'agent:editor:run-query'
-  | 'agent:editor:query-results-request' // main → renderer: request snapshot
-  | 'agent:editor:query-results-response' // renderer → main: send snapshot back
-  | 'agent:editor:query-run-result' // renderer → main: push result after agent-triggered run
-  | 'agent:analytics:read-request' // main → renderer: read active Analytics editor
-  | 'agent:analytics:read-response' // renderer → main
-  | 'agent:analytics:update-request' // main → renderer: update active Analytics editor
-  | 'agent:analytics:update-response' // renderer → main
-  | 'agent:analytics:run-request' // main → renderer: run active Analytics page
-  | 'agent:analytics:run-response' // renderer → main
-  | 'agent:analytics:query-results-request' // main → renderer: read active Analytics results
-  | 'agent:analytics:query-results-response' // renderer → main
-  | 'agent:notebook:state-request' // main → renderer
-  | 'agent:notebook:state-response' // renderer → main
-  | 'agent:notebook:cell-read-request' // main → renderer
-  | 'agent:notebook:cell-read-response' // renderer → main
-  | 'agent:notebook:cell-add-request' // main → renderer
-  | 'agent:notebook:cell-add-response' // renderer → main
-  | 'agent:notebook:cell-update-request' // main → renderer
-  | 'agent:notebook:cell-update-response' // renderer → main
-  | 'agent:notebook:cell-run-request' // main → renderer
-  | 'agent:notebook:cell-run-response' // renderer → main
-  | 'agent:notebook:cell-result-request' // main → renderer
-  | 'agent:notebook:cell-result-response' // renderer → main
-  | 'agent:python-notebook:request' // main → renderer: Python notebook agent op
-  | 'agent:python-notebook:response' // renderer → main
   | 'agent:context-usage'
   | 'agent:context-compacted'
   | 'agent:tools:list'
@@ -571,23 +534,38 @@ export type MCPChannels =
 
 export type SkillsChannels =
   | 'skills:list'
+  | 'skills:list-extension'
   | 'skills:get-directory'
   | 'skills:delete'
   | 'skills:create'
   | 'skills:import';
 
+export type AiCommandsChannels = 'ai:commands:list' | 'ai:commands:prompt';
+
+export type AiAttachmentsChannels =
+  | 'ai:attachments:kinds'
+  | 'ai:attachments:select';
+
+export type AiSpeechChannels =
+  | 'ai:speech:capabilities'
+  | 'ai:speech:transcribe'
+  | 'ai:speech:synthesize'
+  | 'ai:speech:microphone-access';
+
 export type SavedQueriesChannels =
   | 'savedQueries:list'
   | 'savedQueries:create'
   | 'savedQueries:update'
-  | 'savedQueries:delete';
+  | 'savedQueries:delete'
+  | 'sql:agent:query-run-result'; // SQL Editor → main: the outcome of a run
 
 export type AnalyticsPagesChannels =
   | 'analyticsPages:list'
   | 'analyticsPages:get'
   | 'analyticsPages:create'
   | 'analyticsPages:update'
-  | 'analyticsPages:delete';
+  | 'analyticsPages:delete'
+  | 'analyticsPages:changed'; // main → renderer: the agent changed a stored page
 
 export type StaticSiteChannels =
   | 'analytics:static-site:build'
@@ -673,6 +651,9 @@ export type Channels =
   | AgentChannels
   | MCPChannels
   | SkillsChannels
+  | AiCommandsChannels
+  | AiAttachmentsChannels
+  | AiSpeechChannels
   | SavedQueriesChannels
   | AnalyticsPagesChannels
   | StaticSiteChannels
@@ -851,34 +832,6 @@ export interface DeleteBucketRequest {
 export interface DeleteBucketResponse {
   success: boolean;
 }
-
-// ChatGPT subscription sign-in (Plan 71). Tokens never cross IPC; the
-// renderer only sees lifecycle events and the signed-in account summary.
-export type ChatGptAuthStatus =
-  | 'started'
-  | 'waiting_for_browser'
-  | 'completed'
-  | 'cancelled'
-  | 'failed';
-
-export type ChatGptAuthEventPayload = {
-  correlationId: string;
-  status: ChatGptAuthStatus;
-  error?: string;
-};
-
-export type StartChatGptAuthRequest = {
-  correlationId: string;
-};
-
-export type StartChatGptAuthResult =
-  | {
-      ok: true;
-      loginId: string;
-      email: string | null;
-      planType: string | null;
-    }
-  | { ok: false; message: string };
 
 export type SnowflakeAuthLifecycleEvent =
   | 'started'

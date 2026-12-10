@@ -22,11 +22,8 @@ import {
   isVirtualPreviewPath,
   toPreviewPath,
 } from '../components/editor/previewConstants';
-import {
-  getSuccessfulPipelineMutation,
-  resolveProjectFileMutationPath,
-  resolveProjectMutationPath,
-} from '../components/chat/pipelineToolResults';
+import { chatToolCallRenderers } from '../components/chat/contributions';
+import { toolCallFileChange } from '../components/chat/toolFileChanges';
 import type { EditorTabId } from '../../types/editor';
 import {
   emitFileDidClose,
@@ -338,23 +335,20 @@ export const TabsProvider: React.FC<TabsProviderProps> = ({ children }) => {
     const inFlight = new Set<string>();
 
     return subscribeToToolResult(async (payload) => {
-      const isFileWrite =
-        payload.toolName === 'writeFile' ||
-        payload.toolName === 'writeDbtModel';
-      const pipelineMutation = getSuccessfulPipelineMutation(
-        payload.toolName,
-        payload.result,
-      );
-      if ((!isFileWrite && !pipelineMutation) || payload.status !== 'done') {
-        return;
-      }
-
-      const filePath = pipelineMutation
-        ? resolveProjectMutationPath(projectPath, pipelineMutation.relativePath)
-        : resolveProjectFileMutationPath(
-            projectPath,
-            (payload.args as any)?.filePath || (payload.args as any)?.path,
-          );
+      if (payload.status !== 'done') return;
+      // Which file a tool wrote is told by the renderer registered for the
+      // tool (Studio's for writeFile, an extension's for its own tools).
+      const filePath = toolCallFileChange(
+        chatToolCallRenderers.list(),
+        {
+          id: payload.toolCallId,
+          toolName: payload.toolName,
+          args: payload.args ?? {},
+          result: payload.result,
+          status: payload.status,
+        },
+        projectPath,
+      )?.path;
       if (!filePath || inFlight.has(filePath)) return;
       inFlight.add(filePath);
 

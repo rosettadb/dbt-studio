@@ -37,7 +37,7 @@ export const chatConversations = sqliteTable(
     id: integer('id').primaryKey({ autoIncrement: true }),
     title: text('title').notNull(),
     projectId: integer('project_id'), // References existing project IDs from database.json (read-only)
-    screenKey: text('screen_key').default('project').notNull(),
+    scope: text('screen_key').default('project').notNull(),
     connectionId: text('connection_id'),
     notebookId: text('notebook_id'),
     pageId: text('page_id'),
@@ -49,9 +49,7 @@ export const chatConversations = sqliteTable(
   },
   (table: any) => ({
     projectIdx: index('chat_conversations_project_idx').on(table.projectId),
-    screenKeyIdx: index('chat_conversations_screen_key_idx').on(
-      table.screenKey,
-    ),
+    scopeIdx: index('chat_conversations_screen_key_idx').on(table.scope),
     connectionIdx: index('chat_conversations_connection_idx').on(
       table.connectionId,
     ),

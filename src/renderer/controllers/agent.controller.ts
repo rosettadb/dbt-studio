@@ -71,13 +71,11 @@ export const useCancelAgent = (options?: {
 };
 
 /**
- * Hook to list available agent tools
+ * The tools Settings > AI lists. Asked for again each time the list is
+ * shown: extensions add and remove tools as they are switched on and off.
  */
 export const useListAgentTools = () => {
-  return useQuery(['agent', 'tools'], () => agentService.listTools(), {
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    cacheTime: 10 * 60 * 1000, // 10 minutes
-  });
+  return useQuery(['agent', 'tools'], () => agentService.listTools());
 };
 
 export const useGetAgentContextOverhead = (

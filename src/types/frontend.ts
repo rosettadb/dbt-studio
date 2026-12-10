@@ -17,6 +17,12 @@ export type AppContextType = {
   // Chat sidebar toggle
   isChatOpen?: boolean;
   setIsChatOpen?: (open: boolean) => void;
+  /**
+   * The AI workspace: the whole window as one chat (scope `studio`) in
+   * place of the screens. Kept across restarts.
+   */
+  isAiWorkspace?: boolean;
+  setIsAiWorkspace?: (on: boolean) => void;
   pendingMessage: string | null;
   setPendingMessage: (message: string | null) => void;
   openChatWithMessage: (message: string) => void;

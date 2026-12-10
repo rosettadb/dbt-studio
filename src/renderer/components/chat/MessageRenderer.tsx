@@ -29,6 +29,11 @@ import { ToolCallRow } from './ToolCallRow';
 import { ImageLightbox } from './ImageLightbox';
 import { isVisibleUserContextItem } from './userContextVisibility';
 import { detectCodeBlockMeta } from './codeBlockMeta';
+import {
+  findCodeBlockRenderer,
+  useChatCodeBlockRenderers,
+  useChatContext,
+} from './contributions';
 import { previewChatImage } from '../../services/agent.service';
 import type {
   AgentStep,
@@ -325,6 +330,14 @@ const AssistantMessage = styled(MessageContainer)(({ theme }) => ({
   paddingBottom: theme.spacing(2),
 }));
 
+// The text of a code block, also below the spans syntax coloring adds.
+const textOfNode = (node: React.ReactNode): string => {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOfNode).join('');
+  if (React.isValidElement(node)) return textOfNode(node.props.children);
+  return '';
+};
+
 type MarkdownCodeBlockProps = React.PropsWithChildren<{
   inline?: boolean;
   className?: string;
@@ -341,6 +354,8 @@ const MarkdownCodeBlock = ({
   const [copied, setCopied] = React.useState(false);
   const [applied, setApplied] = React.useState(false);
   const [expanded, setExpanded] = React.useState(true);
+  const chatContext = useChatContext();
+  const codeBlockRenderers = useChatCodeBlockRenderers();
 
   const codeRef = React.useRef<HTMLElement | null>(null);
   const copy = React.useCallback(async () => {
@@ -438,6 +453,22 @@ const MarkdownCodeBlock = ({
           : 'rgba(0,0,0,0.12)',
     },
   };
+
+  // A block in a language someone registered a renderer for is theirs.
+  const customRenderer = shouldRenderInline
+    ? undefined
+    : findCodeBlockRenderer(codeBlockRenderers, language, chatContext);
+  if (customRenderer) {
+    return (
+      <customRenderer.Component
+        // eslint-disable-next-line react/jsx-props-no-spreading
+        {...chatContext}
+        language={language}
+        filename={filename}
+        code={textOfNode(children).replace(/\n$/, '')}
+      />
+    );
+  }
 
   return !shouldRenderInline ? (
     <Box

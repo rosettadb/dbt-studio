@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import MainDatabaseService from './mainDatabase.service';
 import { extraStoredKeyParts } from '../../connections/registry.shared';
+import { listAiProviders } from './ai/providers/aiProviders';
 
 const execFileAsync = promisify(execFile);
 const MAC_KEYCHAIN_DELETE_LIMIT = 10_000;
@@ -23,14 +24,11 @@ const isMacKeychainItemNotFound = (error: unknown): boolean => {
 };
 
 // AI Provider types for secure storage
-export type AIProviderType =
-  | 'openai'
-  | 'ollama'
-  | 'gemini'
-  | 'anthropic'
-  | 'openai-compatible'
-  | 'lmstudio'
-  | 'openai-codex';
+/**
+ * The `type` of an AI provider row. Open: the kinds of providers are added
+ * by extensions (`api.ai.providers.add`).
+ */
+export type AIProviderType = string;
 
 class SecureStorageService {
   private serviceName: string;
@@ -370,14 +368,9 @@ class SecureStorageService {
       );
 
       // Also clean up any legacy credentials with old key format
-      const aiProviderTypes: AIProviderType[] = [
-        'openai',
-        'ollama',
-        'gemini',
-        'anthropic',
-        'openai-compatible',
-        'lmstudio',
-      ];
+      const aiProviderTypes: AIProviderType[] = listAiProviders().map(
+        (definition) => definition.type,
+      );
 
       await Promise.all(
         aiProviderTypes.map(async (providerType) => {

@@ -27,6 +27,10 @@ import {
 } from './PipelineHomeContributions';
 import { bindDbtApi } from './dbtApi';
 import { ipc } from './ipc';
+import {
+  pipelineReadToolCalls,
+  pipelineWriteToolCalls,
+} from './pipelineToolCalls';
 
 /**
  * UI half of the Pipelines extension: everything the pipeline tool adds to
@@ -83,6 +87,11 @@ const activate = (api: ExtensionRendererApi): void => {
     id: 'pipeline.project-choice',
     Component: PipelineProjectChoiceDialog,
   });
+
+  // How the chat shows the calls of the pipeline tools, and which pipeline
+  // file a call wrote (for "Files With Changes" and the open editor tab).
+  api.ai.chat.renderers.addToolCall(pipelineReadToolCalls);
+  api.ai.chat.renderers.addToolCall(pipelineWriteToolCalls);
 
   // Opens the Create Pipeline dialog. The Home card asks the project list
   // to run it once the project is open.

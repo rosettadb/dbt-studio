@@ -16,6 +16,7 @@ import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
+import AttachFileOutlinedIcon from '@mui/icons-material/AttachFileOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 
 import { FilePickerModal } from './FilePickerModal';
@@ -29,9 +30,9 @@ import {
   type AIProvider,
 } from '../../controllers/aiProviders.controller';
 import {
-  aiProviderImages,
-  defaultIcon,
-} from '../../../../assets/connectionIcons';
+  aiProviderIconOf,
+  useAiProviderUis,
+} from '../ai/providers/aiProviderUi';
 import { TipTapEditor } from './TipTapEditor';
 import { ContextTabs } from './ContextTabs';
 import { useAutoRenameSession } from '../../hooks/useAutoRenameSession';
@@ -49,8 +50,32 @@ import {
 } from '../../services/agent.service';
 import { ImageLightbox } from './ImageLightbox';
 import {
+  useChatCommands,
+  useChatContext,
+  useChatInputActions,
+  visibleIn,
+} from './contributions';
+import {
+  ChatCommandMenu,
+  matchSlashCommands,
+  parseSlashCommand,
+  slashQueryOfHtml,
+  type SlashCommandItem,
+} from './slashCommands';
+import {
+  useAiCommands,
+  useAttachmentKinds,
+} from '../../controllers/aiChat.controller';
+import {
+  ipcErrorMessage,
+  resolveAiCommandPrompt,
+  selectAttachments,
+} from '../../services/aiChat.service';
+import {
+  MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
   MAX_CHAT_IMAGES_PER_MESSAGE,
   type ChatImageAttachment,
+  type ChatTextAttachment,
 } from '../../../types/chatAttachments';
 
 // ---------------------------------------------------------------------------
@@ -165,9 +190,18 @@ const InputImageChip: React.FC<InputImageChipProps> = ({ image, onRemove }) => {
   );
 };
 
+// The editor takes HTML; text set from outside is kept literal.
+const plainTextToEditorHtml = (text: string): string =>
+  text
+    ? `<p>${text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')}</p>`
+    : '';
+
 interface ChatInputBoxProps {
   sessionId?: number;
-  screenKey?: 'project' | 'sql' | 'notebooks' | 'analytics';
+  scope?: string;
   contextManager?: ReturnType<typeof useContextManager>;
   isStreaming?: boolean;
   onStartStream?: (
@@ -184,7 +218,7 @@ interface ChatInputBoxProps {
 
 export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   sessionId,
-  screenKey = 'project',
+  scope = 'project',
   contextManager,
   isStreaming,
   onStartStream,
@@ -201,12 +235,29 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   );
   const [images, setImages] = React.useState<ChatImageAttachment[]>([]);
   const [isSelectingImages, setIsSelectingImages] = React.useState(false);
+  // Files attached as text, sent with the next message as context items.
+  const [attachments, setAttachments] = React.useState<ChatTextAttachment[]>(
+    [],
+  );
+  const [isSelectingAttachments, setIsSelectingAttachments] =
+    React.useState(false);
+  // The command the menu on "/" has marked, for the name typed at the time.
+  const [commandMark, setCommandMark] = React.useState({ query: '', index: 0 });
+  // What was typed when Escape closed the command menu.
+  const [commandMenuClosedFor, setCommandMenuClosedFor] = React.useState<
+    string | null
+  >(null);
+  const [isRunningCommand, setIsRunningCommand] = React.useState(false);
+  const editorBoxRef = React.useRef<HTMLDivElement | null>(null);
   const [modeMenuAnchor, setModeMenuAnchor] =
     React.useState<null | HTMLElement>(null);
   const [providerMenuAnchor, setProviderMenuAnchor] =
     React.useState<null | HTMLElement>(null);
 
   const { pendingMessage, setPendingMessage } = useAppContext();
+  const chatContext = useChatContext();
+  const inputActions = useChatInputActions();
+  const windowCommands = useChatCommands();
 
   // Use provided context manager or create a fallback
   const fallbackContextManager = useContextManager();
@@ -227,7 +278,39 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   const isCanceling = false;
   const isBlocked = !!disabledReason;
   const inputDisabled = isLoading || isBlocked;
-  const supportsFileContext = screenKey === 'project';
+  const supportsFileContext = scope === 'project';
+
+  const { data: attachmentKinds = [] } = useAttachmentKinds(
+    scope,
+    Boolean(addMenuAnchor),
+  );
+
+  // The menu on "/": the commands of the window and of the main process
+  // whose name matches what is typed after the slash.
+  const slashQuery = React.useMemo(
+    () => (inputDisabled ? null : slashQueryOfHtml(input)),
+    [input, inputDisabled],
+  );
+  const { data: mainCommands } = useAiCommands(scope, slashQuery !== null);
+  const commandItems = React.useMemo<SlashCommandItem[]>(
+    () =>
+      slashQuery === null
+        ? []
+        : matchSlashCommands(
+            [
+              ...visibleIn(windowCommands, chatContext),
+              ...(mainCommands ?? []),
+            ],
+            slashQuery,
+          ),
+    [slashQuery, windowCommands, chatContext, mainCommands],
+  );
+  const commandMenuOpen =
+    commandItems.length > 0 && commandMenuClosedFor !== input;
+  const activeCommandIndex =
+    commandMark.query === slashQuery
+      ? Math.min(commandMark.index, commandItems.length - 1)
+      : 0;
 
   // Auto-rename session hook
   const { autoRename } = useAutoRenameSession(sessionId);
@@ -266,11 +349,8 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
     selectedProvider?.name ||
     'No AI Provider';
 
-  const selectedIcon = React.useMemo(() => {
-    if (!selectedProvider) return defaultIcon;
-    const typeKey = selectedProvider.type as keyof typeof aiProviderImages;
-    return aiProviderImages[typeKey] || defaultIcon;
-  }, [selectedProvider]);
+  const providerKinds = useAiProviderUis();
+  const selectedIcon = aiProviderIconOf(providerKinds, selectedProvider?.type);
 
   // All messages now route through the agent path
   const handleSendAgentMessage = async (messageContent: string) => {
@@ -294,14 +374,19 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
 
     // Snapshot current drafts before clearing.
     const pendingImages = [...images];
+    const pendingAttachments = [...attachments];
+    agentContextItems.push(...pendingAttachments);
 
     // Clear the composer immediately; the optimistic user turn remains visible
     // while the request runs or reports an execution error.
     setInput('');
     setImages([]);
+    setAttachments([]);
     activeContextManager.clearAdditionalFiles();
 
-    autoRename(messageContent || 'Image conversation');
+    autoRename(
+      messageContent || pendingAttachments[0]?.name || 'Image conversation',
+    );
     await onStartStream(
       messageContent,
       agentContextItems.length > 0 ? agentContextItems : undefined,
@@ -320,13 +405,131 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
       contextBreakdown?.contextWindow ?? 32_000,
     );
     if (limitError) return;
-    if (sessionId && (messageContent || images.length > 0) && activeProvider) {
+    if (
+      sessionId &&
+      (messageContent || images.length > 0 || attachments.length > 0) &&
+      activeProvider
+    ) {
       await handleSendAgentMessage(messageContent);
     }
   };
 
+  /**
+   * Runs what was typed as a slash command. A command of the window runs
+   * here; one of the main process (an extension's, a skill, an MCP prompt)
+   * is asked for its prompt, which is sent as the message. False when the
+   * chat has no such command: what was typed is then an ordinary message.
+   */
+  const runSlashCommand = async (
+    name: string,
+    args: string,
+  ): Promise<boolean> => {
+    const windowCommand = visibleIn(windowCommands, chatContext).find(
+      (command) => command.name === name,
+    );
+    if (windowCommand) {
+      setInput('');
+      try {
+        await windowCommand.run({
+          ...chatContext,
+          args,
+          setText: (text) => setInput(plainTextToEditorHtml(text)),
+          send: (text) => {
+            handleSendMessage(text);
+          },
+        });
+      } catch (error) {
+        toast.error(ipcErrorMessage(error, `/${name} failed.`));
+      }
+      return true;
+    }
+
+    if (!sessionId || !activeProvider) return false;
+    try {
+      const prompt = await resolveAiCommandPrompt(name, args, {
+        scope,
+        conversationId: sessionId,
+        projectPath: chatContext.projectPath,
+        connectionId: chatContext.connectionId,
+        notebookId: chatContext.notebookId,
+        pageId: chatContext.pageId,
+      });
+      if (prompt === null) return false;
+      const limitError = getUserMessageLimitError(
+        prompt,
+        contextBreakdown?.contextWindow ?? 32_000,
+      );
+      if (limitError) {
+        toast.error(limitError);
+        return true;
+      }
+      await handleSendAgentMessage(prompt);
+    } catch (error) {
+      toast.error(ipcErrorMessage(error, `/${name} failed.`));
+    }
+    return true;
+  };
+
   const handleSend = async () => {
+    if (isRunningCommand) return;
+    const command = disabledReason ? null : parseSlashCommand(plainText);
+    if (command) {
+      setIsRunningCommand(true);
+      try {
+        if (await runSlashCommand(command.name, command.args)) return;
+      } finally {
+        setIsRunningCommand(false);
+      }
+    }
     await handleSendMessage();
+  };
+
+  // Puts a command of the menu into the input, ready for its arguments.
+  const completeCommand = (command: SlashCommandItem) => {
+    setInput(plainTextToEditorHtml(`/${command.name} `));
+  };
+
+  // Enter on a command of the menu runs it without arguments.
+  const runMarkedCommand = async (command: SlashCommandItem) => {
+    setIsRunningCommand(true);
+    try {
+      // A command that is gone by now is left typed out.
+      if (!(await runSlashCommand(command.name, ''))) completeCommand(command);
+    } finally {
+      setIsRunningCommand(false);
+    }
+  };
+
+  // The keys of the open command menu; the caret stays in the input.
+  const handleEditorKeyDown = (event: KeyboardEvent): boolean => {
+    if (!commandMenuOpen || slashQuery === null) return false;
+    const count = commandItems.length;
+    switch (event.key) {
+      case 'ArrowDown':
+        setCommandMark({
+          query: slashQuery,
+          index: (activeCommandIndex + 1) % count,
+        });
+        return true;
+      case 'ArrowUp':
+        setCommandMark({
+          query: slashQuery,
+          index: (activeCommandIndex - 1 + count) % count,
+        });
+        return true;
+      case 'Tab':
+        completeCommand(commandItems[activeCommandIndex]);
+        return true;
+      case 'Enter':
+        if (event.shiftKey || isRunningCommand) return false;
+        runMarkedCommand(commandItems[activeCommandIndex]);
+        return true;
+      case 'Escape':
+        setCommandMenuClosedFor(input);
+        return true;
+      default:
+        return false;
+    }
   };
 
   const handleCancel = () => {
@@ -361,10 +564,48 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
     }
   };
 
+  const handleSelectAttachments = async () => {
+    if (!sessionId || isSelectingAttachments) return;
+    setAddMenuAnchor(null);
+    if (attachments.length >= MAX_CHAT_ATTACHMENTS_PER_MESSAGE) {
+      toast.error(
+        `Attach at most ${MAX_CHAT_ATTACHMENTS_PER_MESSAGE} files per message.`,
+      );
+      return;
+    }
+    setIsSelectingAttachments(true);
+    try {
+      const selected = await selectAttachments(
+        scope,
+        sessionId,
+        MAX_CHAT_ATTACHMENTS_PER_MESSAGE - attachments.length,
+      );
+      setAttachments((existing) =>
+        [
+          ...existing,
+          // A file picked again replaces its earlier copy.
+          ...selected,
+        ].filter(
+          (item, index, all) =>
+            all.findIndex(
+              (other) => other.metadata.path === item.metadata.path,
+            ) === index,
+        ),
+      );
+    } catch (error) {
+      toast.error(
+        ipcErrorMessage(error, 'Unable to attach the file. Please try again.'),
+      );
+    } finally {
+      setIsSelectingAttachments(false);
+    }
+  };
+
   // Release staged images when the session changes so prior-session
   // attachments are never sent in the new conversation.
   React.useEffect(() => {
     return () => {
+      setAttachments([]);
       // Capture the current snapshot before teardown.
       setImages((current) => {
         if (current.length > 0 && sessionId) {
@@ -430,6 +671,69 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
         </Box>
       )}
 
+      {attachments.length > 0 && (
+        <Box
+          sx={{
+            px: 1.5,
+            pt: 0.75,
+            display: 'flex',
+            gap: 0.5,
+            flexWrap: 'wrap',
+          }}
+        >
+          {attachments.map((attachment) => (
+            <Box
+              key={attachment.metadata.path}
+              title={`${attachment.metadata.path}\n${attachment.description}`}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.5,
+                maxWidth: 220,
+                pl: 0.75,
+                pr: 0.25,
+                py: 0.125,
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: 0.75,
+              }}
+            >
+              <AttachFileOutlinedIcon
+                sx={{ fontSize: 12, color: 'text.secondary' }}
+              />
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{ fontSize: 11, minWidth: 0 }}
+              >
+                {attachment.name}
+              </Typography>
+              <IconButton
+                size="small"
+                aria-label={`Remove ${attachment.name}`}
+                onClick={() =>
+                  setAttachments((existing) =>
+                    existing.filter((item) => item !== attachment),
+                  )
+                }
+                sx={{ p: 0.125 }}
+              >
+                <CloseIcon sx={{ fontSize: 12 }} />
+              </IconButton>
+            </Box>
+          ))}
+        </Box>
+      )}
+
+      <ChatCommandMenu
+        anchorEl={commandMenuOpen ? editorBoxRef.current : null}
+        commands={commandItems}
+        activeIndex={activeCommandIndex}
+        onActivate={(index) =>
+          setCommandMark({ query: slashQuery ?? '', index })
+        }
+        onPick={completeCommand}
+      />
       <Box
         sx={{
           px: 1,
@@ -441,6 +745,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
         }}
       >
         <Box
+          ref={editorBoxRef}
           sx={{
             flex: 1,
             minWidth: 0,
@@ -456,6 +761,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             placeholder={disabledReason ?? 'Type a message...'}
             disabled={inputDisabled}
             onSubmit={handleSend}
+            onKeyDown={handleEditorKeyDown}
           />
         </Box>
       </Box>
@@ -520,6 +826,20 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                 Upload image
               </Typography>
             </MenuItem>
+            {attachmentKinds.length > 0 && (
+              <MenuItem
+                onClick={handleSelectAttachments}
+                disabled={isSelectingAttachments}
+                sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
+              >
+                <AttachFileOutlinedIcon
+                  sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
+                />
+                <Typography variant="body2" sx={{ fontSize: 12 }}>
+                  Attach file
+                </Typography>
+              </MenuItem>
+            )}
             {supportsFileContext && (
               <MenuItem
                 onClick={() => {
@@ -632,14 +952,12 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
         >
           <Box
             component="img"
-            src={selectedIcon}
+            src={selectedIcon.src}
             sx={{
               width: 10,
               height: 10,
               filter:
-                isDarkMode &&
-                selectedProvider?.type !== 'gemini' &&
-                selectedProvider?.type !== 'lmstudio'
+                isDarkMode && selectedIcon.monochrome
                   ? 'brightness(0) invert(1) opacity(0.85)'
                   : undefined,
             }}
@@ -683,9 +1001,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             </MenuItem>
           ) : (
             providers.map((p: AIProvider) => {
-              const providerIcon =
-                aiProviderImages[p.type as keyof typeof aiProviderImages] ||
-                defaultIcon;
+              const providerIcon = aiProviderIconOf(providerKinds, p.type);
               const modelLabel = getProviderModel(p) || p.type;
               return (
                 <MenuItem
@@ -699,15 +1015,13 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                 >
                   <Box
                     component="img"
-                    src={providerIcon}
+                    src={providerIcon.src}
                     sx={{
                       width: 16,
                       height: 16,
                       mr: 1,
                       filter:
-                        isDarkMode &&
-                        p.type !== 'gemini' &&
-                        p.type !== 'lmstudio'
+                        isDarkMode && providerIcon.monochrome
                           ? 'brightness(0) invert(1) opacity(0.85)'
                           : undefined,
                     }}
@@ -818,6 +1132,21 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
 
         <Box sx={{ flex: 1 }} />
 
+        {/* What Studio and extensions put next to the Send button */}
+        {visibleIn(inputActions, chatContext).map((action) => (
+          <action.Component
+            key={action.id}
+            // eslint-disable-next-line react/jsx-props-no-spreading
+            {...chatContext}
+            text={plainText}
+            setText={(text) => setInput(plainTextToEditorHtml(text))}
+            send={(text) => {
+              handleSendMessage(text);
+            }}
+            disabled={inputDisabled || !sessionId}
+          />
+        ))}
+
         {isStreaming && (
           <span style={{ fontSize: 11, color: theme.palette.text.disabled }}>
             Generating…
@@ -866,7 +1195,10 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           const sendDisabled =
             isBlocked ||
             !sessionId ||
-            (!plainText.trim() && images.length === 0) ||
+            (!plainText.trim() &&
+              images.length === 0 &&
+              attachments.length === 0) ||
+            isRunningCommand ||
             !!messageLimitError ||
             !activeProvider ||
             activeContextManager.isResolvingContext;
@@ -875,7 +1207,11 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           else if (!activeProvider)
             tooltipTitle = 'Select an AI provider to send';
           else if (!sessionId) tooltipTitle = 'Open or create a chat session';
-          else if (!plainText.trim() && images.length === 0)
+          else if (
+            !plainText.trim() &&
+            images.length === 0 &&
+            attachments.length === 0
+          )
             tooltipTitle = 'Type a message or upload an image to enable send';
           else if (messageLimitError) tooltipTitle = messageLimitError;
           else if (activeContextManager.isResolvingContext)

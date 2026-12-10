@@ -8,6 +8,10 @@ import {
   screens,
   slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import {
+  chatScopes,
+  chatToolCallRenderers,
+} from '../../../src/renderer/components/chat/contributions/registry';
 import { STUDIO_SLOTS } from '../../../src/extensionApi/renderer';
 import type { SqlRendererExports } from '../../../src/extensionApi/sql';
 import { listTerminalPanels } from '../../../src/renderer/components/terminal/panels/registry';
@@ -21,6 +25,11 @@ import { sqlRenderer } from '../../../src/extensions/sql/renderer';
 import { sqlMain } from '../../../src/extensions/sql/main';
 import { createSqlAgent } from '../../../src/extensions/sql/main/sqlAgent';
 import { getScreenAgent } from '../../../src/main/services/ai/agents/screenAgents';
+import { listAiToolsets } from '../../../src/main/services/ai/agents/aiToolsets';
+import { getSqlEditorLink } from '../../../src/main/services/ai/tools/studio/sqlEditorLink';
+import { AgentQueryRunsService } from '../../../src/main/services/ai/agentQueryRuns.service';
+import AgentService from '../../../src/main/services/agent.service';
+import { registerSqlEditorBridge } from '../../../src/extensions/sql/renderer/editorBridge.service';
 
 // ESM-only packages somewhere below Studio's components; not under test.
 jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
@@ -35,6 +44,19 @@ jest.mock('../../../src/renderer/components/chat', () => ({
 // The agent itself is built from the AI SDK; not under test here.
 jest.mock('../../../src/extensions/sql/main/sqlAgent', () => ({
   createSqlAgent: jest.fn(async () => 'the sql agent'),
+}));
+// Nor are the tools of the open editor: only that Studio knows about them.
+jest.mock('../../../src/extensions/sql/main/monaco.tools', () => ({
+  createStudioMonacoTools: jest.fn(
+    (conversationId: number, defaults: { connectionId?: string }) => ({
+      studio_monaco_read: `read for conversation ${conversationId} on ${defaults.connectionId}`,
+    }),
+  ),
+}));
+// The running chats are Studio's; here only the window of one is asked for.
+jest.mock('../../../src/main/services/agent.service', () => ({
+  __esModule: true,
+  default: { getAgentContext: jest.fn() },
 }));
 // The saved queries are kept in Studio's JSON store.
 jest.mock('../../../src/main/database', () => ({
@@ -91,6 +113,17 @@ describe('SQL Editor extension', () => {
       order: 300,
     });
 
+    // How its assistant presents itself, and how the chat shows the tool
+    // that writes into the open editor.
+    expect(chatScopes.get('sql')).toMatchObject({
+      badge: { label: 'SQL' },
+      emptyState: { title: 'SQL Agent Ready' },
+    });
+    expect(chatScopes.get('sql')?.disabledReason).toBeUndefined();
+    expect(chatToolCallRenderers.get('sql.editor-update')?.tools).toEqual([
+      'studio_monaco_update',
+    ]);
+
     // Its own code reaches the main process through `api.ipc`, bound when
     // the extension is activated.
     const invoke = jest
@@ -105,6 +138,8 @@ describe('SQL Editor extension', () => {
     expect(navigationItems.get('sql')).toBeUndefined();
     expect(screens.get('sql')).toBeUndefined();
     expect(dashboardCards.get('sql-editor')).toBeUndefined();
+    expect(chatScopes.get('sql')).toBeUndefined();
+    expect(chatToolCallRenderers.get('sql.editor-update')).toBeUndefined();
   });
 
   it('takes the .sql files of a project, with the Data section and the SQL RESULTS tab, and gives them back', async () => {
@@ -158,6 +193,8 @@ describe('SQL Editor extension', () => {
     expect(
       (ipcMain.handle as jest.Mock).mock.calls.map(([channel]) => channel),
     ).toEqual([
+      // Where the editor pushes the outcome of a run, for the agents.
+      'sql:agent:query-run-result',
       'savedQueries:list',
       'savedQueries:create',
       'savedQueries:update',
@@ -165,6 +202,147 @@ describe('SQL Editor extension', () => {
     ]);
 
     await host.deactivateAll();
+  });
+
+  it('links the open editor of the chat window to the query tools of Studio, and takes the link back', async () => {
+    (ipcMain.handle as jest.Mock).mockClear();
+    const host = new ExtensionHostMain({ studioVersion: '1.7.8' });
+    host.registerBuiltin(sqlManifest, sqlMain);
+    await host.start();
+
+    const link = getSqlEditorLink();
+    expect(link).toBeDefined();
+
+    // The window of the chat is the one that is asked, over `api.bridge`.
+    const chatWindow = { send: jest.fn(), isDestroyed: () => false };
+    (AgentService.getAgentContext as jest.Mock).mockReturnValue({
+      event: { sender: chatWindow },
+    });
+    const answerWith = (data: unknown) => {
+      const [, request] = chatWindow.send.mock.calls.at(-1) as [string, any];
+      host.resolveBridgeResponse({
+        requestId: request.requestId,
+        success: true,
+        data,
+      });
+      return request;
+    };
+
+    const shown = link!.show({
+      conversationId: 7,
+      connectionId: 'c1',
+      sql: 'select 1',
+    });
+    expect(chatWindow.send).toHaveBeenCalledWith(
+      'extensions:bridge:request',
+      expect.objectContaining({
+        extensionId: 'rosetta.sql',
+        operation: 'editor',
+        payload: { op: 'show', connectionId: 'c1', args: { sql: 'select 1' } },
+      }),
+    );
+    answerWith({ open: true, data: { applied: true } });
+    await expect(shown).resolves.toBe(true);
+
+    // No editor open for the connection: the tool runs the SQL itself.
+    const ran = link!.run({
+      conversationId: 7,
+      connectionId: 'c2',
+      sql: 'select 1',
+    });
+    expect(answerWith({ open: false }).payload).toEqual({
+      op: 'run',
+      connectionId: 'c2',
+      args: { sql: 'select 1' },
+    });
+    await expect(ran).resolves.toBe(false);
+
+    const snapshot = {
+      status: 'empty',
+      columns: ['id'],
+      rows: [],
+      totalRowCount: 0,
+    };
+    const results = link!.results({ conversationId: 7, maxRows: 5 });
+    expect(answerWith({ open: true, data: snapshot }).payload).toEqual({
+      op: 'results',
+      args: { tabId: undefined, maxRows: 5 },
+    });
+    await expect(results).resolves.toEqual(snapshot);
+
+    // A chat without a window has no editor: nothing is asked.
+    chatWindow.send.mockClear();
+    (AgentService.getAgentContext as jest.Mock).mockReturnValue(null);
+    await expect(
+      link!.show({ conversationId: 8, connectionId: 'c1', sql: 'select 1' }),
+    ).resolves.toBe(false);
+    await expect(
+      link!.results({ conversationId: 8, maxRows: 5 }),
+    ).resolves.toBeUndefined();
+    expect(chatWindow.send).not.toHaveBeenCalled();
+
+    // What the editor pushes after a run is kept for the agent's result tool.
+    const store = jest
+      .spyOn(AgentQueryRunsService, 'storeRunResult')
+      .mockImplementation(() => undefined);
+    const pushHandler = (ipcMain.handle as jest.Mock).mock.calls.find(
+      ([channel]) => channel === 'sql:agent:query-run-result',
+    )?.[1];
+    await pushHandler({}, { snapshot, pushedAt: 42 });
+    expect(store).toHaveBeenCalledWith(snapshot, 42);
+    store.mockRestore();
+
+    await host.deactivateAll();
+    expect(getSqlEditorLink()).toBeUndefined();
+  });
+
+  it('answers for the editor that is open in its window, and says so when none is', async () => {
+    const host = new ExtensionHostRenderer();
+    host.registerBuiltin(sqlManifest, sqlRenderer);
+    await host.apply([description('active')]);
+
+    const invoke = jest
+      .spyOn(window.electron.ipcRenderer, 'invoke')
+      .mockResolvedValue(undefined as never);
+    const ask = async (payload: unknown) => {
+      invoke.mockClear();
+      await (host as any).answerBridge({
+        requestId: 'r1',
+        extensionId: 'rosetta.sql',
+        operation: 'editor',
+        payload,
+      });
+      return invoke.mock.calls.find(
+        ([channel]) => channel === 'extensions:bridge:response',
+      )?.[1];
+    };
+
+    // No editor mounted for the connection: answered at once.
+    expect(await ask({ op: 'read', connectionId: 'c1' })).toEqual({
+      requestId: 'r1',
+      success: true,
+      data: { open: false },
+    });
+
+    let content = 'select 1;';
+    const unregister = registerSqlEditorBridge('c1', {
+      getContent: () => content,
+      setContent: (next) => {
+        content = next;
+      },
+    });
+    expect(await ask({ op: 'read', connectionId: 'c1' })).toMatchObject({
+      success: true,
+      data: { open: true, data: { content: 'select 1;' } },
+    });
+    // The editor of another connection is not this one.
+    expect(await ask({ op: 'read', connectionId: 'c2' })).toMatchObject({
+      data: { open: false },
+    });
+    unregister();
+
+    await host.apply([description('disabled')]);
+    invoke.mockRestore();
   });
 
   it('provides the AI agent of the SQL Editor screen, and takes it back', async () => {
@@ -194,7 +372,21 @@ describe('SQL Editor extension', () => {
       toolMode: 'chat',
     });
 
+    // Its tools for the open editor, which any agent of Studio can be given.
+    const [toolset] = listAiToolsets();
+    expect(toolset.id).toBe('sql.editor');
+    expect(toolset.tools.map((info) => [info.name, info.readOnly])).toEqual([
+      ['studio_monaco_read', true],
+      ['studio_monaco_update', false],
+    ]);
+    expect(
+      await toolset.createTools({ conversationId: 7, connectionId: 'c1' }),
+    ).toEqual({
+      studio_monaco_read: 'read for conversation 7 on c1',
+    });
+
     await host.deactivateAll();
     expect(getScreenAgent('sql')).toBeUndefined();
+    expect(listAiToolsets()).toEqual([]);
   });
 });

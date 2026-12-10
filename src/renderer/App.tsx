@@ -25,7 +25,10 @@ import {
   Flows,
   Dashboard,
 } from './screens';
-import { SelectProjectLayout, AppShell } from './layouts';
+import { SelectProjectLayout } from './layouts';
+// Not through './layouts': the shell brings the chat window with it, and
+// that index is what every screen of an extension imports AppLayout from.
+import { AppShell } from './layouts/appLayout/AppShell';
 import {
   AppProvider,
   CloudRunProvider,

@@ -16,11 +16,6 @@ import { Close, MoreHoriz, Add as AddIcon, Tag } from '@mui/icons-material';
 import { useQueryClient } from 'react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import { ReactComponent as ProvidersIcon } from '../../assets/icons/lucide/bot.svg';
-import { ReactComponent as SettingsIcon } from '../../assets/icons/lucide/settings-2.svg';
-import { ReactComponent as MCPServersIcon } from '../../assets/icons/lucide/network.svg';
-import { ReactComponent as SkillsIcon } from '../../assets/icons/lucide/blocks.svg';
-import { ReactComponent as MemoriesIcon } from '../../assets/icons/lucide/brain-circuit.svg';
 import { useAppContext } from '../../hooks';
 import { useRefreshProjectFiles } from '../../hooks/useRefreshProjectFiles';
 import { useTabs } from '../../context/TabsProvider';
@@ -45,6 +40,7 @@ import { FilesChangedBlock } from './FilesChangedBlock';
 import { GradientBorder } from './GradientBorder';
 import { MemoryConsentDialog } from './MemoryConsentDialog';
 import { AIProviderSetupNotice } from './AIProviderSetupNotice';
+import { ChatSidePanelButtons, ChatSidePanelPane } from './ChatSidePanels';
 import { getAIProviderSetupState } from './aiPanelSetup';
 import type { ContextUsageBreakdown } from './ContextUsageRing';
 
@@ -64,30 +60,48 @@ import {
   restoreFileMutation,
 } from '../../services/agent.service';
 import { PROJECT_AGENT_CONTEXT_FILE } from '../../../shared/agentMemoryConstants';
-import { CHAT_IMAGE_TOKEN_ESTIMATE } from '../../../types/chatAttachments';
 import {
-  collectSuccessfulPipelineMutations,
-  isSuccessfulGenericFileWrite,
+  CHAT_IMAGE_TOKEN_ESTIMATE,
+  attachmentTextForModel,
+  isChatTextAttachment,
+} from '../../../types/chatAttachments';
+import {
+  collectChangedFiles,
   partitionDiscardResults,
-  resolveProjectFileMutationPath,
-  type PipelineChangedFile,
-} from './pipelineToolResults';
+} from './toolFileChanges';
+import {
+  ChatContextProvider,
+  aiSettingsPath,
+  useChatHeaderActions,
+  useChatHeaderMenuItems,
+  useChatScope,
+  useChatSidePanels,
+  useChatToolCallRenderers,
+  visibleIn,
+  type ChatContext,
+} from './contributions';
 
 export interface ChatWindowProps {
-  screenKey?: 'project' | 'sql' | 'notebooks' | 'analytics';
+  /**
+   * The kind of chat: `project` (the default), or the scope of the screen
+   * that mounts it (`sql`, `notebooks`, `analytics`, one an extension added).
+   */
+  scope?: string;
   connectionId?: string;
   notebookId?: string;
   pageId?: string;
   projectId?: number | null;
   onClose?: () => void;
+  /**
+   * `panel` (the default) is the chat docked next to a screen. `workspace`
+   * is the chat as the whole window: one conversation that is never closed
+   * or switched, in a centered column, with the side panels next to it.
+   */
+  variant?: 'panel' | 'workspace';
 }
 
-const SCREEN_BADGE: Record<string, { label: string; color: string }> = {
-  sql: { label: 'SQL', color: '#1976d2' },
-  notebooks: { label: 'NOTEBOOKS', color: '#7b1fa2' },
-  project: { label: 'PROJECT', color: 'primary.main' },
-  analytics: { label: 'ANALYTICS', color: '#e65100' },
-};
+/** The widest the conversation of the full-window chat gets, in pixels. */
+const WORKSPACE_COLUMN_WIDTH = 920;
 
 const estimateTokens = (input: unknown): number => {
   if (input == null) return 0;
@@ -98,7 +112,11 @@ const estimateTokens = (input: unknown): number => {
 const estimateMessagesTokens = (
   messages: Array<{
     content: unknown;
-    contextItems?: Array<{ content?: string | null }>;
+    contextItems?: Array<{
+      type?: string;
+      name?: string;
+      content?: string | null;
+    }>;
     imageAttachments?: unknown[];
     toolCalls?: Array<{
       toolInput?: unknown;
@@ -113,7 +131,17 @@ const estimateMessagesTokens = (
 
     if (msg.contextItems?.length) {
       tokens += msg.contextItems.reduce(
-        (ctxSum, ctx) => ctxSum + estimateTokens(ctx.content ?? ''),
+        (ctxSum, ctx) =>
+          ctxSum +
+          estimateTokens(
+            // Of a file attached as text only the start is in the chat.
+            isChatTextAttachment(ctx)
+              ? attachmentTextForModel({
+                  name: ctx.name ?? '',
+                  content: ctx.content,
+                })
+              : (ctx.content ?? ''),
+          ),
         0,
       );
     }
@@ -135,13 +163,15 @@ const projectMemoryEnabledKey = (projectId: number | string) =>
   `project-memory-enabled:${projectId}`;
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
-  screenKey = 'project',
+  scope = 'project',
   connectionId,
   notebookId,
   pageId,
   projectId: propProjectId,
   onClose,
+  variant = 'panel',
 }) => {
+  const isWorkspace = variant === 'workspace';
   const { setIsChatOpen } = useAppContext();
   const { openFile, closeTabByPath: closeFile } = useTabs();
   const refreshFileTree = useRefreshProjectFiles();
@@ -153,8 +183,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const navigate = useNavigate();
   const sessionScopeKey = React.useMemo(
     () =>
-      `${screenKey}|${projectId ?? 'none'}|${connectionId ?? 'none'}|${notebookId ?? 'none'}|${pageId ?? 'none'}`,
-    [screenKey, projectId, connectionId, notebookId, pageId],
+      `${scope}|${projectId ?? 'none'}|${connectionId ?? 'none'}|${notebookId ?? 'none'}|${pageId ?? 'none'}`,
+    [scope, projectId, connectionId, notebookId, pageId],
   );
   const [selectedSessionId, setSelectedSessionId] = React.useState<number>();
   const previousScopeKeyRef = React.useRef<string | null>(null);
@@ -179,13 +209,66 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   // Tool mode — drives which tools are available in the backend
   const { currentMode } = useToolMode(selectedSessionId);
 
+  // What this chat is about, for everything Studio and extensions add to it.
+  const chatContext = React.useMemo<ChatContext>(
+    () => ({
+      scope,
+      conversationId: selectedSessionId,
+      projectId,
+      projectPath: project?.path,
+      connectionId,
+      notebookId,
+      pageId,
+      toolMode: currentMode,
+      isStreaming: streamState.isStreaming,
+    }),
+    [
+      scope,
+      selectedSessionId,
+      projectId,
+      project?.path,
+      connectionId,
+      notebookId,
+      pageId,
+      currentMode,
+      streamState.isStreaming,
+    ],
+  );
+  // How the chat of this scope presents itself, from whoever owns the scope.
+  const chatScope = useChatScope(scope);
+  const headerActions = useChatHeaderActions();
+  const headerMenuItems = useChatHeaderMenuItems();
+  const toolCallRenderers = useChatToolCallRenderers();
+  // The panels next to the conversation; only the full-window chat has
+  // the room for them.
+  const allSidePanels = useChatSidePanels();
+  const sidePanels = React.useMemo(
+    () => (isWorkspace ? visibleIn(allSidePanels, chatContext) : []),
+    [isWorkspace, allSidePanels, chatContext],
+  );
+  const [openSidePanelId, setOpenSidePanelId] = React.useState<string | null>(
+    null,
+  );
+  const openSidePanel = sidePanels.find(
+    (panel) => panel.id === openSidePanelId,
+  );
+  // The conversation and the input of the full-window chat stay in a
+  // column of readable width.
+  const columnSx = isWorkspace
+    ? {
+        width: '100%',
+        maxWidth: WORKSPACE_COLUMN_WIDTH,
+        alignSelf: 'center',
+      }
+    : null;
+
   // Load canonical project-specific AI context on the project screen only.
   const projectAgentContextPath =
-    screenKey === 'project' && project?.path
+    scope === 'project' && project?.path
       ? nodePath.join(project.path, PROJECT_AGENT_CONTEXT_FILE)
       : undefined;
   const projectMemoryEnabled =
-    screenKey === 'project' && projectId !== undefined && projectId !== null
+    scope === 'project' && projectId !== undefined && projectId !== null
       ? localStorage.getItem(projectMemoryEnabledKey(projectId)) !== 'false'
       : false;
   const projectContextDismissKey =
@@ -227,7 +310,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         [],
         undefined,
         currentMode,
-        screenKey,
+        scope,
         connectionId,
         notebookId,
         pageId,
@@ -290,7 +373,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             requestedModel: activeProviderModel,
             projectPath: project?.path,
             toolMode: currentMode,
-            screenKey,
+            scope,
             connectionId,
             notebookId,
             pageId,
@@ -301,7 +384,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       activeProviderModel,
       project?.path,
       currentMode,
-      screenKey,
+      scope,
       connectionId,
       notebookId,
       pageId,
@@ -347,7 +430,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const historyTokens = estimateMessagesTokens(
       estimatedMessages as Array<{
         content: unknown;
-        contextItems?: Array<{ content?: string | null }>;
+        contextItems?: Array<{
+          type?: string;
+          name?: string;
+          content?: string | null;
+        }>;
         imageAttachments?: unknown[];
         toolCalls?: Array<{
           toolInput?: unknown;
@@ -407,48 +494,30 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const contextManager = useContextManager();
 
   const screenBadge = React.useMemo(() => {
-    if (screenKey === 'project') return null;
-    const badge = SCREEN_BADGE[screenKey] ?? SCREEN_BADGE.project;
-    const hasProject = !!projectId;
+    if (!chatScope?.badge) return null;
+    return {
+      label: chatScope.badge.label,
+      color: chatScope.badge.color,
+      tooltip: chatScope.badge.tooltip(chatContext),
+    };
+  }, [chatScope, chatContext]);
 
-    let tooltipText = '';
-    if (screenKey === 'sql') {
-      tooltipText = hasProject
-        ? 'SQL Editor — connection tools + dbt project tools active'
-        : 'SQL Editor — connection tools only (no dbt project linked)';
-    } else {
-      tooltipText = hasProject
-        ? 'Notebooks — notebook + connection + dbt project tools active'
-        : 'Notebooks — notebook + connection tools (no dbt project linked)';
-    }
-
-    return { label: badge.label, color: badge.color, tooltip: tooltipText };
-  }, [screenKey, projectId]);
-
-  const disabledReason = React.useMemo(() => {
-    if (screenKey === 'analytics') {
-      if (!connectionId) return 'Select a connection to start AI Agent';
-      if (!pageId) return 'Select an analytics page to start AI Agent';
-      return null;
-    }
-    if (screenKey !== 'notebooks') return null;
-    if (!connectionId) return 'Select a connection to start AI Agent';
-    if (!notebookId) return 'Select a notebook to start AI Agent';
-    return null;
-  }, [screenKey, connectionId, notebookId, pageId]);
+  const disabledReason = React.useMemo(
+    () => chatScope?.disabledReason?.(chatContext) ?? null,
+    [chatScope, chatContext],
+  );
 
   const canUseChatScope = React.useMemo(() => {
-    if (screenKey === 'notebooks' || screenKey === 'analytics') {
-      return !disabledReason;
-    }
+    // A scope that says when it is unusable is usable the rest of the time.
+    if (chatScope?.disabledReason) return !disabledReason;
 
     return Boolean(projectId || connectionId || notebookId || pageId);
-  }, [screenKey, disabledReason, projectId, connectionId, notebookId, pageId]);
+  }, [chatScope, disabledReason, projectId, connectionId, notebookId, pageId]);
 
   const { data: sessions = [], isLoading } = useGetChatSessions(
     {
       projectId: projectId ?? undefined,
-      screenKey,
+      scope,
       connectionId: connectionId ?? null,
       notebookId: notebookId ?? null,
       pageId: pageId ?? null,
@@ -542,7 +611,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       createSession({
         title: 'New Chat',
         projectId: projectId ?? undefined,
-        screenKey,
+        scope,
         connectionId,
         notebookId,
         pageId,
@@ -555,7 +624,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     connectionId,
     notebookId,
     pageId,
-    screenKey,
+    scope,
     canUseChatScope,
     sessionScopeKey,
     createSession,
@@ -575,7 +644,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       createSession({
         title,
         projectId: projectId ?? undefined,
-        screenKey,
+        scope,
         connectionId,
         notebookId,
         pageId,
@@ -606,7 +675,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const navigateToAISettings = (tab: string) => {
     handleMenuClose();
-    navigate(`/app/settings/ai-providers?tab=${encodeURIComponent(tab)}`);
+    navigate(aiSettingsPath(tab));
   };
 
   const [dismissedRunKey, setDismissedRunKey] = React.useState<string | null>(
@@ -638,7 +707,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       e.dataTransfer.types.includes('text/plain');
 
     // Handle any drag with file paths (Monaco tabs or tree files)
-    if (hasFilePath && screenKey === 'project') {
+    if (hasFilePath && scope === 'project') {
       e.preventDefault();
       e.stopPropagation();
       setIsDragOver(true);
@@ -659,7 +728,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         e.dataTransfer.types.includes('text/plain');
 
       // Handle any drop with file paths (Monaco tabs or tree files)
-      if (hasFilePath && screenKey === 'project') {
+      if (hasFilePath && scope === 'project') {
         e.preventDefault();
         e.stopPropagation();
         setIsDragOver(false);
@@ -704,60 +773,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       return [];
     }
 
-    // Use a Map to keep only the latest update per file
-    const fileMap = new Map<string, PipelineChangedFile>();
-
-    streamState.steps.forEach((step) => {
-      step.toolCalls.forEach((tc) => {
-        if (isSuccessfulGenericFileWrite(tc.toolName, tc.status, tc.result)) {
-          const result = tc.result as any;
-          const candidatePath =
-            (tc.args as any)?.filePath || (tc.args as any)?.path;
-          const path = project?.path
-            ? resolveProjectFileMutationPath(project.path, candidatePath)
-            : null;
-          if (path) {
-            const previous = fileMap.get(path);
-            let discard = previous?.discard;
-            if (!discard && result.created === true) {
-              discard = { action: 'delete' };
-            } else if (
-              !discard &&
-              result.created === false &&
-              typeof result.mutationId === 'string'
-            ) {
-              discard = {
-                action: 'rollback',
-                mutationId: result.mutationId,
-              };
-            }
-            if (!discard) return;
-            fileMap.set(path, {
-              path,
-              added: result?.linesAdded ?? 0,
-              removed: result?.linesRemoved ?? 0,
-              discard,
-            });
-          }
-        }
-      });
-    });
-
-    if (project?.path) {
-      collectSuccessfulPipelineMutations(
-        project.path,
-        streamState.steps.flatMap((step) => step.toolCalls),
-      ).forEach((file) => fileMap.set(file.path, file));
-    }
+    // The files the run's tool calls changed, as the renderer of each tool
+    // reports them; one entry per file.
+    const files = project?.path
+      ? collectChangedFiles(
+          toolCallRenderers,
+          project.path,
+          streamState.steps.flatMap((step) => step.toolCalls),
+        )
+      : [];
 
     const completedPaths =
       completedDiscard?.runKey === currentRunKey
         ? new Set(completedDiscard.paths)
         : null;
-    return Array.from(fileMap.values()).filter(
-      (file) => !completedPaths?.has(file.path),
-    );
+    return files.filter((file) => !completedPaths?.has(file.path));
   }, [
+    toolCallRenderers,
     streamState.steps,
     streamState.isStreaming,
     selectedSessionId,
@@ -843,12 +875,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           lastUsage={lastUsage}
           streamState={streamState}
           isAgentRunning={streamState.isStreaming}
-          screenKey={screenKey}
+          scope={scope}
           onConfirmTerminal={confirmTerminal}
           onClearError={clearError}
           onOpenFile={handleOpenFile}
           projectMemoryPrompt={
-            screenKey === 'project' &&
+            scope === 'project' &&
             projectMemoryEnabled &&
             projectAgentContextExists === false &&
             !isDismissed
@@ -963,340 +995,364 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   return (
-    <Paper
-      elevation={1}
-      sx={{
-        height: '100%',
-        minHeight: 0, // allow children to shrink and scroll
-        display: 'flex',
-        flexDirection: 'column',
-        borderRadius: 0,
-        borderLeft: '1px solid',
-        borderColor: isDragOver ? 'primary.main' : 'divider',
-        borderWidth: isDragOver ? '2px' : '1px',
-        overflow: 'hidden',
-        position: 'relative',
-        transition: 'border-color 0.2s, border-width 0.2s',
-      }}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-    >
-      {/* Drag overlay indicator */}
-      {isDragOver && (
-        <Box
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 1000,
-            bgcolor: 'rgba(25, 118, 210, 0.08)',
-            border: '2px dashed',
-            borderColor: 'primary.main',
-            borderRadius: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-          }}
-        >
-          <Box
-            sx={{
-              bgcolor: 'background.paper',
-              px: 3,
-              py: 1.5,
-              borderRadius: 1,
-              boxShadow: 3,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-            }}
-          >
-            <AddIcon sx={{ color: 'primary.main', fontSize: 20 }} />
-            <Typography variant="body2" color="primary.main" fontWeight={500}>
-              Drop to add to context
-            </Typography>
-          </Box>
-        </Box>
-      )}
-
-      {/* Chat Header with Session Management */}
-      <Box
+    <ChatContextProvider value={chatContext}>
+      <Paper
+        elevation={1}
         sx={{
-          px: 1,
-          pyb: 0.5,
-          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+          height: '100%',
+          minHeight: 0, // allow children to shrink and scroll
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 0.5,
-          minHeight: 32,
-          minWidth: 0,
+          flexDirection: 'column',
+          borderRadius: 0,
+          borderLeft: isWorkspace ? 'none' : '1px solid',
+          borderColor: isDragOver ? 'primary.main' : 'divider',
+          borderWidth: isDragOver ? '2px' : '1px',
           overflow: 'hidden',
           position: 'relative',
-          zIndex: 1,
+          transition: 'border-color 0.2s, border-width 0.2s',
         }}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
       >
-        {/* Left side: active session title */}
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 0.75,
-            flex: 1,
-            minWidth: 0,
-            overflow: 'hidden',
-          }}
-        >
-          {selectedSessionId &&
-            sessions.length > 0 &&
-            (() => {
-              const activeSession = sessions.find(
-                (s) => (s.id as unknown as number) === selectedSessionId,
-              );
-              return activeSession ? (
-                <>
-                  <Tag
-                    sx={{
-                      fontSize: '0.75rem',
-                      color: 'text.secondary',
-                      ml: 0.5,
-                    }}
-                  />
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontSize: '0.75rem',
-                      fontWeight: 400,
-                      color: 'text.secondary',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      minWidth: 0,
-                      lineHeight: 1,
-                    }}
-                  >
-                    {activeSession.title}
-                  </Typography>
-                </>
-              ) : null;
-            })()}
-        </Box>
-
-        {/* Screen Context Badge */}
-        {screenBadge && (
-          <Tooltip title={screenBadge.tooltip} arrow>
-            <Box
-              id={`ai-chat-screen-badge-${screenKey}`}
-              sx={{
-                flexShrink: 0,
-                fontSize: '0.5rem',
-                fontWeight: 700,
-                lineHeight: 1,
-                px: 0.75,
-                py: 0.25,
-                borderRadius: '4px',
-                bgcolor: screenBadge.color,
-                color: '#fff',
-                letterSpacing: '0.05em',
-                textTransform: 'uppercase',
-                cursor: 'help',
-              }}
-            >
-              {screenBadge.label}
-            </Box>
-          </Tooltip>
-        )}
-
-        {/* Right side controls - Session Management + Close */}
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 0.25,
-            flexShrink: 0,
-          }}
-        >
-          <NewChatButton
-            onCreate={handleCreateNewSession}
-            disabled={!canUseChatScope || isLoading}
-            loading={isCreating}
-          />
-
-          <SessionHistoryButton
-            sessions={sessions}
-            selectedId={selectedSessionId}
-            onSelect={handleSessionSelect}
-            onDelete={handleSessionDelete}
-            onRename={handleSessionRename}
-            disabled={!canUseChatScope || isLoading}
-          />
-
-          <Tooltip title="More options">
-            <IconButton
-              size="small"
-              onClick={handleMenuOpen}
-              sx={{ width: 24, height: 24, padding: 0.25 }}
-            >
-              <MoreHoriz sx={{ fontSize: '0.875rem' }} />
-            </IconButton>
-          </Tooltip>
-
-          <Menu
-            anchorEl={menuAnchor}
-            open={Boolean(menuAnchor)}
-            onClose={handleMenuClose}
-            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-            transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-            slotProps={{
-              paper: {
-                sx: {
-                  minWidth: 190,
-                  py: 0.5,
-                  borderRadius: 1.5,
-                  border: 1,
-                  borderColor: 'divider',
-                  boxShadow: 6,
-                },
-              },
+        {/* Drag overlay indicator */}
+        {isDragOver && (
+          <Box
+            sx={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 1000,
+              bgcolor: 'rgba(25, 118, 210, 0.08)',
+              border: '2px dashed',
+              borderColor: 'primary.main',
+              borderRadius: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none',
             }}
           >
-            {(
-              [
-                {
-                  label: 'AI Providers',
-                  tab: 'Providers',
-                  icon: <ProvidersIcon />,
-                },
-                {
-                  label: 'AI Settings',
-                  tab: 'Settings',
-                  icon: <SettingsIcon />,
-                },
-                {
-                  label: 'MCP Servers',
-                  tab: 'MCP Servers',
-                  icon: <MCPServersIcon />,
-                },
-                { label: 'Skills', tab: 'Skills', icon: <SkillsIcon /> },
-              ] as const
-            ).map(({ label, tab, icon }) => (
-              <MenuItem
-                key={tab}
-                onClick={() => navigateToAISettings(tab)}
-                dense
+            <Box
+              sx={{
+                bgcolor: 'background.paper',
+                px: 3,
+                py: 1.5,
+                borderRadius: 1,
+                boxShadow: 3,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+              }}
+            >
+              <AddIcon sx={{ color: 'primary.main', fontSize: 20 }} />
+              <Typography variant="body2" color="primary.main" fontWeight={500}>
+                Drop to add to context
+              </Typography>
+            </Box>
+          </Box>
+        )}
+
+        {/* Chat Header with Session Management */}
+        <Box
+          sx={{
+            px: 1,
+            pyb: 0.5,
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 0.5,
+            minHeight: 32,
+            minWidth: 0,
+            overflow: 'hidden',
+            position: 'relative',
+            zIndex: 1,
+          }}
+        >
+          {/* Left side: active session title */}
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.75,
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+            }}
+          >
+            {!isWorkspace &&
+              selectedSessionId &&
+              sessions.length > 0 &&
+              (() => {
+                const activeSession = sessions.find(
+                  (s) => (s.id as unknown as number) === selectedSessionId,
+                );
+                return activeSession ? (
+                  <>
+                    <Tag
+                      sx={{
+                        fontSize: '0.75rem',
+                        color: 'text.secondary',
+                        ml: 0.5,
+                      }}
+                    />
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontSize: '0.75rem',
+                        fontWeight: 400,
+                        color: 'text.secondary',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        minWidth: 0,
+                        lineHeight: 1,
+                      }}
+                    >
+                      {activeSession.title}
+                    </Typography>
+                  </>
+                ) : null;
+              })()}
+          </Box>
+
+          {/* Screen Context Badge */}
+          {screenBadge && (
+            <Tooltip title={screenBadge.tooltip} arrow>
+              <Box
+                id={`ai-chat-screen-badge-${scope}`}
                 sx={{
-                  minHeight: 34,
-                  px: 1.25,
-                  borderRadius: 0.75,
-                  mx: 0.5,
+                  flexShrink: 0,
+                  fontSize: '0.5rem',
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  px: 0.75,
+                  py: 0.25,
+                  borderRadius: '4px',
+                  bgcolor: screenBadge.color,
+                  color: '#fff',
+                  letterSpacing: '0.05em',
+                  textTransform: 'uppercase',
+                  cursor: 'help',
                 }}
               >
-                <ListItemIcon
+                {screenBadge.label}
+              </Box>
+            </Tooltip>
+          )}
+
+          {/* Right side controls - Session Management + Close */}
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.25,
+              flexShrink: 0,
+            }}
+          >
+            {visibleIn(headerActions, chatContext).map((action) => (
+              // eslint-disable-next-line react/jsx-props-no-spreading
+              <action.Component key={action.id} {...chatContext} />
+            ))}
+
+            <ChatSidePanelButtons
+              panels={sidePanels}
+              openId={openSidePanel?.id ?? null}
+              onToggle={(id) =>
+                setOpenSidePanelId((open) => (open === id ? null : id))
+              }
+            />
+
+            {/* The full-window chat is one conversation: nothing to start
+                or to switch to. */}
+            {!isWorkspace && (
+              <>
+                <NewChatButton
+                  onCreate={handleCreateNewSession}
+                  disabled={!canUseChatScope || isLoading}
+                  loading={isCreating}
+                />
+
+                <SessionHistoryButton
+                  sessions={sessions}
+                  selectedId={selectedSessionId}
+                  onSelect={handleSessionSelect}
+                  onDelete={handleSessionDelete}
+                  onRename={handleSessionRename}
+                  disabled={!canUseChatScope || isLoading}
+                />
+              </>
+            )}
+
+            <Tooltip title="More options">
+              <IconButton
+                size="small"
+                onClick={handleMenuOpen}
+                sx={{ width: 24, height: 24, padding: 0.25 }}
+              >
+                <MoreHoriz sx={{ fontSize: '0.875rem' }} />
+              </IconButton>
+            </Tooltip>
+
+            <Menu
+              anchorEl={menuAnchor}
+              open={Boolean(menuAnchor)}
+              onClose={handleMenuClose}
+              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+              slotProps={{
+                paper: {
+                  sx: {
+                    minWidth: 190,
+                    py: 0.5,
+                    borderRadius: 1.5,
+                    border: 1,
+                    borderColor: 'divider',
+                    boxShadow: 6,
+                  },
+                },
+              }}
+            >
+              {visibleIn(headerMenuItems, chatContext).flatMap((item) => [
+                item.dividerBefore ? (
+                  <Divider key={`${item.id}-divider`} sx={{ my: 0.5 }} />
+                ) : null,
+                <MenuItem
+                  key={item.id}
+                  onClick={() => {
+                    handleMenuClose();
+                    item.onSelect({ ...chatContext, navigate });
+                  }}
+                  dense
                   sx={{
-                    minWidth: 30,
-                    color: 'text.secondary',
-                    '& svg': { width: 17, height: 17 },
+                    minHeight: 34,
+                    px: 1.25,
+                    borderRadius: 0.75,
+                    mx: 0.5,
                   }}
                 >
-                  {icon}
-                </ListItemIcon>
-                <ListItemText
-                  primary={label}
-                  primaryTypographyProps={{ fontSize: '0.8rem' }}
-                />
-              </MenuItem>
-            ))}
-            <Divider sx={{ my: 0.5 }} />
-            <MenuItem
-              onClick={() => navigateToAISettings('Agent Memory')}
-              dense
-              sx={{
-                minHeight: 34,
-                px: 1.25,
-                borderRadius: 0.75,
-                mx: 0.5,
-              }}
-            >
-              <ListItemIcon
-                sx={{
-                  minWidth: 30,
-                  color: 'text.secondary',
-                  '& svg': { width: 17, height: 17 },
-                }}
-              >
-                <MemoriesIcon />
-              </ListItemIcon>
-              <ListItemText
-                primary="Edit Memories"
-                primaryTypographyProps={{ fontSize: '0.8rem' }}
-              />
-            </MenuItem>
-          </Menu>
+                  <ListItemIcon
+                    sx={{
+                      minWidth: 30,
+                      color: 'text.secondary',
+                      '& svg': { width: 17, height: 17 },
+                    }}
+                  >
+                    <item.icon />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={item.label}
+                    primaryTypographyProps={{ fontSize: '0.8rem' }}
+                  />
+                </MenuItem>,
+              ])}
+            </Menu>
 
-          <Tooltip title="Close">
-            <IconButton
-              size="small"
-              onClick={() => {
-                if (onClose) onClose();
-                else setIsChatOpen?.(false);
-              }}
-              sx={{
-                width: 24,
-                height: 24,
-                padding: 0.25,
-              }}
-            >
-              <Close sx={{ fontSize: '0.875rem' }} />
-            </IconButton>
-          </Tooltip>
+            {!isWorkspace && (
+              <Tooltip title="Close">
+                <IconButton
+                  size="small"
+                  onClick={() => {
+                    if (onClose) onClose();
+                    else setIsChatOpen?.(false);
+                  }}
+                  sx={{
+                    width: 24,
+                    height: 24,
+                    padding: 0.25,
+                  }}
+                >
+                  <Close sx={{ fontSize: '0.875rem' }} />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
         </Box>
-      </Box>
 
-      {/* Messages Area */}
-      <Box
-        sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
-      >
-        {renderMessages()}
-      </Box>
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          <Box
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {/* Messages Area */}
+            <Box
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                ...columnSx,
+              }}
+            >
+              {renderMessages()}
+            </Box>
 
-      {/* Input Area */}
-      <Box sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
-        <GradientBorder loading={streamState.isStreaming}>
-          <ChatInputBox
-            sessionId={selectedSessionId}
-            screenKey={screenKey}
-            contextManager={contextManager}
-            isStreaming={streamState.isStreaming}
-            disabledReason={disabledReason}
-            onStartStream={(
-              content,
-              contextItems,
-              toolMode,
-              imageAttachmentIds,
-              imageAttachments,
-            ) =>
-              // toolMode is now forwarded from ChatInputBox (owns the toggle state)
-              startStream(
-                content,
-                contextItems,
-                undefined,
-                toolMode ?? currentMode,
-                screenKey,
-                connectionId,
-                notebookId,
-                pageId,
-                projectMemoryEnabled,
-                imageAttachmentIds,
-                imageAttachments,
-              )
-            }
-            onCancelStream={cancelStream}
-            contextBreakdown={contextBreakdown}
-          />
-        </GradientBorder>
-      </Box>
+            {/* Input Area */}
+            <Box
+              sx={
+                isWorkspace
+                  ? {
+                      ...columnSx,
+                      mb: 2,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      borderRadius: 1,
+                      overflow: 'hidden',
+                    }
+                  : { borderTop: '1px solid', borderColor: 'divider' }
+              }
+            >
+              <GradientBorder loading={streamState.isStreaming}>
+                <ChatInputBox
+                  sessionId={selectedSessionId}
+                  scope={scope}
+                  contextManager={contextManager}
+                  isStreaming={streamState.isStreaming}
+                  disabledReason={disabledReason}
+                  onStartStream={(
+                    content,
+                    contextItems,
+                    toolMode,
+                    imageAttachmentIds,
+                    imageAttachments,
+                  ) =>
+                    // toolMode is now forwarded from ChatInputBox (owns the toggle state)
+                    startStream(
+                      content,
+                      contextItems,
+                      undefined,
+                      toolMode ?? currentMode,
+                      scope,
+                      connectionId,
+                      notebookId,
+                      pageId,
+                      projectMemoryEnabled,
+                      imageAttachmentIds,
+                      imageAttachments,
+                    )
+                  }
+                  onCancelStream={cancelStream}
+                  contextBreakdown={contextBreakdown}
+                />
+              </GradientBorder>
+            </Box>
+          </Box>
+          {openSidePanel && (
+            <ChatSidePanelPane
+              panel={openSidePanel}
+              context={chatContext}
+              onClose={() => setOpenSidePanelId(null)}
+            />
+          )}
+        </Box>
 
-      <MemoryConsentDialog providerSetupState={providerSetupState} />
-    </Paper>
+        <MemoryConsentDialog providerSetupState={providerSetupState} />
+      </Paper>
+    </ChatContextProvider>
   );
 };

@@ -21,7 +21,7 @@ import type {
 
 export interface GetSessionsFilter {
   projectId?: number;
-  screenKey?: string;
+  scope?: string;
   connectionId?: string | null;
   notebookId?: string | null;
   pageId?: string | null;
@@ -97,7 +97,7 @@ export const useCreateChatSession = (
     {
       title: string;
       projectId?: number;
-      screenKey?: string;
+      scope?: string;
       connectionId?: string;
       notebookId?: string;
       pageId?: string;
@@ -109,7 +109,7 @@ export const useCreateChatSession = (
   {
     title: string;
     projectId?: number;
-    screenKey?: string;
+    scope?: string;
     connectionId?: string;
     notebookId?: string;
     pageId?: string;
@@ -123,7 +123,7 @@ export const useCreateChatSession = (
     mutationFn: async ({
       title,
       projectId,
-      screenKey,
+      scope,
       connectionId,
       notebookId,
       pageId,
@@ -131,7 +131,7 @@ export const useCreateChatSession = (
       return chatService.createSession(
         title,
         projectId,
-        screenKey,
+        scope,
         connectionId,
         notebookId,
         pageId,

@@ -111,9 +111,9 @@ import {
   PROJECT_AGENT_CONTEXT_FILE,
 } from '../../../shared/agentMemoryConstants';
 import {
-  aiProviderImages,
-  defaultIcon,
-} from '../../../../assets/connectionIcons';
+  aiProviderIconOf,
+  useAiProviderUis,
+} from '../ai/providers/aiProviderUi';
 import {
   getSecondBrainOperationTitle,
   getSecondBrainProgressMessage,
@@ -811,17 +811,16 @@ export const SecondBrainTab: React.FC = () => {
     providerSelectionError ||
     (providersError as Error | null)?.message ||
     (activeProviderError as Error | null)?.message;
+  const providerKinds = useAiProviderUis();
   const getProviderIcon = (providerType: string) =>
-    aiProviderImages[providerType as keyof typeof aiProviderImages] ??
-    defaultIcon;
+    aiProviderIconOf(providerKinds, providerType).src;
   const providerIconSx = (providerType?: string) => ({
     width: 18,
     height: 18,
     flexShrink: 0,
     filter:
       theme.palette.mode === 'dark' &&
-      providerType !== 'gemini' &&
-      providerType !== 'lmstudio'
+      aiProviderIconOf(providerKinds, providerType).monochrome
         ? 'brightness(0) invert(1) opacity(0.85)'
         : undefined,
   });

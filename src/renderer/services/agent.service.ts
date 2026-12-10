@@ -28,7 +28,7 @@ export interface AgentRunRequest {
   requestedModel?: string;
   projectPath?: string;
   toolMode?: 'chat' | 'agent';
-  screenKey?: 'project' | 'sql' | 'notebooks' | 'analytics';
+  scope?: string;
   connectionId?: string;
   notebookId?: string;
   pageId?: string;
@@ -53,7 +53,10 @@ export interface AgentContextOverhead {
 export interface AgentTool {
   name: string;
   description: string;
+  /** Where it is from: `files`, `project`, or the id of a toolset. */
   category: string;
+  /** A tool that only reads. */
+  readOnly: boolean;
 }
 
 /**

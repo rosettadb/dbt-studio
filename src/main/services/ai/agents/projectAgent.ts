@@ -1,5 +1,4 @@
-import { ToolLoopAgent, stepCountIs, tool } from 'ai';
-import { z } from 'zod';
+import { ToolLoopAgent, stepCountIs } from 'ai';
 import type { BaseAgentConfig } from './baseAgentConfig';
 import { createStudioSqlTools } from '../tools/studio/sql.tools';
 import {
@@ -176,25 +175,13 @@ export async function createProjectAgent(
     ...toolsetReadOnlyNames,
   ];
 
-  const makeAskModeStub = (toolName: string): any => {
-    return tool({
-      description: `[ASK MODE] ${toolName} is not available. Inform the user to switch to Code mode.`,
-      inputSchema: z.object({}),
-      execute: async () => ({
-        error: `"${toolName}" is not available in Ask mode. To execute commands or write files, please switch to Code mode using the mode selector at the bottom of the chat.`,
-      }),
-    } as any);
-  };
-
+  // In Ask mode the tools that are not read-only are replaced by a stub
+  // when the runtime is put together (below).
   const baseTools: Record<string, any> = {};
   Object.entries(allBaseTools).forEach(([name, toolDef]) => {
     if (enabledToolNames.has(name) || name === 'studio_sql_schema_extract') {
       if (isAskMode && toolsetCodeOnlyTools.has(name)) return;
-      if (isAskMode && !READ_ONLY_TOOLS.includes(name)) {
-        baseTools[name] = makeAskModeStub(name);
-      } else {
-        baseTools[name] = toolDef as any;
-      }
+      baseTools[name] = toolDef as any;
     }
   });
 
@@ -280,7 +267,11 @@ ${mcpToolsList}`;
       })
     : nonDbtInstructions;
 
-  const runtime = composeAgentRuntime(base, systemInstructions, baseTools);
+  const runtime = composeAgentRuntime(base, systemInstructions, baseTools, {
+    toolMode: options.toolMode,
+    readOnlyTools: READ_ONLY_TOOLS,
+    codeModeFor: 'execute commands or write files',
+  });
 
   return new ToolLoopAgent({
     model: base.model as any,

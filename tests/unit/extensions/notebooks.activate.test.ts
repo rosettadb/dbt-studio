@@ -7,12 +7,16 @@ import {
   navigationItems,
   screens,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import { chatScopes } from '../../../src/renderer/components/chat/contributions/registry';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { notebooksManifest } from '../../../src/extensions/notebooks/manifest.shared';
 import { notebooksRenderer } from '../../../src/extensions/notebooks/renderer';
 import { notebooksMain } from '../../../src/extensions/notebooks/main';
 import { createNotebooksAgent } from '../../../src/extensions/notebooks/main/notebooksAgent';
+import { createStudioNotebooksTools } from '../../../src/extensions/notebooks/main/notebooks.tools';
+import { createPythonNotebookTools } from '../../../src/extensions/notebooks/main/pythonNotebook.tools';
 import { getScreenAgent } from '../../../src/main/services/ai/agents/screenAgents';
+import { listAiToolsets } from '../../../src/main/services/ai/agents/aiToolsets';
 import { emitWillDeleteConnection } from '../../../src/main/services/connectionEvents';
 import { listNotebooksOfConnection } from '../../../src/main/services/notebookCatalog';
 
@@ -44,7 +48,12 @@ jest.mock(
   '../../../src/extensions/notebooks/main/pythonNotebooks.service',
   () => ({
     __esModule: true,
-    default: {},
+    // Python notebooks are the ones whose id starts with `py-` here.
+    default: {
+      notebookExists: jest.fn(async (_connectionId: string, id: string) =>
+        id.startsWith('py-'),
+      ),
+    },
   }),
 );
 jest.mock('../../../src/extensions/notebooks/main/notebookEnv.service', () => ({
@@ -67,6 +76,21 @@ jest.mock('../../../src/main/services/pythonRuntimes.service', () => ({
 jest.mock('../../../src/extensions/notebooks/main/notebooksAgent', () => ({
   createNotebooksAgent: jest.fn(async () => 'the notebooks agent'),
 }));
+// Nor are the tools of a notebook (notebooks.tools.test.ts): only that
+// Studio knows about them and gets the ones of the notebook's kind.
+jest.mock('../../../src/extensions/notebooks/main/notebooks.tools', () => ({
+  createStudioNotebooksTools: jest.fn(() => ({
+    notebooks_get_state: { kind: 'sql', execute: jest.fn() },
+  })),
+}));
+jest.mock(
+  '../../../src/extensions/notebooks/main/pythonNotebook.tools',
+  () => ({
+    createPythonNotebookTools: jest.fn(() => ({
+      notebooks_get_state: { kind: 'python', execute: jest.fn() },
+    })),
+  }),
+);
 // Studio's agent runtime has its own tests; here only what the extension
 // asks of it matters.
 jest.mock('../../../src/main/services/agent.service', () => ({
@@ -122,6 +146,28 @@ describe('Notebooks extension', () => {
       order: 200,
     });
 
+    // How its assistant presents itself: it works on an open notebook of
+    // a picked connection.
+    const chat = { scope: 'notebooks', toolMode: 'agent', isStreaming: false };
+    const scope = chatScopes.get('notebooks');
+    expect(scope).toMatchObject({
+      badge: { label: 'NOTEBOOKS' },
+      emptyState: { title: 'Notebook Agent Ready' },
+    });
+    expect(scope?.disabledReason?.({ ...chat } as never)).toBe(
+      'Select a connection to start AI Agent',
+    );
+    expect(
+      scope?.disabledReason?.({ ...chat, connectionId: 'c1' } as never),
+    ).toBe('Select a notebook to start AI Agent');
+    expect(
+      scope?.disabledReason?.({
+        ...chat,
+        connectionId: 'c1',
+        notebookId: 'n1',
+      } as never),
+    ).toBeNull();
+
     // Its own code reaches the main process through `api.ipc`, bound when
     // the extension is activated.
     const invoke = jest
@@ -131,11 +177,58 @@ describe('Notebooks extension', () => {
     expect(invoke).toHaveBeenCalledWith('notebooks:list', 'c1');
     invoke.mockRestore();
 
+    // What the agent asks a notebook that is open in this window comes in
+    // over `api.bridge`: one operation per kind of notebook. A notebook
+    // that is not open here is answered at once, so the main half goes on
+    // with the stored notebook.
+    // (What the host does with an `extensions:bridge:request` once started.)
+    const onBridgeRequest = (request: unknown): Promise<void> =>
+      (
+        host as unknown as { answerBridge(request: unknown): Promise<void> }
+      ).answerBridge(request);
+    const answers = jest
+      .spyOn(window.electron.ipcRenderer, 'invoke')
+      .mockResolvedValue(undefined as never);
+    await onBridgeRequest({
+      requestId: 'r1',
+      extensionId: 'rosetta.notebooks',
+      operation: 'notebook',
+      payload: { notebookId: 'nb1', op: 'state', args: {} },
+    });
+    await onBridgeRequest({
+      requestId: 'r2',
+      extensionId: 'rosetta.notebooks',
+      operation: 'pythonNotebook',
+      payload: { notebookId: 'py-1', op: 'state', args: {} },
+    });
+    expect(answers.mock.calls).toEqual([
+      [
+        'extensions:bridge:response',
+        { requestId: 'r1', success: true, data: { open: false } },
+      ],
+      [
+        'extensions:bridge:response',
+        { requestId: 'r2', success: true, data: { open: false } },
+      ],
+    ]);
+    answers.mockClear();
+
     await host.apply([description('disabled')]);
+
+    // Switched off, the window has nothing to answer with
+    await onBridgeRequest({
+      requestId: 'r3',
+      extensionId: 'rosetta.notebooks',
+      operation: 'notebook',
+      payload: { notebookId: 'nb1', op: 'state', args: {} },
+    });
+    expect(answers).not.toHaveBeenCalled();
+    answers.mockRestore();
 
     expect(navigationItems.get('notebooks')).toBeUndefined();
     expect(screens.get('notebooks')).toBeUndefined();
     expect(dashboardCards.get('notebook')).toBeUndefined();
+    expect(chatScopes.get('notebooks')).toBeUndefined();
   });
 
   it('answers the notebook channels from its main half and stops the kernels with it', async () => {
@@ -151,9 +244,10 @@ describe('Notebooks extension', () => {
     const channels = (ipcMain.handle as jest.Mock).mock.calls.map(
       ([channel]) => channel as string,
     );
-    // 18 SQL notebook channels, 2 interpreter channels, 22 Python notebook ones
-    // plus the 7 channels the open notebook answers the agent on
-    expect(channels).toHaveLength(49);
+    // 18 SQL notebook channels, 2 interpreter channels, 22 Python notebook
+    // ones. The agent has no channel of its own: it reaches an open notebook
+    // through `api.bridge`.
+    expect(channels).toHaveLength(42);
     expect(channels.filter((c) => c.startsWith('notebooks:'))).toHaveLength(18);
     expect(channels.filter((c) => c.startsWith('pythonRuntimes:'))).toEqual([
       'pythonRuntimes:list',
@@ -163,15 +257,7 @@ describe('Notebooks extension', () => {
       channels.filter((c) => c.startsWith('pythonNotebooks:')),
     ).toHaveLength(22);
 
-    expect(channels.filter((c) => c.startsWith('agent:'))).toEqual([
-      'agent:notebook:state-response',
-      'agent:notebook:cell-read-response',
-      'agent:notebook:cell-add-response',
-      'agent:notebook:cell-update-response',
-      'agent:notebook:cell-run-response',
-      'agent:notebook:cell-result-response',
-      'agent:python-notebook:response',
-    ]);
+    expect(channels.filter((c) => c.startsWith('agent:'))).toEqual([]);
 
     // The AI agent of the Notebooks screen
     const base: any = { model: 'm' };
@@ -199,6 +285,46 @@ describe('Notebooks extension', () => {
       toolMode: 'agent',
     });
 
+    // Its tools for the cells of a notebook, which any agent of Studio can
+    // be given.
+    const [toolset] = listAiToolsets();
+    expect(toolset.id).toBe('notebooks.cells');
+    expect(
+      toolset.tools.filter((info) => info.readOnly).map((info) => info.name),
+    ).toEqual([
+      'notebooks_get_state',
+      'notebooks_cell_read',
+      'notebooks_cell_result',
+      'notebooks_variables',
+      'notebooks_packages_list',
+    ]);
+    expect(
+      toolset.tools.filter((info) => !info.readOnly).map((info) => info.name),
+    ).toEqual([
+      'notebooks_cell_add',
+      'notebooks_cell_update',
+      'notebooks_cell_run',
+      'notebooks_packages_install',
+    ]);
+    // The model is shown the inputs of the kind of notebook the run is
+    // about, and the tools work on that notebook unless a call names another.
+    const run = { conversationId: 5, connectionId: 'c1' };
+    const shownKind = async (
+      context: Parameters<typeof toolset.createTools>[0],
+    ) => (await toolset.createTools(context)).notebooks_get_state.kind;
+    expect(await shownKind({ ...run, notebookId: 'py-1' })).toBe('python');
+    expect(createPythonNotebookTools).toHaveBeenLastCalledWith(5, {
+      connectionId: 'c1',
+      notebookId: 'py-1',
+    });
+    expect(await shownKind({ ...run, notebookId: 'nb1' })).toBe('sql');
+    expect(createStudioNotebooksTools).toHaveBeenLastCalledWith(5, {
+      connectionId: 'c1',
+      notebookId: 'nb1',
+    });
+    // With no notebook to go by: the Python inputs, which cover every tool
+    expect(await shownKind({ conversationId: 5 })).toBe('python');
+
     // Deleting a connection archives its notebooks first, and stops when
     // that fails
     await emitWillDeleteConnection('c1');
@@ -219,6 +345,7 @@ describe('Notebooks extension', () => {
 
     // With the extension stopped, Studio's links to it are gone
     expect(getScreenAgent('notebooks')).toBeUndefined();
+    expect(listAiToolsets()).toEqual([]);
     mockArchive.mockClear();
     await emitWillDeleteConnection('c2');
     expect(mockArchive).not.toHaveBeenCalled();

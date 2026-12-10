@@ -2,6 +2,11 @@ import React from 'react';
 import { Box, Tooltip, IconButton, Typography } from '@mui/material';
 import { ContentCopy, DeleteOutline, Check } from '@mui/icons-material';
 import { FeedbackButtons } from './FeedbackButtons';
+import {
+  useChatContext,
+  useChatMessageActions,
+  visibleIn,
+} from './contributions';
 
 interface TokenUsage {
   promptTokens: number;
@@ -29,6 +34,8 @@ export const ResponseActions: React.FC<ResponseActionsProps> = ({
   showTokenCount,
 }) => {
   const [copied, setCopied] = React.useState(false);
+  const chatContext = useChatContext();
+  const messageActions = useChatMessageActions();
 
   const handleCopy = () => {
     navigator.clipboard.writeText(content);
@@ -80,6 +87,17 @@ export const ResponseActions: React.FC<ResponseActionsProps> = ({
           </IconButton>
         </Tooltip>
         <FeedbackButtons messageId={messageId} />
+        {/* What Studio and extensions add under an assistant message */}
+        {role === 'assistant' &&
+          visibleIn(messageActions, chatContext).map((action) => (
+            <action.Component
+              key={action.id}
+              // eslint-disable-next-line react/jsx-props-no-spreading
+              {...chatContext}
+              messageId={messageId}
+              content={content}
+            />
+          ))}
         {onDelete && (
           <Tooltip title="Delete">
             <IconButton

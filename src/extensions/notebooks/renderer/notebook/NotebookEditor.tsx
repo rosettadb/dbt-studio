@@ -771,10 +771,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     }
   }, [notebook, connectionId, deleteNotebook, navigate]);
 
-  // Notebook Bridge for AI Agent
-  // useMemo ensures the handlers object is only recreated when its dependencies
-  // change — not on every render. This prevents useNotebookBridge's useEffect
-  // from continuously deregistering and re-registering all IPC listeners.
+  // What the AI agent can do in this notebook while it is open. The hook
+  // reads the handlers on every request, so they are always the latest.
   const bridgeHandlers = React.useMemo(
     () => ({
       getNotebookState: () => ({
@@ -827,7 +825,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     [localCells, handleUpdateCell, handleRunCell],
   );
 
-  useNotebookBridge(bridgeHandlers);
+  useNotebookBridge(notebookId, bridgeHandlers);
 
   if (isLoading) {
     return (

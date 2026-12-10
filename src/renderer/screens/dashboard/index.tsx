@@ -21,6 +21,7 @@ import { toast } from 'react-toastify';
 import AddIcon from '@mui/icons-material/Add';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import DatabaseIcon from '@mui/icons-material/Storage';
 import ElectricalServicesIcon from '@mui/icons-material/ElectricalServices';
 
@@ -231,7 +232,7 @@ const usePageScaleThatFitsWindow = (isScalingAllowed: boolean) => {
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const theme = useTheme();
-  const { setIsSidebarOpen } = useAppContext();
+  const { setIsSidebarOpen, setIsAiWorkspace } = useAppContext();
   const { data: projects = [] } = useGetProjects();
   const { data: connections = [] } = useGetConnections();
   const { mutateAsync: selectProject } = useSelectProject();
@@ -402,6 +403,18 @@ const Dashboard: React.FC = () => {
               }}
             >
               <CommandPalette />
+              {/* Home has no top bar, so the switch to the AI workspace
+              (the whole window as one chat) is here */}
+              {setIsAiWorkspace && (
+                <Button
+                  variant="outlined"
+                  startIcon={<OpenInFullIcon />}
+                  onClick={() => setIsAiWorkspace(true)}
+                  sx={outlinedButtonSx}
+                >
+                  AI workspace
+                </Button>
+              )}
               {/* Once logged in, Connect to Cloud turns into the Cloud / Local
               switch (shown when the profile has loaded, like the top bar) */}
               {apiKey && profile && <CloudLocalEnvironmentSwitch />}

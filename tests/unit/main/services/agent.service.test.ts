@@ -13,6 +13,7 @@ import { getVercelModel } from '../../../../src/main/services/ai/agentAdapter';
 import { registerProjectToolset } from '../../../../src/main/services/ai/agents/projectToolsets';
 import { pipelineToolset } from '../../../../src/extensions/pipeline/main/pipelineToolset';
 import { registerProjectAgentProfile } from '../../../../src/main/services/ai/agents/projectAgentProfiles';
+import { registerAiToolset } from '../../../../src/main/services/ai/agents/aiToolsets';
 import { dbtAgentProfile } from '../../../../src/extensions/dbt/main/agent/dbtAgentProfile';
 
 // The pipeline tools reach the project agent the way the Pipelines extension
@@ -50,6 +51,11 @@ jest.mock('../../../../src/main/services/ai/agents/baseAgentConfig', () => ({
 
 jest.mock('../../../../src/main/services/ai/agents/projectAgent', () => ({
   createProjectAgent: jest.fn(),
+}));
+
+// The agent of the full-window chat brings every tool of Studio with it.
+jest.mock('../../../../src/main/services/ai/agents/studioAgent', () => ({
+  createStudioAgent: jest.fn(),
 }));
 
 jest.mock('../../../../src/extensions/sql/main/sqlAgent', () => ({
@@ -122,6 +128,7 @@ jest.mock('../../../../src/extensions/pipeline/main/pipeline.tools', () => ({
 
 jest.mock('../../../../src/main/services/ai/tokenEstimator', () => ({
   estimateTokens: jest.fn().mockReturnValue(10),
+  estimateContextItemsTokens: jest.fn().mockReturnValue(10),
   estimateMessagesTokens: jest.fn().mockReturnValue(50),
   getContextWindow: jest.fn().mockReturnValue(100000),
 }));
@@ -443,6 +450,124 @@ describe('AgentService (Phase 1)', () => {
     });
   });
 
+  describe('Files attached as text', () => {
+    it('sends the text of an attachment with the message it is on', async () => {
+      (
+        MainDatabaseService.getMessagesWithContext as jest.Mock
+      ).mockResolvedValue([
+        {
+          id: 1,
+          role: 'user',
+          content: 'Summarize this.',
+          conversationId: 1,
+          contextItems: [
+            { type: 'attachment', name: 'report.pdf', content: 'The report.' },
+            // A project file added as context is not sent as text.
+            { type: 'file', name: 'orders.sql', content: 'select 1' },
+          ],
+        },
+        { id: 2, role: 'assistant', content: 'Done.', conversationId: 1 },
+        {
+          id: 3,
+          role: 'user',
+          content: '',
+          conversationId: 1,
+          contextItems: [
+            { type: 'attachment', name: 'only.pdf', content: 'Only a file.' },
+          ],
+        },
+        { id: 4, role: 'user', content: 'Plain.', conversationId: 1 },
+      ]);
+      (estimateMessagesTokens as jest.Mock).mockReturnValue(100);
+
+      const result = await (AgentService as any).buildTurnMessages(
+        1,
+        'Plain.',
+        [],
+        'test-model',
+        { sender: { send: jest.fn() } } as any,
+        { skills: 0, mcpTools: 0 },
+      );
+
+      expect(result.messages).toEqual([
+        {
+          role: 'user',
+          content:
+            'Summarize this.\n\n<attachment name="report.pdf" characters="11">\nThe report.\n</attachment>',
+        },
+        { role: 'assistant', content: 'Done.' },
+        {
+          role: 'user',
+          content:
+            '<attachment name="only.pdf" characters="12">\nOnly a file.\n</attachment>',
+        },
+        { role: 'user', content: 'Plain.' },
+      ]);
+    });
+  });
+
+  describe('The tools Settings > AI lists', () => {
+    it('come from what Studio and the extensions registered', async () => {
+      const removeToolset = registerAiToolset({
+        id: 'acme.things',
+        tools: [
+          {
+            name: 'acme_read',
+            description: 'Read a thing for the agent',
+            listDescription: 'Read a thing',
+            readOnly: true,
+          },
+          // A name Studio already lists is listed once.
+          { name: 'readFile', description: 'Another readFile', readOnly: true },
+        ],
+        createTools: () => ({}),
+      });
+
+      const { success, tools } = await AgentService.listTools();
+      removeToolset();
+
+      expect(success).toBe(true);
+      const byName = new Map(tools.map((tool) => [tool.name, tool]));
+      expect(byName.size).toBe(tools.length);
+      // Studio's own file tools
+      expect(byName.get('readFile')).toEqual({
+        name: 'readFile',
+        description: 'Read the contents of any text file within the project',
+        category: 'files',
+        readOnly: true,
+      });
+      expect(byName.get('writeFile')?.readOnly).toBe(false);
+      // The tools of a project type (the dbt extension's profile)
+      expect(byName.get('readDbtModel')?.category).toBe('project');
+      // A toolset an extension gave the project agent
+      expect(byName.get('studio_pipeline_list')?.category).toBe(
+        pipelineToolset.id,
+      );
+      // A toolset of a screen
+      expect(byName.get('acme_read')).toEqual({
+        name: 'acme_read',
+        description: 'Read a thing',
+        category: 'acme.things',
+        readOnly: true,
+      });
+      // Taken out with its extension
+      const after = await AgentService.listTools();
+      expect(after.tools.map((tool) => tool.name)).not.toContain('acme_read');
+    });
+
+    it('has every tool on unless the user switched it off', () => {
+      expect(AI_SETTINGS_DEFAULTS.tools).toEqual({});
+      const settings = normalizeAISettings({
+        tools: { writeFile: false },
+      } as any);
+
+      const tools = getToolsForMode('agent', settings);
+
+      expect(Object.keys(tools)).toContain('readFile');
+      expect(Object.keys(tools)).not.toContain('writeFile');
+    });
+  });
+
   describe('Resumed session context overhead', () => {
     it('returns fixed prompt categories without running an agent turn', async () => {
       (getVercelModel as jest.Mock).mockResolvedValue({
@@ -464,7 +589,7 @@ describe('AgentService (Phase 1)', () => {
         AgentService.getContextOverhead({
           conversationId: 7,
           projectPath: '/project',
-          screenKey: 'project',
+          scope: 'project',
           toolMode: 'agent',
         }),
       ).resolves.toEqual({

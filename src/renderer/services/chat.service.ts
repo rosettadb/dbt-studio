@@ -37,7 +37,7 @@ class ChatService {
       | number
       | {
           projectId?: number;
-          screenKey?: string;
+          scope?: string;
           connectionId?: string | null;
           notebookId?: string | null;
           pageId?: string | null;
@@ -64,7 +64,7 @@ class ChatService {
   static async createSession(
     title: string,
     projectId?: number,
-    screenKey?: string,
+    scope?: string,
     connectionId?: string,
     notebookId?: string,
     pageId?: string,
@@ -73,7 +73,7 @@ class ChatService {
       {
         title: string;
         projectId?: number;
-        screenKey?: string;
+        scope?: string;
         connectionId?: string;
         notebookId?: string;
         pageId?: string;
@@ -82,7 +82,7 @@ class ChatService {
     >('chat:conversation:create', {
       title,
       projectId,
-      screenKey,
+      scope,
       connectionId,
       notebookId,
       pageId,

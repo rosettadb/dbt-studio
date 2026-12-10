@@ -5,11 +5,13 @@ import {
   useGetProjects,
   useGetSelectedProject,
   useGetSettings,
+  useRefreshOnProjectsChanged,
   useProfile,
 } from '../controllers';
 import { useGetActiveAIProvider } from '../controllers/aiProviders.controller';
 import { Project, Table } from '../../types/backend';
 import { projectsServices } from '../services';
+import useLocalStorage from '../hooks/useLocalStorage';
 
 type Props = {
   children: React.ReactNode;
@@ -33,15 +35,24 @@ export const AppContext = React.createContext<AppContextType>({
   env: 'local',
 });
 
+/** Where the choice of the AI workspace layout is kept. */
+export const AI_WORKSPACE_STORAGE_KEY = 'studio.aiWorkspace';
+
 const AppProvider: React.FC<Props> = ({ children }) => {
   const { data: projects = [] } = useGetProjects();
   const { data: settings } = useGetSettings();
   const { data: selectedProject, isLoading } = useGetSelectedProject();
+  // The assistant can create and select projects from the main process.
+  useRefreshOnProjectsChanged();
   const { data: activeAIProvider } = useGetActiveAIProvider();
   const { data: profile } = useProfile();
 
   const [isSidebarOpen, setIsSidebarOpen] = React.useState(true);
   const [isChatOpen, setIsChatOpen] = React.useState(false);
+  const [isAiWorkspace, setIsAiWorkspace] = useLocalStorage<boolean>(
+    AI_WORKSPACE_STORAGE_KEY,
+    'false',
+  );
   const [isLoadingSchema, setIsLoadingSchema] = React.useState(false);
   const [schema, setSchema] = React.useState<Table[]>();
   const [lastFetchedProjectId, setLastFetchedProjectId] = React.useState<
@@ -136,6 +147,8 @@ const AppProvider: React.FC<Props> = ({ children }) => {
       isAiProviderSet,
       isChatOpen,
       setIsChatOpen,
+      isAiWorkspace: isAiWorkspace === true,
+      setIsAiWorkspace,
       // Add new properties
       pendingMessage,
       setPendingMessage,
@@ -152,6 +165,8 @@ const AppProvider: React.FC<Props> = ({ children }) => {
     selectedProject,
     isAiProviderSet,
     isChatOpen,
+    isAiWorkspace,
+    setIsAiWorkspace,
     manualFetchSchema,
     pendingMessage,
     openChatWithMessage,

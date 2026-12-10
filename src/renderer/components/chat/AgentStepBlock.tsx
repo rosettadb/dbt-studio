@@ -4,6 +4,10 @@ import type { AgentStep, ToolCallState } from '../../hooks/useAgentStream';
 import { ToolCallRow } from './ToolCallRow';
 import { ToolCallGroup } from './ToolCallGroup';
 import { ThinkingRow } from './ThinkingRow';
+import {
+  findToolCallRenderer,
+  useChatToolCallRenderers,
+} from './contributions';
 
 interface AgentStepBlockProps {
   step: AgentStep;
@@ -16,35 +20,18 @@ export const AgentStepBlock: React.FC<AgentStepBlockProps> = ({
   isActive,
   thinkingText,
 }) => {
+  const renderers = useChatToolCallRenderers();
   const reads: ToolCallState[] = [];
   const writes: ToolCallState[] = [];
   const runs: ToolCallState[] = [];
 
+  // The group of a call comes from the renderer registered for its tool;
+  // a tool nobody describes counts as a read.
   step.toolCalls.forEach((tc) => {
-    switch (tc.toolName) {
-      case 'readDbtModel':
-      case 'readFile':
-      case 'listDirectory':
-      case 'listDbtModels':
-      case 'getDbtLogs':
-      case 'studio_pipeline_list':
-      case 'studio_pipeline_read':
-        reads.push(tc);
-        break;
-      case 'writeDbtModel':
-      case 'writeFile':
-      case 'studio_pipeline_generate':
-      case 'studio_pipeline_update':
-        writes.push(tc);
-        break;
-      case 'studio_cli_run_dbt':
-      case 'runDbtCommand':
-        runs.push(tc);
-        break;
-      default:
-        // default to read if unknown
-        reads.push(tc);
-    }
+    const kind = findToolCallRenderer(renderers, tc.toolName)?.kind ?? 'read';
+    if (kind === 'write') writes.push(tc);
+    else if (kind === 'run') runs.push(tc);
+    else reads.push(tc);
   });
 
   const durationSec = step.durationMs

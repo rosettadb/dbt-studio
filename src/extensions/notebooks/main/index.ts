@@ -3,7 +3,6 @@ import type {
   ExtensionMainModule,
 } from '../../../extensionApi/main';
 import { toDisposable } from '../../../extensionApi/shared';
-import AgentService from '../../../extensionApi/studioMain/agentService';
 import { setNotebookLister } from '../../../extensionApi/studioMain/notebookCatalog';
 import NotebookKernelService from './notebookKernel.service';
 import { NotebooksService } from './notebooks.service';
@@ -11,22 +10,9 @@ import { registerNotebooksHandlers } from './notebooksHandlers';
 import { registerPythonNotebooksHandlers } from './pythonNotebooksHandlers';
 import { createNotebooksAgent } from './notebooksAgent';
 import { describeInspectedNotebook } from './notebookEmptyAnswer';
-import {
-  NotebookAgentBridge,
-  rejectPendingNotebookRequests,
-} from './notebookAgentBridge';
+import { bindNotebookBridge } from './notebookAgentBridge';
 import { bindDbtTools } from './dbtTools';
-
-// What the open notebook answers the agent with.
-const AGENT_RESPONSE_CHANNELS = [
-  'agent:notebook:state-response',
-  'agent:notebook:cell-read-response',
-  'agent:notebook:cell-add-response',
-  'agent:notebook:cell-update-response',
-  'agent:notebook:cell-run-response',
-  'agent:notebook:cell-result-response',
-  'agent:python-notebook:response',
-];
+import { notebookToolset } from './notebooksToolset';
 
 /**
  * Main-process half of the Notebooks extension: SQL notebooks, Python
@@ -36,12 +22,17 @@ const AGENT_RESPONSE_CHANNELS = [
 const activate = (api: ExtensionMainApi): void => {
   // The dbt tools of a linked dbt project come from the dbt extension.
   bindDbtTools(api);
+  // The agent reaches a notebook that is open in a window through
+  // `api.bridge`.
+  bindNotebookBridge(api);
 
   registerNotebooksHandlers(api);
   registerPythonNotebooksHandlers(api);
 
-  // The assistant of the Notebooks screen.
-  api.agents.add(
+  // The assistant of the Notebooks screen, and its tools for the cells of a
+  // notebook (which Studio's other agents can be given too).
+  api.ai.tools.add(notebookToolset);
+  api.ai.agents.add(
     'notebooks',
     (base, context) =>
       createNotebooksAgent(base, {
@@ -55,14 +46,6 @@ const activate = (api: ExtensionMainApi): void => {
         toolMode: context.toolMode,
       }),
     { emptyAnswerFallback: describeInspectedNotebook },
-  );
-  AGENT_RESPONSE_CHANNELS.forEach((channel) =>
-    api.ipc.handle(channel, async (_event, payload) =>
-      NotebookAgentBridge.resolveNotebookBridgeResponse(payload),
-    ),
-  );
-  api.subscriptions.push(
-    toDisposable(AgentService.onFactoryReset(rejectPendingNotebookRequests)),
   );
 
   // A connection's notebooks are archived before it is deleted. If that

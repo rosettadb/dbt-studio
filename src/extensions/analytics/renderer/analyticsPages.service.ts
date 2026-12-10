@@ -52,4 +52,15 @@ export class AnalyticsPagesService {
       pageId,
     });
   }
+
+  /**
+   * Listens for stored pages the AI agent changed from the main process
+   * (a page that is not open in an editor). Returns the function that stops
+   * listening (FE-03: the subscription lives here, not in components).
+   */
+  static onChanged(
+    listener: (change: { connectionId: string; pageId: string }) => void,
+  ): () => void {
+    return ipc.on('analyticsPages:changed', listener);
+  }
 }

@@ -72,10 +72,8 @@ import {
   useMonacoAutocomplete,
   useSchemaForConnection,
 } from '../../../../../extensionApi/studio/hooks';
-import {
-  PythonNotebookEditorPort,
-  usePythonNotebookAgentBridge,
-} from '../../hooks/usePythonNotebookAgentBridge';
+import { usePythonNotebookAgentBridge } from '../../hooks/usePythonNotebookAgentBridge';
+import type { PythonNotebookEditorPort } from '../../../shared/pythonNotebookAgentOps';
 import {
   insertTextAtCursor,
   type InsertTextOptions,
@@ -93,14 +91,13 @@ import { CellInsertBar } from './CellInsertBar';
 import { PackagesDialog } from './PackagesDialog';
 import { PythonRuntimePicker } from './PythonRuntimePicker';
 import type { RunMode, EditorMountHandler } from './PythonCodeCell';
+import { AskAgentRequest, buildAskAgentPrompt } from './pythonCells';
 import {
-  AskAgentRequest,
   EMPTY_CELL_REASON,
-  buildAskAgentPrompt,
   checkRunnable,
   metadataForType,
   newCell,
-} from './pythonCells';
+} from '../../../shared/pythonCells';
 
 const SAVE_DEBOUNCE_MS = 600;
 

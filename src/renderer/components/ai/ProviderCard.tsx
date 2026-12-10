@@ -13,24 +13,25 @@ import {
   DialogActions,
   DialogContentText,
 } from '@mui/material';
-import { Edit, Delete, Logout, Login } from '@mui/icons-material';
+import { Edit, Delete } from '@mui/icons-material';
 import { toast } from 'react-toastify';
-import {
-  aiProviderImages,
-  defaultIcon,
-} from '../../../../assets/connectionIcons';
 import {
   useSetActiveAIProvider,
   useDeleteAIProvider,
   useTestAIProvider,
   useDeactivateAllAIProviders,
-  useSignOutChatGpt,
 } from '../../controllers/aiProviders.controller';
 import type {
   AIProvider,
   ProviderTestResult,
 } from '../../controllers/aiProviders.controller';
 import { SettingsRow } from '../settings/SettingsLayout';
+import {
+  aiProviderIconOf,
+  aiProviderLabelOf,
+  findAiProviderUi,
+  useAiProviderUis,
+} from './providers/aiProviderUi';
 
 interface ProviderCardProps {
   provider: AIProvider;
@@ -106,18 +107,6 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
     },
   });
 
-  const { mutate: signOutChatGpt, isLoading: isSigningOut } = useSignOutChatGpt(
-    {
-      onSuccess: () => {
-        toast.success('Signed out of ChatGPT.');
-        onRefresh();
-      },
-      onError: (error) => {
-        toast.error(`Failed to sign out: ${error.message}`);
-      },
-    },
-  );
-
   const handleTest = () => {
     if (!provider.id) {
       toast.error('No provider ID available');
@@ -169,30 +158,12 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
     }
   };
 
-  const getProviderTypeLabel = (type: string) => {
-    switch (type) {
-      case 'openai':
-        return 'OpenAI';
-      case 'ollama':
-        return 'Ollama';
-      case 'gemini':
-        return 'Google Gemini';
-      case 'anthropic':
-        return 'Anthropic Claude';
-      case 'openai-codex':
-        return 'ChatGPT (subscription)';
-      default:
-        return type.charAt(0).toUpperCase() + type.slice(1);
-    }
-  };
-
-  const getProviderIcon = (type: string) => {
-    const iconSrc = aiProviderImages[type as keyof typeof aiProviderImages];
-    if (iconSrc) {
-      return iconSrc;
-    }
-    return defaultIcon;
-  };
+  // How the provider's kind shows: its name, image and own card pieces.
+  const providerKinds = useAiProviderUis();
+  const kind = findAiProviderUi(providerKinds, provider.type);
+  const typeLabel = aiProviderLabelOf(providerKinds, provider.type);
+  const icon = aiProviderIconOf(providerKinds, provider.type);
+  const CardActions = kind?.card?.Actions;
 
   const getProviderConfig = () => {
     try {
@@ -209,16 +180,16 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   // Helper function to get model from config
   const getProviderModel = () => getProviderConfig().model || '';
 
-  const isChatGpt = provider.type === 'openai-codex';
-  const chatGptConfig = isChatGpt ? getProviderConfig() : {};
-  // A signed-out ChatGPT provider can't run anything, so it can't be made
-  // active until the user signs in. Deactivating stays allowed.
-  const isSignedOutChatGpt = isChatGpt && chatGptConfig.signedOut === true;
+  const providerConfig = getProviderConfig();
+  // Why the kind cannot be made active right now (a signed-out sign-in
+  // can't run anything). Deactivating stays allowed.
+  const activationBlocked =
+    kind?.card?.activationBlocked?.(providerConfig) ?? null;
   const isActiveSwitchDisabled =
-    isSettingActive || isDeactivating || (!isActive && isSignedOutChatGpt);
+    isSettingActive || isDeactivating || (!isActive && !!activationBlocked);
   const getActiveSwitchTooltip = () => {
     if (isActive) return 'Active — click to deactivate';
-    if (isSignedOutChatGpt) return 'Sign in to activate';
+    if (activationBlocked) return activationBlocked;
     return 'Set active';
   };
   const activeSwitchTooltip = getActiveSwitchTooltip();
@@ -229,55 +200,39 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         label={
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <img
-              src={getProviderIcon(provider.type)}
+              src={icon.src}
               alt={`${provider.type} logo`}
-              title={getProviderTypeLabel(provider.type)}
-              aria-label={getProviderTypeLabel(provider.type)}
+              title={typeLabel}
+              aria-label={typeLabel}
               style={{
                 width: 18,
                 height: 18,
                 objectFit: 'contain',
                 filter:
-                  isDarkMode &&
-                  provider.type !== 'gemini' &&
-                  provider.type !== 'lmstudio'
+                  isDarkMode && icon.monochrome
                     ? 'brightness(0) invert(1) opacity(0.9)'
                     : undefined,
               }}
             />
             {provider.name}
-            <Chip
-              label={getProviderTypeLabel(provider.type)}
-              size="small"
-              variant="outlined"
-            />
+            <Chip label={typeLabel} size="small" variant="outlined" />
           </Box>
         }
         description={[
           `Model: ${getProviderModel() || 'No model configured'}`,
-          isChatGpt &&
-            (isSignedOutChatGpt
-              ? 'Signed out'
-              : chatGptConfig.accountEmail || 'ChatGPT account'),
+          kind?.card?.detail?.(providerConfig),
         ]
           .filter(Boolean)
           .join(' · ')}
       >
-        {isChatGpt &&
-          (isSignedOutChatGpt ? (
-            <Button size="small" startIcon={<Login />} onClick={handleEdit}>
-              Sign in
-            </Button>
-          ) : (
-            <Button
-              size="small"
-              startIcon={<Logout />}
-              onClick={() => provider.id && signOutChatGpt(provider.id)}
-              disabled={isSigningOut}
-            >
-              Sign out
-            </Button>
-          ))}
+        {CardActions && (
+          <CardActions
+            provider={provider}
+            config={providerConfig}
+            onEdit={handleEdit}
+            onRefresh={onRefresh}
+          />
+        )}
         <Button
           size="small"
           variant="outlined"

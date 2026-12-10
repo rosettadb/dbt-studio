@@ -2,13 +2,25 @@ import { createMCPClient } from '@ai-sdk/mcp';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolveMcpServerCommand } from './mcpServerCommands';
 import { MCPConfigService } from './mcpConfig.service';
+import { setMcpServerRemovedListener } from './mcpServerRegistry';
 import type { MCPServerWithStatus } from '../../../../types/backend';
 
 type MCPClientInstance = Awaited<ReturnType<typeof createMCPClient>>;
 
+/** A prompt an MCP server offers. */
+export interface MCPPromptInfo {
+  name: string;
+  description?: string;
+  arguments: Array<{ name: string; description?: string; required?: boolean }>;
+}
+
 export class MCPClientManager {
   // Long-lived clients — kept open across agent requests, closed on app quit
   private static clients: Map<string, MCPClientInstance> = new Map();
+
+  // What each connected server said its prompts are; asked once per
+  // connection.
+  private static prompts: Map<string, Promise<MCPPromptInfo[]>> = new Map();
 
   static async connectServer(
     serverId: string,
@@ -75,6 +87,55 @@ export class MCPClientManager {
     return client.tools();
   }
 
+  /**
+   * The prompts a connected server offers. Empty for a server that is not
+   * connected, has none, or does not know prompts at all.
+   */
+  static async listPrompts(serverId: string): Promise<MCPPromptInfo[]> {
+    const client = MCPClientManager.clients.get(serverId);
+    if (!client) return [];
+    let listed = MCPClientManager.prompts.get(serverId);
+    if (!listed) {
+      listed = client
+        .experimental_listPrompts()
+        .then((result) =>
+          (result.prompts ?? []).map((prompt: any) => ({
+            name: String(prompt.name),
+            description: prompt.description,
+            arguments: Array.isArray(prompt.arguments) ? prompt.arguments : [],
+          })),
+        )
+        .catch(() => []);
+      MCPClientManager.prompts.set(serverId, listed);
+    }
+    return listed;
+  }
+
+  /** A prompt of a connected server, filled in, as one text. */
+  static async getPrompt(
+    serverId: string,
+    name: string,
+    args: Record<string, string>,
+  ): Promise<string> {
+    const client = MCPClientManager.clients.get(serverId);
+    if (!client) throw new Error(`MCP server not connected: ${serverId}`);
+    const result = await client.experimental_getPrompt({
+      name,
+      arguments: args,
+    });
+    return (result.messages ?? [])
+      .map((message: any) => {
+        const { content } = message;
+        if (content?.type === 'text') return content.text as string;
+        if (content?.type === 'resource' && content.resource?.text) {
+          return content.resource.text as string;
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
   static async listServersWithStatus(): Promise<MCPServerWithStatus[]> {
     const config = await MCPConfigService.load();
     return Object.entries(config.mcpServers).map(([id, entry]) => ({
@@ -103,6 +164,7 @@ export class MCPClientManager {
       }
       MCPClientManager.clients.delete(serverId);
     }
+    MCPClientManager.prompts.delete(serverId);
   }
 
   static async disconnectAll(): Promise<void> {
@@ -113,3 +175,9 @@ export class MCPClientManager {
     );
   }
 }
+
+// A server an extension takes back (the extension was switched off) is
+// disconnected.
+setMcpServerRemovedListener((serverId) => {
+  MCPClientManager.disconnectServer(serverId).catch(() => undefined);
+});

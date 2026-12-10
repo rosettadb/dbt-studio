@@ -5,26 +5,46 @@ import { NotebookAgentBridge } from './notebookAgentBridge';
 import { truncateToolResult } from '../../../extensionApi/studioMain/tokenEstimator';
 import { TerminalConfirmGate } from '../../../extensionApi/studioMain/terminalConfirmGate';
 import { isMutationSql } from '../../../extensionApi/studioMain/sqlTools';
+import {
+  notebookIdInputs,
+  requireNotebookTarget,
+  resolveNotebookIds,
+  type NotebookIds,
+  type NotebookTarget,
+} from './notebookTarget';
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 4000;
 
-export function createStudioNotebooksTools(conversationId: number) {
+/**
+ * The Notebooks agent's tools for SQL notebooks. Each works on the notebook
+ * its call names, else on the one the tools were built for (`defaults`),
+ * else on the one the chat has open; the notebook does not have to be open
+ * in a window (see NotebookAgentBridge).
+ */
+export function createStudioNotebooksTools(
+  conversationId: number,
+  defaults: NotebookIds = {},
+) {
+  const targetOf = (input: NotebookIds): NotebookTarget =>
+    requireNotebookTarget(resolveNotebookIds(conversationId, defaults, input));
+
   return {
     notebooks_get_state: tool({
       description:
         'Get the current state of the notebook, including all cell IDs and types.',
-      inputSchema: z.object({}),
-      execute: async () => {
+      inputSchema: z.object({ ...notebookIdInputs }),
+      execute: async (ids) => {
         const startedAt = Date.now();
         try {
-          const response =
-            await NotebookAgentBridge.requestNotebookState(conversationId);
-          // Strip internal IPC wrapper fields from the LLM's view
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          const { requestId, success, ...cleanState } = response as any;
+          const state = await NotebookAgentBridge.requestSqlNotebook(
+            conversationId,
+            targetOf(ids),
+            'state',
+            {},
+          );
           return {
             ok: true,
-            data: cleanState,
+            data: state,
             meta: { duration: Date.now() - startedAt },
           };
         } catch (error) {
@@ -44,13 +64,16 @@ export function createStudioNotebooksTools(conversationId: number) {
       description: 'Read the content of a specific notebook cell.',
       inputSchema: z.object({
         cellId: z.string().describe('The ID of the cell to read'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId }) => {
+      execute: async ({ cellId, ...ids }) => {
         const startedAt = Date.now();
         try {
-          const response = await NotebookAgentBridge.requestNotebookCellRead(
+          const response = await NotebookAgentBridge.requestSqlNotebook(
             conversationId,
-            cellId,
+            targetOf(ids),
+            'cell-read',
+            { cellId },
           );
           const content = response.content ?? '';
           return {
@@ -75,13 +98,16 @@ export function createStudioNotebooksTools(conversationId: number) {
         'Create a new SQL cell at the end of the notebook with the given content.',
       inputSchema: z.object({
         content: z.string().describe('The SQL content for the new cell'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ content }) => {
+      execute: async ({ content, ...ids }) => {
         const startedAt = Date.now();
         try {
-          const { cellId } = await NotebookAgentBridge.requestNotebookCellAdd(
+          const { cellId } = await NotebookAgentBridge.requestSqlNotebook(
             conversationId,
-            content,
+            targetOf(ids),
+            'cell-add',
+            { content },
           );
           return {
             ok: true,
@@ -104,14 +130,16 @@ export function createStudioNotebooksTools(conversationId: number) {
       inputSchema: z.object({
         cellId: z.string().describe('The ID of the cell to update'),
         content: z.string().describe('The new content for the cell'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId, content }) => {
+      execute: async ({ cellId, content, ...ids }) => {
         const startedAt = Date.now();
         try {
-          const response = await NotebookAgentBridge.requestNotebookCellUpdate(
+          const response = await NotebookAgentBridge.requestSqlNotebook(
             conversationId,
-            cellId,
-            content,
+            targetOf(ids),
+            'cell-update',
+            { cellId, content },
           );
           return {
             ok: true,
@@ -131,11 +159,12 @@ export function createStudioNotebooksTools(conversationId: number) {
 
     notebooks_cell_run: tool({
       description:
-        'Run/Execute a specific notebook cell. This triggers execution in the frontend.',
+        'Run/Execute a specific notebook cell. In the open notebook this starts the cell (status "triggered"); in a notebook that is not open the cell runs to its end (status "completed"). Read the outcome with notebooks_cell_result.',
       inputSchema: z.object({
         cellId: z.string().describe('The ID of the cell to run'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId }) => {
+      execute: async ({ cellId, ...ids }) => {
         const startedAt = Date.now();
         try {
           const context = AgentService.getAgentContext(conversationId);
@@ -146,11 +175,14 @@ export function createStudioNotebooksTools(conversationId: number) {
               meta: { duration: Date.now() - startedAt },
             };
           }
+          const target = targetOf(ids);
 
           // Step 1: Read the cell content to check if it's a mutation
-          const readRes = await NotebookAgentBridge.requestNotebookCellRead(
+          const readRes = await NotebookAgentBridge.requestSqlNotebook(
             conversationId,
-            cellId,
+            target,
+            'cell-read',
+            { cellId },
           );
 
           if (readRes.content && isMutationSql(readRes.content)) {
@@ -159,7 +191,7 @@ export function createStudioNotebooksTools(conversationId: number) {
               conversationId,
               toolName: 'notebooks_cell_run',
               command: `⚠️ This is a DML/DDL operation that will modify your database.\n\n${readRes.content}`,
-              cwd: `connection:${context.connectionId}`,
+              cwd: `connection:${target.connectionId}`,
             });
 
             if (!allowed) {
@@ -174,13 +206,15 @@ export function createStudioNotebooksTools(conversationId: number) {
             }
           }
 
-          await NotebookAgentBridge.requestNotebookCellRun(
+          const { status } = await NotebookAgentBridge.requestSqlNotebook(
             conversationId,
-            cellId,
+            target,
+            'cell-run',
+            { cellId },
           );
           return {
             ok: true,
-            data: { status: 'triggered' },
+            data: { status },
             meta: { duration: Date.now() - startedAt },
           };
         } catch (error) {
@@ -198,15 +232,17 @@ export function createStudioNotebooksTools(conversationId: number) {
       description: 'Get the last execution result of a specific notebook cell.',
       inputSchema: z.object({
         cellId: z.string().describe('The ID of the cell to get results for'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId }) => {
+      execute: async ({ cellId, ...ids }) => {
         const startedAt = Date.now();
         try {
-          const response = await NotebookAgentBridge.requestNotebookCellResult(
+          const { result } = await NotebookAgentBridge.requestSqlNotebook(
             conversationId,
-            cellId,
+            targetOf(ids),
+            'cell-result',
+            { cellId },
           );
-          const { result } = response;
           const raw = JSON.stringify(result);
           return {
             ok: true,

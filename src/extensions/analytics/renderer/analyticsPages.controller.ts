@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { AnalyticsPagesService } from './analyticsPages.service';
 import {
@@ -17,6 +18,20 @@ export const ANALYTICS_PAGES_KEYS = {
 };
 
 export const useGetAnalyticsPages = (connectionId?: string) => {
+  const queryClient = useQueryClient();
+
+  // The AI agent writes a page that is not open straight to the store: read
+  // the list again, so the page opens with what the agent wrote.
+  useEffect(() => {
+    if (!connectionId) return undefined;
+    return AnalyticsPagesService.onChanged((change) => {
+      if (change?.connectionId !== connectionId) return;
+      queryClient.invalidateQueries({
+        queryKey: ANALYTICS_PAGES_KEYS.list(connectionId),
+      });
+    });
+  }, [connectionId, queryClient]);
+
   return useQuery({
     queryKey: ANALYTICS_PAGES_KEYS.list(connectionId!),
     queryFn: () => AnalyticsPagesService.list(connectionId!),

@@ -7,6 +7,7 @@ import {
   slotRegistry,
   statusBarItems,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import { chatToolCallRenderers } from '../../../src/renderer/components/chat/contributions/registry';
 import { STUDIO_SLOTS } from '../../../src/extensionApi/renderer';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { dbtManifest } from '../../../src/extensions/dbt/manifest.shared';
@@ -32,6 +33,12 @@ registerFallbackFileView({
 
 // The extension under test adds the dbt project type itself.
 (global as any).removeDbtProjectType();
+
+// ESM-only packages below the display of the dbt tool calls in the chat;
+// not under test.
+jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
+jest.mock('remark-gfm', () => () => undefined);
+jest.mock('rehype-highlight', () => () => undefined);
 
 // The screens themselves have their own tests; here only what the extension
 // adds to Studio, and takes back, is under test.
@@ -202,6 +209,20 @@ describe('dbt extension, UI half', () => {
         .id,
     ).toBe('plain');
 
+    // How the chat shows the calls of the dbt tools.
+    expect(
+      chatToolCallRenderers
+        .list()
+        .map((renderer) => renderer.id)
+        .filter((id) => id.startsWith('dbt.')),
+    ).toEqual([
+      'dbt.read-model',
+      'dbt.write-model',
+      'dbt.list-models',
+      'dbt.logs',
+      'dbt.run-command',
+    ]);
+
     // `dbt ...` typed into the CONSOLE panel: the installed dbt, in the
     // project folder.
     expect(
@@ -244,6 +265,9 @@ describe('dbt extension, UI half', () => {
     await host.apply([description('disabled')]);
     expect(listProjectTypes().map((type) => type.id)).toEqual(['analytics']);
     expect(projectMenuGroups.get('dbt.commands')).toBeUndefined();
+    expect(
+      chatToolCallRenderers.list().some((r) => r.id.startsWith('dbt.')),
+    ).toBe(false);
     expect(resolveFileView(sqlTab, dbtProject).id).toBe('plain');
     expect(
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),

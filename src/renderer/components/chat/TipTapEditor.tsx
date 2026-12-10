@@ -32,6 +32,12 @@ interface TipTapEditorProps {
   placeholder?: string;
   disabled?: boolean;
   onSubmit?: () => void; // Enter to send (Shift+Enter for newline)
+  /**
+   * Sees every key before the editor does. Returning true takes the key:
+   * the editor does nothing with it and Enter does not send (the open
+   * command menu uses the arrows, Enter, Tab and Escape).
+   */
+  onKeyDown?: (event: KeyboardEvent) => boolean;
 }
 
 // Pasted line breaks are stored as "\n" inside the text (see handlePaste).
@@ -45,14 +51,25 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
   placeholder,
   disabled,
   onSubmit,
+  onKeyDown,
 }) => {
   const [focused, setFocused] = React.useState(false);
+  // The editor keeps the props it was created with; the newest `onKeyDown`
+  // is read through a ref.
+  const onKeyDownRef = React.useRef(onKeyDown);
+  onKeyDownRef.current = onKeyDown;
+  // True while a key that `onKeyDown` took travels on to handleKeyDown.
+  const keyTakenRef = React.useRef(false);
   const tiptapEditor = useEditor({
     extensions: [StarterKit],
     content: value || '',
     parseOptions: VALUE_PARSE_OPTIONS,
     editable: !disabled,
     editorProps: {
+      handleKeyDown: (_view, event) => {
+        keyTakenRef.current = onKeyDownRef.current?.(event) === true;
+        return keyTakenRef.current;
+      },
       // Paste as plain text (strip formatting). This has to run inside
       // ProseMirror's own paste handling: a React onPaste on EditorContent
       // fires after ProseMirror has already inserted the clipboard content,
@@ -82,9 +99,12 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
       value !== undefined &&
       value !== tiptapEditor.getHTML()
     ) {
+      const wasFocused = tiptapEditor.isFocused;
       tiptapEditor.commands.setContent(value, {
         parseOptions: VALUE_PARSE_OPTIONS,
       });
+      // Text set from outside (a picked command) is typed on at its end.
+      if (wasFocused && value) tiptapEditor.commands.focus('end');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
@@ -94,6 +114,10 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
   const handleKeyDown = React.useCallback(
     (e: React.KeyboardEvent) => {
       if (disabled) return;
+      if (keyTakenRef.current) {
+        keyTakenRef.current = false;
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         const text = tiptapEditor?.getText() || '';

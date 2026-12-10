@@ -1,5 +1,6 @@
 import type { BaseAgentConfig } from './baseAgentConfig';
 import type { EnrichedConnectionMeta } from './agentTypes';
+import { STUDIO_CHAT_SCOPE } from '../../../../types/agentEvents';
 
 /** What the agent of a screen gets for one run of the chat. */
 export interface ScreenAgentContext {
@@ -45,34 +46,38 @@ export interface ScreenAgentOptions {
 }
 
 const factories = new Map<string, ScreenAgentFactory>();
-const optionsByScreen = new Map<string, ScreenAgentOptions>();
+const optionsByScope = new Map<string, ScreenAgentOptions>();
 
 /**
- * Adds the AI agent of a screen: the chat opened with this `screenKey` runs
- * it. Returns the function that takes it out again. One agent per screen
- * key; `project` is Studio's own.
+ * Adds the AI agent of a chat scope (the assistant of a screen): the chat
+ * opened with this `scope` runs it. Returns the function that takes it out
+ * again. One agent per scope; `project` is Studio's own.
  */
 export function registerScreenAgent(
-  screenKey: string,
+  scope: string,
   factory: ScreenAgentFactory,
   options: ScreenAgentOptions = {},
 ): () => void {
-  if (screenKey === 'project' || factories.has(screenKey)) {
-    throw new Error(`The "${screenKey}" screen already has an AI agent`);
+  // `project` and the full-window chat have Studio's own agents.
+  if (
+    scope === 'project' ||
+    scope === STUDIO_CHAT_SCOPE ||
+    factories.has(scope)
+  ) {
+    throw new Error(`The "${scope}" chat already has an AI agent`);
   }
-  factories.set(screenKey, factory);
-  optionsByScreen.set(screenKey, options);
+  factories.set(scope, factory);
+  optionsByScope.set(scope, options);
   return () => {
-    if (factories.get(screenKey) !== factory) return;
-    factories.delete(screenKey);
-    optionsByScreen.delete(screenKey);
+    if (factories.get(scope) !== factory) return;
+    factories.delete(scope);
+    optionsByScope.delete(scope);
   };
 }
 
-export const getScreenAgent = (
-  screenKey: string,
-): ScreenAgentFactory | undefined => factories.get(screenKey);
+export const getScreenAgent = (scope: string): ScreenAgentFactory | undefined =>
+  factories.get(scope);
 
 export const getScreenAgentOptions = (
-  screenKey: string,
-): ScreenAgentOptions | undefined => optionsByScreen.get(screenKey);
+  scope: string,
+): ScreenAgentOptions | undefined => optionsByScope.get(scope);

@@ -7,6 +7,8 @@ import type { SqlRendererExports } from '../../../extensionApi/sql';
 import SqlScreen from './SqlScreen';
 import { sqlDashboardCard, sqlNavigationItem } from './contributions';
 import { ipc } from './ipc';
+import { bindSqlEditorBridge } from './editorBridge.service';
+import { sqlChatScope, sqlEditorToolCalls } from './sqlChat';
 import { SqlFileEditor, sqlFileView } from './fileView/SqlFileEditor';
 import { projectDataSection } from './fileView/data/ProjectDataSection';
 import { plainSqlResultsPanel } from './fileView/results/PlainSqlResultsPanel';
@@ -19,6 +21,8 @@ import { bindDbtApi } from './fileView/runsAsWritten';
 const activate = (api: ExtensionRendererApi): SqlRendererExports => {
   // The extension's own code reaches the main process through `api.ipc`.
   ipc.bind(api.ipc);
+  // The agents reach the editor that is open in this window through this.
+  bindSqlEditorBridge(api);
   // Which `.sql` files are dbt SQL is asked from the dbt extension.
   bindDbtApi(api);
 
@@ -34,6 +38,11 @@ const activate = (api: ExtensionRendererApi): SqlRendererExports => {
   });
 
   api.dashboard.addCard(sqlDashboardCard);
+
+  // The assistant of the screen: its badge and empty text, and how the
+  // chat shows the tool that writes into the SQL editor.
+  api.ai.chat.addScope(sqlChatScope);
+  api.ai.chat.renderers.addToolCall(sqlEditorToolCalls);
 
   // A .sql file of a project opens in the editor with the run controls of
   // plain SQL: a gutter arrow per statement and Run on the top bar.

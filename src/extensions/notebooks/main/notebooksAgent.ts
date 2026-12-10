@@ -1,12 +1,11 @@
-import { ToolLoopAgent, stepCountIs, tool } from 'ai';
-import { z } from 'zod';
+import { ToolLoopAgent, stepCountIs } from 'ai';
 import type { BaseAgentConfig } from '../../../extensionApi/studioMain/agentBase';
 import { createStudioCloudTools } from '../../../extensionApi/studioMain/cloudTools';
 import { createStudioConnectionsTools } from '../../../extensionApi/studioMain/connectionsTools';
 import { createStudioDuckLakeTools } from '../../../extensionApi/studioMain/duckLakeTools';
 import { isDuckLakeConnection } from '../../../extensionApi/studioMain/ducklakeShared';
-import { createStudioNotebooksTools } from './notebooks.tools';
-import { createPythonNotebookTools } from './pythonNotebook.tools';
+import { readOnlyToolNames } from '../../../extensionApi/studioMain/aiToolsets';
+import { createNotebookTools, notebookToolset } from './notebooksToolset';
 import { createStudioSqlTools } from '../../../extensionApi/studioMain/sqlTools';
 import { TOOL_FLAGS } from '../../../extensionApi/studioMain/toolRegistry';
 import { NotebooksService } from './notebooks.service';
@@ -72,7 +71,11 @@ async function buildNotebookContextSummary(
   }
 }
 
-/** Tools every notebook agent may use in Ask mode (both notebook kinds). */
+/**
+ * Tools the notebook agent may use in Ask mode: Studio's and dbt's that
+ * only read, and the notebook's own (the kernel ones exist in Python
+ * notebooks only).
+ */
 const READ_ONLY_TOOLS = [
   'studio_sql_schema_extract',
   'studio_ducklake_schema_extract',
@@ -85,15 +88,7 @@ const READ_ONLY_TOOLS = [
   'listDirectory',
   'readFile',
   'pathExists',
-  'notebooks_get_state',
-  'notebooks_cell_read',
-  'notebooks_cell_result',
-];
-
-const PYTHON_READ_ONLY_TOOLS = [
-  ...READ_ONLY_TOOLS,
-  'notebooks_variables',
-  'notebooks_packages_list',
+  ...readOnlyToolNames(notebookToolset),
 ];
 
 /**
@@ -262,9 +257,10 @@ The notebook UI handles large datasets efficiently using server-side pagination.
     ...createStudioConnectionsTools(),
     ...createStudioCloudTools(),
     ...schemaTools,
-    ...(isPython
-      ? createPythonNotebookTools(options.conversationId)
-      : createStudioNotebooksTools(options.conversationId)),
+    ...createNotebookTools(options.conversationId, isPython, {
+      connectionId,
+      notebookId,
+    }),
   };
 
   // If a dbt project is linked, create the pure NodeJS filesystem/DBT tools
@@ -276,18 +272,7 @@ The notebook UI handles large datasets efficiently using server-side pagination.
       }
     : {};
 
-  const readOnlyTools = isPython ? PYTHON_READ_ONLY_TOOLS : READ_ONLY_TOOLS;
   const disabledTools = new Set(options.disabledTools ?? []);
-
-  const makeAskModeStub = (toolName: string): any => {
-    return tool({
-      description: `[ASK MODE] ${toolName} is not available. Inform the user to switch to Code mode.`,
-      inputSchema: z.object({}),
-      execute: async () => ({
-        error: `"${toolName}" is not available in Ask mode. To execute queries or modify the notebook, please switch to Code mode using the mode selector at the bottom of the chat.`,
-      }),
-    } as any);
-  };
 
   const baseTools: Record<string, any> = {};
   const register = (name: string, toolDef: any) => {
@@ -297,10 +282,7 @@ The notebook UI handles large datasets efficiently using server-side pagination.
     ) {
       return;
     }
-    baseTools[name] =
-      isAskMode && !readOnlyTools.includes(name)
-        ? makeAskModeStub(name)
-        : toolDef;
+    baseTools[name] = toolDef;
   };
 
   Object.entries(studioTools).forEach(([name, toolDef]) =>
@@ -314,7 +296,13 @@ The notebook UI handles large datasets efficiently using server-side pagination.
   // Legacy: one step to read notebook state and one to explain it, so a
   // single-step limit can't persist a tool-only message with no answer.
   const maxSteps = Math.max(base.maxSteps, isPython ? 12 : 2);
-  const runtime = composeAgentRuntime(base, systemInstructions, baseTools);
+  // In Ask mode the tools that are not read-only are given as a stub that
+  // tells the model to ask for Code mode.
+  const runtime = composeAgentRuntime(base, systemInstructions, baseTools, {
+    toolMode: options.toolMode,
+    readOnlyTools: READ_ONLY_TOOLS,
+    codeModeFor: 'execute queries or modify the notebook',
+  });
 
   return new ToolLoopAgent({
     model: base.model as any,

@@ -9,10 +9,15 @@
  * the transitional `pipelineShared`.
  */
 export * from './agentEvents';
+export * from './aiProviderImages';
+export * from './aiProvidersController';
 export * from './analyticsPagesTypes';
 export * from './chartDataTransformer';
 export * from './chartRenderer';
 export * from './chat';
+export * from './chatContext';
+export * from './chatToolCallDisplay';
+export * from './chatToolFileChanges';
 export * from './cli';
 export * from './clipboard';
 export * from './cloudAction';
@@ -34,6 +39,7 @@ export * from './duckLakeCompletions';
 export * from './ducklakeShared';
 export * from './editor';
 export * from './extensionExports';
+export * from './fileTypeIcon';
 export * from './fileViews';
 export * from './gitService';
 export * from './helpers';

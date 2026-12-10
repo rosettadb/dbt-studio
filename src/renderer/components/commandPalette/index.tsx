@@ -137,8 +137,14 @@ export const CommandPalette: React.FC = () => {
   const theme = useTheme();
   const navigate = useNavigate();
   const { openFile, openFileAt, revealFolderInTree } = useTabs();
-  const { isSidebarOpen, setIsSidebarOpen, isChatOpen, setIsChatOpen } =
-    useAppContext();
+  const {
+    isSidebarOpen,
+    setIsSidebarOpen,
+    isChatOpen,
+    setIsChatOpen,
+    isAiWorkspace,
+    setIsAiWorkspace,
+  } = useAppContext();
   const registeredCommands = React.useSyncExternalStore(
     subscribeCommands,
     getCommands,
@@ -341,6 +347,18 @@ export const CommandPalette: React.FC = () => {
           icon: <Code sx={{ fontSize: 16 }} />,
           run: () => setIsChatOpen?.(!isChatOpen),
         },
+        ...(setIsAiWorkspace
+          ? [
+              {
+                id: 'command-ai-workspace',
+                label: isAiWorkspace
+                  ? 'Leave the AI workspace'
+                  : 'Open the AI workspace',
+                icon: <Code sx={{ fontSize: 16 }} />,
+                run: () => setIsAiWorkspace(!isAiWorkspace),
+              },
+            ]
+          : []),
       ];
       const matches = commands.filter((item) =>
         `${item.label} ${item.description ?? ''}`
@@ -510,6 +528,8 @@ export const CommandPalette: React.FC = () => {
     setIsSidebarOpen,
     isChatOpen,
     setIsChatOpen,
+    isAiWorkspace,
+    setIsAiWorkspace,
     lowerQuery,
     selectedProject?.id,
     navigationElements,

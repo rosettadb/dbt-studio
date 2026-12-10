@@ -101,6 +101,17 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.monaco` | The Monaco namespace all editors share: languages, autocomplete, formatting, hover |
 | `api.files.onWillSave / onDidSave / onDidOpen / onDidClose` | Hooks before and after a file is saved, and when it is opened or closed |
 | `api.commands.add(command)` | A command in the command palette |
+| `api.ai.chat.addScope(scope)` | How the assistant of a screen presents itself: header badge, when it cannot be used yet, the text of an empty chat (section 4.9) |
+| `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu |
+| `api.ai.chat.input.addAction(action)` | A button next to Send |
+| `api.ai.chat.commands.add(command)` | A slash command that does something in the window (section 4.9) |
+| `api.ai.chat.message.addAction(action)` | A button under an assistant message |
+| `api.ai.chat.renderers.addCodeBlock(renderer)` | A component for the fenced code blocks of a language |
+| `api.ai.chat.renderers.addToolCall(renderer)` | How the chat shows the calls of your tools |
+| `api.ai.chat.widgets.add(widget)` | A component right under the finished calls of your tools: a table, a chart (section 4.9) |
+| `api.ai.chat.panels.add(panel)` | A panel next to the conversation of the full-window chat (section 4.9) |
+| `api.ai.speech.capabilities() / transcribe(audio) / synthesize(text) / requestMicrophone()` | Speech to text and text to speech, done by the AI providers the user configured (section 4.9) |
+| `api.ai.providers.add(provider)` | How a kind of AI provider shows in Studio: its name and icon, its fields in the Add AI Provider dialog, its card (section 6.7) |
 | `api.app.addProvider(provider)` | A React provider around the whole app |
 | `api.ipc.invoke(channel, ...args)` / `api.ipc.on(channel, listener)` | Calls to and events from your main half |
 | `api.bridge.handle(operation, handler)` | An answer to `api.bridge.request` from your main half |
@@ -228,7 +239,7 @@ api.workspaceTabs.add(STUDIO_WORKSPACES.sql, {
   icon: MyIcon,
   Sidebar: MySidebar,     // receives { connectionId, connectionName, state, setState, onSchemaChange }
   Main: MyMain,           // same props
-  assistant: (state) => ({ screenKey: 'sql' }),   // which AI assistant to use; optional
+  assistant: (state) => ({ scope: 'sql' }),       // which AI assistant to use; optional
 });
 ```
 
@@ -583,6 +594,156 @@ Limits today:
 
 `examples/clickhouse` is a complete adapter in two plain files, with no dependencies (it talks to ClickHouse over HTTP). It declares dbt support, so dbt projects can use a ClickHouse connection.
 
+### 4.9 The AI chat
+
+The chat itself is Studio's: the window, the conversation list, the message stream. An extension adds pieces to it under `api.ai.chat`. Studio adds its own pieces (the header menu, the display of its own tools) through the same calls, so an extension's piece is not treated differently.
+
+**The chat context.** Every piece gets what the chat is about, and can use it to decide whether it shows (`when`):
+
+| Field | |
+|---|---|
+| `scope` | The kind of chat: `project`, `sql`, `notebooks`, `analytics`, or the scope your screen gave its assistant (`<ChatWindow scope="...">`, or `assistant` in section 4.3). Any string. |
+| `conversationId` | The open conversation, once there is one |
+| `projectId`, `projectPath` | The selected project |
+| `connectionId`, `notebookId`, `pageId` | What the screen of the chat has open |
+| `toolMode` | `chat` is Ask (read-only), `agent` is Code |
+| `isStreaming` | True while the assistant is answering |
+
+A component deeper in your tree reads the same with `useChatContext()` from `@rosetta/studio-api`.
+
+**The scope of a screen.** The extension that owns a screen says how the assistant of that screen presents itself:
+
+```tsx
+api.ai.chat.addScope({
+  id: 'notebooks',                                   // the scope of the screen's assistant
+  badge: { label: 'NOTEBOOKS', color: '#7b1fa2', tooltip: (chat) => 'Notebooks — notebook tools active' },
+  disabledReason: (chat) => (chat.notebookId ? null : 'Select a notebook to start AI Agent'),
+  emptyState: { title: 'Notebook Agent Ready', subtitle: '...', bullets: [{ text: 'Explain and fix failing cells', icon: BugReportIcon }] },
+});
+```
+
+All three are optional. With `disabledReason` the input is usable exactly when it returns null, and its text shows in the input while it is not. Without `emptyState` an empty chat shows Studio's general text. `src/extensions/notebooks/renderer/notebooksChat.ts` is the example.
+
+**Buttons.** Each is a small component; `order` places it (lowest first), `when` hides it.
+
+```tsx
+api.ai.chat.header.addAction({ id: 'my.export', Component: ExportButton });          // left of New Chat; gets the chat context
+api.ai.chat.header.addMenuItem({                                                      // the three-dots menu; Studio's own use 100 to 500
+  id: 'my.settings', order: 600, label: 'My settings', icon: TuneIcon,
+  onSelect: ({ navigate }) => navigate('/app/settings/my-extension'),
+});
+api.ai.chat.input.addAction({                                                         // left of Send
+  id: 'my.dictate',
+  when: (chat) => chat.scope === 'sql',
+  Component: ({ text, setText, send, disabled }) => <DictateButton disabled={disabled} onText={setText} />,
+});
+api.ai.chat.message.addAction({ id: 'my.read-aloud', Component: ReadAloudButton });   // under a finished assistant message; gets { messageId, content }
+```
+
+An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it), `send(text?)` (sends `text`, or what is typed) and `disabled` (no session, or a run in flight).
+
+**Slash commands.** Typing `/` in the message input opens a menu of commands; the arrows move, Tab completes the marked one for its arguments, Enter runs it, Escape closes the menu. A command that does something in the window is added here:
+
+```tsx
+api.ai.chat.commands.add({
+  id: 'my.format',
+  name: 'format',                                   // typed as /format; lowercase letters, digits, - _ :
+  description: 'Formats the query in the editor',   // the line in the menu
+  argumentHint: '[dialect]',
+  when: (chat) => chat.scope === 'sql',
+  run: async ({ args, setText, send, connectionId }) => {
+    await formatEditor(connectionId, args);         // nothing is sent unless the command sends it
+  },
+});
+```
+
+`run` gets the chat context plus `args` (what was typed after the name), `setText(text)` and `send(text)`. An error it throws is shown as a toast. A command that only sends a prompt to the assistant is added from the main half (`api.ai.commands.add`, section 6.6); the menu lists both, and when both halves have a command of one name, the one of the window runs. A `/text` that is no command of the chat is sent as an ordinary message.
+
+**Code blocks.** A renderer takes the fenced code blocks of its languages, in place of Studio's code box:
+
+```tsx
+api.ai.chat.renderers.addCodeBlock({
+  id: 'my.mermaid',
+  languages: ['mermaid'],                            // lowercase
+  Component: ({ code, language, filename }) => <Diagram source={code} />,
+});
+```
+
+The first renderer that lists the language and whose `when` accepts the chat is used, lowest `order` first. Inline code and blocks without a language stay Studio's.
+
+**Tool calls.** The extension that gives the assistant a tool (section 6.2) also says how its calls show. A tool nobody describes shows as "Used <tool name>" with its arguments and result as JSON.
+
+```tsx
+api.ai.chat.renderers.addToolCall({
+  id: 'pipeline.write',
+  tools: ['studio_pipeline_generate', 'studio_pipeline_update'],
+  kind: 'write',
+  hideRawResult: true,
+  summary: (call) => ({ icon: <FileTypeBadge filename="load.yml" />, label: toolCallLabel(call, { done: 'Updated load.yml', error: 'Failed updating load.yml', running: 'Updating load.yml' }) }),
+  renderArguments: (call) => <Box>Update pipeline: {String(call.args.path)}</Box>,
+  renderResult: (call) => ((call.result as any).success ? <Box>Updated</Box> : undefined),
+  fileChange: (call, projectPath) => pipelineFileChange(call, projectPath),
+});
+```
+
+| Field | What Studio does with it |
+|---|---|
+| `tools` | The tool names the renderer shows. The first renderer registered for a name is used. |
+| `summary(call)` | The line of the call: `icon`, `label`, and `suffix` right after the label. `call` has `toolName`, `args`, `result`, `error`, `status` (`running`, `done`, `error`) and `durationMs`. |
+| `renderArguments(call)` / `renderResult(call)` | What the opened row shows. Return undefined for the general display. One that throws also falls back to it. |
+| `hideRawResult` | Leaves out the raw JSON of the result the opened row offers. Set it when the result holds content the chat should not repeat. |
+| `kind` | `read`, `write` or `run`: the group the call is in for conversations saved before steps were kept in order. Defaults to `read`. |
+| `fileChange(call, projectPath)` | The project file a finished call wrote: `{ path (absolute), added, removed, discard }`, or null. The chat lists it under "Files With Changes" and the project editor refreshes its tab. `discard` says how Discard takes it back: `{ action: 'delete' }` for a file the call created, `{ action: 'restore', content }` with the text before the call, or `{ action: 'rollback', mutationId }` for a write of Studio's file tools. Without `discard` the file is refreshed but not listed. Return null for a path outside the project. |
+
+`@rosetta/studio-api` has the pieces Studio's own displays are built from: `toolCallLabel`, `ChatToolCode` (a code box, highlighted on request), `ChatToolDuration`, `fileReadToolDisplay` and `fileWriteToolDisplay` (the whole display of a tool that reads or writes one file by `filePath`, the way `readFile` and `writeFile` show), `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge`.
+
+`src/extensions/pipeline/renderer/pipelineToolCalls.tsx` (own display, results hidden, discard by restore) and `src/extensions/dbt/renderer/dbtToolCalls.tsx` (Studio's file displays reused for the dbt model tools) are the examples.
+
+**The full-window chat.** The AI workspace (the button in the top bar, or "Open the AI workspace" in the command palette) turns the whole window into one chat with the scope `studio`. It is one conversation that is never closed or switched; the screens stay mounted behind it, so what is open in them is still there on the way back, and going to a screen from the chat leaves the workspace. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
+
+**Widgets.** A widget is a component the chat shows right under a finished call of your tools, without the user opening the call:
+
+```tsx
+api.ai.chat.widgets.add({
+  id: 'my.chart-preview',
+  tools: ['my_chart_build'],                              // the calls it shows
+  when: (chat) => chat.scope === 'studio',                // next to your own screen the screen shows it
+  Component: ({ call, connectionId }) => <ChartPreview spec={(call.result as any).spec} />,
+});
+```
+
+- `Component` gets the chat context plus `call` (`toolName`, `args`, `result`, `durationMs`). Return null to show nothing for a call.
+- A call that failed or is still running has no widget. The first widget that lists the tool and whose `when` accepts the chat is used, lowest `order` first. A widget that throws shows nothing; the line of the call stays.
+- The result of a tool is also what the model reads on every later step, so keep it small: return what the widget needs to fetch the rest (an id, a path), not the data itself.
+- Studio's own example is the table of rows under a SQL call (`src/renderer/components/chat/queryResultWidget.tsx`).
+
+**Side panels.** A panel sits to the right of the conversation of the full-window chat and stays while the user talks. Its button is in the chat header; one panel is open at a time:
+
+```tsx
+api.ai.chat.panels.add({
+  id: 'my.lineage',
+  title: 'Lineage',                                       // the tooltip of the button and the heading
+  icon: AccountTreeIcon,
+  when: (chat) => Boolean(chat.projectPath),
+  Component: ({ projectPath, conversationId }) => <LineagePanel projectPath={projectPath} />,
+});
+```
+
+The docked chat of a screen has no room for panels and does not show them.
+
+**Speech.** `api.ai.speech` lets an extension listen and speak without holding a key: Studio has an AI provider do the work in the main process (the kind of a provider says it can, section 6.7).
+
+```ts
+const { transcribe, synthesize } = await api.ai.speech.capabilities();   // what the configured providers can do now
+if (await api.ai.speech.requestMicrophone()) { /* record with MediaRecorder */ }
+const words = await api.ai.speech.transcribe(recordingBlob, { language: 'en' });   // at most 25 MB
+const audio = await api.ai.speech.synthesize('There are 42 orders.');              // at most 4 000 characters; a Blob to play
+```
+
+- `capabilities()` is false for both until the user has a provider whose kind has speech (of the ones Studio ships with: OpenAI). Ask again when a chat opens; the providers may have changed.
+- `requestMicrophone()` asks the operating system (macOS shows its dialog the first time) and is false when the user has to allow the microphone in the system settings.
+- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send (`input.addAction`), Read aloud under an answer (`message.addAction`), a voice mode switch in the header (`header.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
+
 ## 5. Libraries Studio shares with the UI half
 
 These must be Studio's own copies; do **not** bundle them. Mark them as externals:
@@ -599,6 +760,7 @@ These must be Studio's own copies; do **not** bundle them. Mark them as external
 | Cloud runs and tasks | `useCloudRuns`, `useCloudRunActionId`, `useActiveCloudRun`, `useCloudActionStatus`, `useCloudActionLogs`, `usePipelineActionId`, `useTaskManager`, `useTaskChannel`, `useIsTaskTypeActive` |
 | Services | `projectsServices`, `settingsServices`, `getFileContent`, `getFileStatus`, `isFileUnpushed`, `secureStorageService`, `materializeSnowflakeToken`, `client` (typed calls to Studio's main process), `QUERY_KEYS` |
 | Paths | `path`, `splitSegments`, `toPosix`, `isInside` |
+| AI chat | `useChatContext`, `toolCallLabel`, `ChatToolCode`, `ChatToolDuration`, `fileReadToolDisplay`, `fileWriteToolDisplay`, `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge` (section 4.9) |
 | Types | `Project`, `FileNode`, `SettingsType`, cloud action types, ... |
 
 This list grows as more of Studio's own tools become extensions. Anything else your extension needs is bundled into it.
@@ -659,17 +821,23 @@ exports.deactivate = () => { /* stop what you started outside api */ };
 |---|---|
 | `api.ipc.handle(channel, handler)` | Answers `api.ipc.invoke(channel, ...)` from the UI half |
 | `api.ipc.send(channel, payload, target?)` | Sends an event to the UI half (`api.ipc.on`) in every window, or one |
-| `api.bridge.request(operation, payload, { timeoutMs })` | Asks the UI half for something only the open UI knows; it answers with `api.bridge.handle`. Rejects after 15 s by default if no window answers. |
+| `api.bridge.request(operation, payload, { target, timeoutMs })` | Asks the UI half for something only the open UI knows; it answers with `api.bridge.handle`. Goes to every window unless `target` is given. Rejects after 15 s by default if no window answers. Section 6.1 has the pattern. |
 | `api.workspace.onDidSaveFile(listener)` | Runs after a project file was written |
 | `api.windows.getMainWindow()` | Studio's main window, or null while it is not open |
 | `api.connections.register(connection)` | Adds a database Studio can connect to (section 4.8) |
 | `api.connections.onWillDelete(listener)` | Runs before a connection is deleted. Studio waits for it; a listener that throws stops the deletion and the user sees the message. A DuckLake instance comes as `ducklake-<id>`. |
-| `api.agents.add(screenKey, factory, options?)` | The AI agent of a screen (section 6.1) |
-| `api.agents.addFileContextEnhancer(enhancer)` | What the extension knows about the file the user has open, when it goes to an assistant as context (section 6.3) |
-| `api.projectAgent.addTools(toolset)` | Tools for the project agent (section 6.2) |
-| `api.projectAgent.setProfile(projectType, profile)` | The tools and instructions of the project agent in one kind of project (section 6.2) |
+| `api.ai.agents.add(scope, factory, options?)` | The AI agent of a screen's chat (section 6.1) |
+| `api.ai.tools.add(toolset)` | Makes the extension's own tools for the assistant known to Studio (section 6.1) |
+| `api.ai.agents.addFileContextEnhancer(enhancer)` | What the extension knows about the file the user has open, when it goes to an assistant as context (section 6.3) |
+| `api.ai.projectAgent.addTools(toolset)` | Tools for the project agent (section 6.2) |
+| `api.ai.projectAgent.setProfile(projectType, profile)` | The tools and instructions of the project agent in one kind of project (section 6.2) |
+| `api.ai.skills.add(skill)` | Instructions the assistant loads only when a request calls for them (section 6.6) |
+| `api.ai.commands.add(command)` | A slash command of the chat that sends a prompt (section 6.6) |
+| `api.ai.attachments.add(handler)` | Reads a kind of file the user attaches to a message, as text (section 6.6) |
+| `api.ai.mcp.addServer(serverId, server)` | An MCP server that is there while the extension is on (section 6.6) |
+| `api.ai.providers.add(definition)` | A kind of AI provider: how its models are built, listed and tested (section 6.7) |
+| `api.ai.mcp.setServerCommand(serverId, resolve)` | Says which program a local (stdio) MCP server is started with, in place of the command in its saved entry. `resolve` runs each time the server starts; undefined leaves the saved command. One extension per server. |
 | `api.projectTypes.register(definition, main)` | A kind of project: what it does in the main process (section 6.5) |
-| `api.mcp.setServerCommand(serverId, resolve)` | Says which program a local (stdio) MCP server is started with, in place of the command in its saved entry. `resolve` runs each time the server starts; undefined leaves the saved command. One extension per server. |
 | `api.factoryReset.addTargets(provider)` | Files and folders outside Studio's own folders that "Reset to factory settings" must delete too |
 | `api.startup.addTask({ id, run })` | Work to do while Studio starts, behind the splash screen. `run({ setMessage })` can change the splash line. A task that throws is logged and Studio still starts. |
 | `api.studio` | Studio's own backend pieces (below) |
@@ -694,7 +862,7 @@ exports.activate = (api) => {
 
 | Group | Pieces |
 |---|---|
-| Agents | `ToolLoopAgent`, `tool`, `stepCountIs`, `z` (Studio's copies of the AI SDK and zod: use these, not your own bundled copies), `composeAgentRuntime`, `AgentService` (the context of a running chat, the SQL editor bridge), `TerminalConfirmGate`, `truncateToolResult`, `isToolEnabled` |
+| Agents | `ToolLoopAgent`, `tool`, `stepCountIs`, `z` (Studio's copies of the AI SDK and zod: use these, not your own bundled copies), `composeAgentRuntime`, `AgentService` (the context of a running chat), `TerminalConfirmGate`, `truncateToolResult`, `isToolEnabled` |
 | Tool sets for an agent | `createStudioSqlTools`, `createSqlResultInspectorTools`, `createStudioDuckLakeTools`, `createStudioCloudTools`, `createStudioConnectionsTools`, `createFilesystemTools`. The dbt tools of a project come from the dbt extension (section 6.4). |
 | Connections and data | `ConnectorsService`, `DuckLakeService`, `getConnector`, `agentHintFor`, `databaseStore` (database.json), `MainDatabaseService` (SQLite), `onWillDeleteConnection` |
 | Databases as dbt sees them | `getDbtConnector`, `requireDbtConnector`, `dbtConnectorForAdapter`: the part of a connection that writes and reads its entry in a project's profiles.yml and gives its JDBC URL and `main.conf` entry, for Studio's own databases and those an extension declared dbt support for |
@@ -708,10 +876,12 @@ The list is `src/extensionApi/studioMain/index.ts` plus `src/extensionApi/shared
 
 ### 6.1 The AI agent of a screen
 
-A screen that opens the assistant gives its chat a `screenKey` (the SQL Editor uses `sql`). The extension that owns the screen says which agent answers there:
+Everything about the assistant is under `api.ai`. (Until Studio 2.0 these calls were `api.agents`, `api.projectAgent` and `api.mcp`; those names are gone.)
+
+A screen that opens the assistant gives its chat a `scope` (the SQL Editor uses `sql`). The extension that owns the screen says which agent answers there:
 
 ```ts
-api.agents.add('sql', (base, context) => createSqlAgent(base, {
+api.ai.agents.add('sql', (base, context) => createSqlAgent(base, {
   connectionMeta: context.connectionMeta,
   enabledTools: context.enabledTools,
   skills: context.skills,
@@ -725,20 +895,87 @@ api.agents.add('sql', (base, context) => createSqlAgent(base, {
 - The factory returns the agent (Studio's own are `ToolLoopAgent`s from the `ai` package, put together with `composeAgentRuntime`).
 - `options.emptyAnswerFallback(toolCalls)` may return what to say when the model ends a run without writing anything; null leaves Studio's general message.
 
-One agent per screen key. `project` is Studio's own. While the extension is off, the chat of its screen cannot run.
+One agent per scope. `project` is Studio's own. While the extension is off, the chat of its screen cannot run.
+
+**The extension's own tools.** The tools an extension wrote for its screen (the cells of the open notebook, the SQL in the open editor) are declared once as a toolset and registered, so Studio knows their names and which of them only read, and can give them to its other agents too:
+
+```ts
+export const sqlEditorToolset = {
+  id: 'sql.editor',                                  // prefixed with the extension's name
+  description: 'Read and replace the SQL in the SQL Editor tab the user has open.',
+  tools: [
+    { name: 'studio_monaco_read', description: 'Read the SQL in the open SQL Editor tab', readOnly: true },
+    { name: 'studio_monaco_update', description: 'Replace the SQL in the open SQL Editor tab with corrected SQL', readOnly: false },
+  ],
+  createTools: ({ conversationId, connectionId }) => createStudioMonacoTools(conversationId, { connectionId }),
+};
+
+api.ai.tools.add(sqlEditorToolset);
+```
+
+`description` is one line that says what the set is for. An agent with many toolsets (the full-window chat) does not give the model all tools at once: it lists each set with this line, and the model switches a set on with `useTools` when a request needs it. Without a description the set is listed with the descriptions of its tools.
+
+`tools` names every tool `createTools` can return. `createTools` gets the run (the conversation and what its screen has open: `connectionId`, `notebookId`, `pageId`, each possibly missing) and may be async. An id or a tool name that is already taken is refused. The extension's own agent builds its tools from the same object (`await sqlEditorToolset.createTools({ conversationId })`).
+
+**Tools do not need their screen.** A tool can be called from a chat that is not on the extension's screen, so it must not assume its screen is open:
+
+- It takes the ids of what it works on as optional inputs (`connectionId`, `notebookId`, `pageId`), and falls back to what `createTools` was given, then to the chat (`AgentService.getAgentContext(conversationId)`). With none of them it returns an error that names the id it needs.
+- It works on the open document when the document is open in the window of the chat, because that holds what the user sees, unsaved changes included. Otherwise it does the same thing in the main half, on the stored document. Only a tool about something that exists nowhere but in the window (the text in an editor that is not saved anywhere) may answer "open it first".
+- It does not check which screen the chat is on.
+
+**Reaching the open document: `api.bridge`.** This is the one way from a tool to the window. The UI half registers one handler in `activate`, which answers for the documents that are mounted and says at once when the one asked for is not:
+
+```ts
+// UI half
+const openEditors = new Map<string, EditorHandlers>();          // mounted editors, by connection
+export const registerSqlEditorBridge = (connectionId, handlers) => {
+  openEditors.set(connectionId, handlers);
+  return () => { if (openEditors.get(connectionId) === handlers) openEditors.delete(connectionId); };
+};
+
+api.bridge.handle('editor', async ({ op, connectionId, args }) => {
+  const editor = openEditors.get(connectionId);
+  if (!editor) return { open: false };                           // at once: main does not wait for a time-out
+  if (op === 'read') return { open: true, data: { content: editor.getContent() } };
+  editor.setContent(args.content);
+  return { open: true, data: { applied: true } };
+});
+```
+
+```ts
+// main half
+const target = AgentService.getAgentContext(conversationId)?.event.sender;   // the window of the chat
+const answer = await api.bridge.request('editor', { op: 'read', connectionId }, { target });
+if (!answer.open) { /* work on the stored document, or say that it must be open */ }
+```
+
+The handler is registered once, not per mounted component: a component only adds itself to the extension's own map while it is mounted (a `useEffect`). A handler that throws fails the request in the main half with its message. `timeoutMs` (default 15 s) is for a window that never answers; raise it for a request that waits for work in the window, such as running the queries of a page. Requests that still wait when the extension is switched off, or when Studio is factory reset, are failed by Studio. Do not build request/response channel pairs of your own for this.
+
+**Ask mode.** In Ask mode an agent must not change anything. `composeAgentRuntime` does that part when it is told which tools only read:
+
+```ts
+const runtime = composeAgentRuntime(base, instructions, tools, {
+  toolMode: context.toolMode,                        // `chat` is Ask
+  readOnlyTools: [...readOnlyToolNames(sqlEditorToolset), 'studio_sql_schema_extract', 'readFile'],
+  codeModeFor: 'execute queries or modify the editor',
+});
+return new ToolLoopAgent({ model: base.model, ...runtime, stopWhen: stepCountIs(base.maxSteps), prepareStep: base.prepareStep });
+```
+
+In Ask mode every tool of `tools` that is not in `readOnlyTools` is replaced by a stand-in: the model can still call it and is told at once that the user has to switch to Code mode to `codeModeFor`. In Code mode, and without the fourth argument, the tools are given as they are. The MCP tools, `loadSkill` and the memory tools Studio adds are never replaced.
 
 Shared tool sets an agent can use are in `api.studio` (section 6): connection SQL tools, DuckLake, cloud storage, connections, and the file tools of a linked project. The dbt tools of a linked dbt project come from the dbt extension: `api.extensions.getExports('rosetta.dbt')?.createAgentTools(projectPath)` (section 6.4). Build the agent with `api.studio.ToolLoopAgent` and `api.studio.tool`.
 
-When a tool has to reach something only the open window knows (the cells of the open notebook), the main half sends a request on its own channel to the window of the chat and waits for the answer: `AgentService.getAgentContext(conversationId)` gives that window (`context.event.sender`). `src/extensions/notebooks/main/notebookAgentBridge.ts` is a complete one, with time-out and factory-reset handling.
+**Running SQL.** `studio_sql_query` and `studio_ducklake_query` (from `createStudioSqlTools` / `createStudioDuckLakeTools`) take an optional `connectionId` / `instanceId`. When the SQL Editor has the connection open in the window of the chat, the statement is appended to the editor and runs there, and `studio_sql_get_agent_run_result` reads the outcome. Otherwise the tool runs the statement on the connection itself and returns the first rows. Statements that change data ask the user first in both cases.
 
-`src/extensions/sql/main/index.ts` (one agent), `src/extensions/analytics/main/index.ts` (agent and bridge) and `src/extensions/notebooks/main/index.ts` (agent, bridge, the empty-answer text, `onWillDelete`) are the examples.
+`src/extensions/sql/main/index.ts` (agent, editor bridge), `src/extensions/analytics/main/index.ts` (agent, page bridge) and `src/extensions/notebooks/main/index.ts` (agent, notebook bridges, the empty-answer text, `onWillDelete`) are the examples.
 
 ### 6.2 Tools for the project agent
 
 The assistant of the project screen is Studio's. An extension adds tools to it:
 
 ```ts
-api.projectAgent.addTools({
+api.ai.projectAgent.addTools({
   id: 'pipeline',
   tools: [
     { name: 'studio_pipeline_list', description: 'List pipeline YAML files in the active project', readOnly: true },
@@ -763,12 +1000,12 @@ api.projectAgent.addTools({
 
 The text goes into fixed places of the agent's instructions, so with one toolset the instructions read as if the tools were built in. A tool name that is already taken is refused. `src/extensions/pipeline/main/pipelineToolset.ts` is the example.
 
-How the chat shows a tool call (the line "Read pipeline", the result box) is still Studio's for every tool; an unknown tool gets the general display.
+How the chat shows the calls of these tools (the line "Read pipeline", the result box, the file under "Files With Changes") comes from the UI half of the same extension: `api.ai.chat.renderers.addToolCall` (section 4.9). A tool without a renderer gets the general display.
 
 **The profile of a project type.** What the project agent is in one kind of project comes from the extension that owns that kind: the dbt extension sets the profile of dbt projects.
 
 ```ts
-api.projectAgent.setProfile('dbt', {
+api.ai.projectAgent.setProfile('dbt', {
   tools: [{ name: 'readDbtModel', description: '...', readOnly: true }, /* ... */],
   createTools: ({ projectPath, conversationId, mainWindow, onFileWritten }) => ({ /* keyed by name */ }),
   createUnboundTools: () => ({ /* when no project is open */ }),
@@ -785,7 +1022,7 @@ api.projectAgent.setProfile('dbt', {
 When the file the user has open goes to an assistant, an extension can say what it is:
 
 ```ts
-api.agents.addFileContextEnhancer(async ({ filePath, content, projectPath }) => {
+api.ai.agents.addFileContextEnhancer(async ({ filePath, content, projectPath }) => {
   if (!filePath.endsWith('.job.yml')) return undefined;   // not mine
   return {
     fileType: 'job',
@@ -896,6 +1133,178 @@ api.projectTypes.register(jobsProjectType, {
 
 `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts` and `renderer/dbtProjectTypeUi.tsx` are the example.
 
+### 6.6 Skills, slash commands, attachments and MCP servers
+
+These four add to every assistant of Studio at once (the project chat and the chats of the screens), not to one agent. Each is there while the extension is on.
+
+**Skills.** A skill is a name, one line that says when it helps, and instructions. The assistant is told only the name and the line; it loads the instructions with the `loadSkill` tool when a request calls for them, so a skill costs almost nothing until it is used. `loadSkill` also names the files that come with the skill (those of its folder, or `files`); the assistant reads one with `readSkillFile` when the instructions refer to it. Keep `SKILL.md` short and put long reference material into such files.
+
+```ts
+api.ai.skills.add({
+  name: 'acme-incremental-models',                 // lowercase letters, digits, dashes
+  description: 'How to build and debug incremental models on Acme',
+  scopes: ['project', 'sql'],                      // without it: every chat
+  directory: path.join(api.extension.location!, 'skills', 'incremental'),   // a folder with SKILL.md and the files it refers to
+});
+
+api.ai.skills.add({
+  name: 'acme-naming',
+  description: 'The naming rules of Acme projects',
+  content: () => fs.promises.readFile(rulesFile, 'utf-8'),   // or the text itself
+  files: { 'examples.md': () => fs.promises.readFile(examplesFile, 'utf-8') },
+});
+```
+
+- Give `directory` (a folder that holds `SKILL.md`; frontmatter is left out of what the model gets) or `content` (a string, or a function that returns it when the skill is loaded). `api.extension.location` is the folder of an installed extension; an internal extension has no folder and gives `content`.
+- A skill of the user with the same name (Settings > AI > Skills) is used in place of the extension's. A name another extension took is refused.
+- The skills of extensions are listed under Settings > AI > Skills, "From extensions"; the user cannot edit or delete them there.
+- Every skill is also a slash command: `/acme-naming check this model` asks the assistant to load the skill and adds what was typed after it.
+
+**Slash commands that send a prompt.** `/name some text` in the message input sends what `prompt` returns, in place of what was typed:
+
+```ts
+api.ai.commands.add({
+  name: 'explain',                                 // lowercase letters, digits, - _ :
+  description: 'Explains the query step by step',  // the line in the menu on "/"
+  argumentHint: '[what to focus on]',
+  scopes: ['sql'],                                 // without it: every chat
+  prompt: (args, { connectionId }) =>
+    `Explain the query in the editor step by step.${args ? ` Focus on ${args}.` : ''}`,
+});
+```
+
+- `prompt` gets what was typed after the name and the chat it was typed in (`scope`, `conversationId`, `projectPath`, `connectionId`, `notebookId`, `pageId`), and may be async. Returning an empty text fails the command with a message to the user.
+- The menu also lists every skill (`/skill-name`) and every prompt of a connected MCP server (`/server:prompt`; what is typed after it fills the prompt's arguments, as `name=value` pairs or as its first argument). When names clash the first one counts: an extension's command, then a skill, then an MCP prompt.
+- A command that does something in the window instead (no prompt) is added from the UI half: `api.ai.chat.commands.add` (section 4.9).
+
+**Attachments.** A handler lets the user attach a kind of file to a message ("+" > "Attach file" appears once one handler is there) and turns the picked file into text:
+
+```ts
+api.ai.attachments.add({
+  id: 'acme.pdf',
+  label: 'PDF documents',                          // the name of the kind in the file dialog
+  extensions: ['pdf'],                             // lowercase, without the dot
+  read: async ({ path: filePath, name, size }, { scope, conversationId }) => {
+    const { text, pages } = await extractPdfText(filePath);
+    return { text, description: `${pages} pages` };
+  },
+});
+```
+
+- `read` returns `{ text, description? }`. Throw with a message the user can act on ("the PDF is password protected"); it is shown as it is. A file without text is refused by Studio.
+- Studio opens the dialog, refuses files over 50 MB, and keeps at most 1 000 000 characters of a file's text and at most 5 files per message. The first handler registered for a file extension reads those files; `scopes` limits a handler to some chats.
+- The text is kept with the user's message. The message itself carries only the first 12 000 characters of each attachment; the assistant reads the rest in parts with the `readAttachment` tool, which every agent gets as soon as the conversation has an attachment. A long document therefore does not fill the context on every turn.
+
+**MCP servers.** `api.ai.mcp.addServer` adds a server to the ones under Settings > AI > MCP Servers:
+
+```ts
+api.ai.mcp.addServer('acme.docs', {
+  name: 'Acme docs',
+  description: 'Search the Acme documentation',
+  disabled: false,
+  transport: 'http',                               // or 'stdio' with command and args
+  url: 'https://docs.acme.example/mcp',
+});
+```
+
+- The entry has the shape of a server in `mcp.config.json`. It is listed like one of Studio's own servers: the user can connect it and switch it off, not edit or remove it. It is never written into the user's file; only that the user switched it off is kept there, also while the extension is off.
+- An id that Studio or another extension uses is refused. When the extension is switched off, the server is disconnected and leaves the list.
+- Its tools reach every agent like those of any connected MCP server, and its prompts show as slash commands.
+
+**The tool switches.** Every tool of a toolset (`api.ai.tools.add`, `api.ai.projectAgent.addTools`, a project type's profile) is listed under Settings > AI > Tools with its `listDescription` (or `description`). A tool the user switches off there is given to no agent: `composeAgentRuntime` leaves it out, so an agent built with it needs no check of its own.
+
+### 6.7 AI providers
+
+A kind of AI provider (OpenAI, Ollama, a company gateway) is added in two parts with the same `type`: the main half says how its models are reached, the UI half how it shows. Studio keeps everything else: the provider rows, which one is active, the API key in the system keystore, the Test Connection run and the model picker of the chat. Studio's own seven kinds are added the same way, by the AI Providers extension (section 7).
+
+```ts
+// main half
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+
+const acme = (apiKey: string) =>
+  createOpenAICompatible({ name: 'acme', baseURL: 'https://ai.acme.example/v1', apiKey });
+const MODELS = [{ id: 'acme-large', name: 'Acme Large', supportsStreaming: true }];
+
+api.ai.providers.add({
+  type: 'acme',                                    // the `type` of the saved providers it serves
+  requiresApiKey: () => true,
+  defaultModel: () => 'acme-large',                // when neither the request nor the saved settings name a model
+  createModel: async ({ getApiKey, modelId }) => { // the model of a run, for a saved provider
+    const apiKey = await getApiKey();
+    if (!apiKey) throw new Error('No API key configured for acme provider');
+    return acme(apiKey)(modelId);
+  },
+  listModels: async () => MODELS,                  // the models to offer
+  prepareTest: async ({ getApiKey }) => {          // Test Connection in the dialog, before anything is saved
+    const apiKey = await getApiKey();
+    if (!apiKey) return { error: 'An API key is needed to test Acme' };
+    return { model: acme(apiKey)('acme-large'), models: MODELS };
+  },
+});
+```
+
+- Every function gets `{ providerId?, config, getApiKey }`. `config` is the saved settings (`baseUrl`, `model`, whatever your dialog part saved) and never holds the key. `getApiKey()` reads the keystore for a saved provider and gives the typed key while the dialog tests one that is not saved yet; it reads once, and only when you call it.
+- `createModel` returns a model of the AI SDK (`ai`, version 6). The SDK package of your provider (`@ai-sdk/openai-compatible` above) is bundled into your extension.
+- `prepareTest` answers the model Studio sends its test prompt to and the models to list, or `{ error }` with the reason nothing can be tried. `probe` is for a server that counts as connected when it answers at all: it is asked when the test prompt failed.
+- Optional: `completionModel` (the model of one-shot completions), `fetchContextWindows` (read when the provider becomes the active one) and `contextWindowOf` (the context window of a model you built, when Studio's table does not know it), `clearsEmptyApiKey` (saving an empty key removes the stored one).
+- A provider that keeps something else than an API key (a sign-in) gives `prepareSave`: it turns what the dialog sent into the settings that are saved, and its `afterCreate(providerId)` runs once the row exists. Keep the secret yourself; such a kind gets no API key handling. `src/extensions/ai-providers/main/providers/chatgpt.ts` is the example.
+- One definition per `type`; a second one is refused. A saved provider whose kind is not there (its extension is off) stays in the list and fails with "The AI provider acme is not available: its extension is switched off."
+
+```ts
+// UI half
+api.ai.providers.add({
+  type: 'acme',
+  label: 'Acme AI',                                // in the Provider Type list and on the card
+  order: 800,                                      // place in the Provider Type list; Studio's own use 100 to 700
+  icon: acmeIcon,                                  // an image URL; `monochromeIcon: false` keeps its colours in dark mode
+  apiKey: { required: true, label: 'Acme API Key', placeholder: 'acme-...' },
+  baseUrl: { placeholder: 'https://ai.acme.example/v1', helperText: 'Leave empty for the default' },
+  testRequirement: 'Enter Acme API key to test',   // under a Test Connection button that cannot be used yet
+});
+```
+
+- `apiKey` and `baseUrl` are the two fields the dialog draws for you; leave one out and the field is not shown. `Info` is a component under the fields (a hint how to start a local server).
+- `FormSection` is for a kind with a part of its own in place of the fields (a sign-in). It gets `{ selected, provider, savedConfig, disabled, onChange }` and reports `{ ready, config, credentials, models }`: Save waits for `ready`, `config` is saved (and passes through `prepareSave`), `credentials` go to `prepareTest`. A kind with a `FormSection` keeps its type when a provider is edited.
+- `card` adds to the provider's card under Settings > AI: `detail(config)` a line (the account), `activationBlocked(config)` a reason the provider cannot be made active, `Actions` buttons.
+- `errors` are failures of this kind the chat shows in its own words: `parse(raw)` answers `{ title, body }` for an error text it knows, `severity` the colour, `Action` a button under it. `src/extensions/ai-providers/renderer/chatgpt/chatgptErrors.tsx` is the example.
+
+**Speech.** A kind of provider that can listen or speak says so in the same definition, and `api.ai.speech` (section 4.9) becomes available to every extension:
+
+```ts
+api.ai.providers.add({
+  type: 'acme',
+  // ...
+  speech: {
+    transcribe: async ({ getApiKey }, { data, mimeType, language }) => acmeTranscribe(await getApiKey(), data, mimeType, language),   // the words
+    synthesize: async ({ getApiKey }, { text }) => ({ data: await acmeSpeak(await getApiKey(), text), mimeType: 'audio/mpeg' }),
+  },
+});
+```
+
+Both are optional. Studio uses the active provider when its kind has the capability that is asked for, otherwise the first saved provider whose kind has it, and checks the sizes (25 MB of audio, 4 000 characters of text) before it calls. Throw in words for the user. `src/extensions/ai-providers/main/providers/openaiSpeech.ts` is the example.
+
+### 6.8 The full-window chat
+
+The chat of the AI workspace has the scope `studio` and Studio's own agent. That agent is given everything: Studio's tools (projects: list, create, select; connections, SQL, DuckLake, cloud storage), the file tools and the project tools of the selected project (its type's profile, `api.ai.projectAgent.addTools`), every toolset registered with `api.ai.tools.add`, and the tools of the connected MCP servers. Nothing has to be registered a second time for it.
+
+To keep that from filling the context, the model is not shown all of them. It always has a small core (the lists of projects and connections, reading files of the selected project, skills, attachments, the memory) and an index of the rest as toolsets, one line each:
+
+```
+- notebooks.cells: Read and edit the cells of a notebook and run them. Tools: notebook_get_cells, notebook_run_cell, ...
+- mcp.github: GitHub: Issues and pull requests Tools: gh_search, ...
+```
+
+It switches a set on with the `useTools` tool when a request needs it; the tools of the set can be called from the next step on and stay on for the conversation. What this asks of an extension:
+
+- Give a toolset a `description`: the one line the model decides with. Without it the line is put together from the descriptions of the tools.
+- The tools of a toolset must work without their screen being open (section 6.1): they are called from a chat that has no screen. Take the ids (`connectionId`, `notebookId`, `pageId`) as input, and reach an open document with `api.bridge` only when there is one.
+- An MCP server is one set, `mcp.<server id>`, described by its `name` and `description`.
+- A tool the user switched off under Settings > AI > Tools is left out here too, and Ask mode replaces every tool that is not `readOnly` by a stand-in, as in every agent.
+
+The file tools and the project tools of an answer are built for the project that is selected when the message arrives. When the assistant creates or selects a project (`studio_projects_create`, `studio_projects_select`), the window switches at once, and those tools work on the new project from the user's next message.
+
+The scope `studio` cannot be given another agent with `api.ai.agents.add`. Skills, slash commands and attachment handlers registered without `scopes` are there in this chat like in any other; name `studio` in `scopes` to limit one to it.
+
 ## 7. Internal extensions
 
 The tools that ship with Studio as extensions live in `src/extensions/<name>/` and are compiled into the app. They use the same `activate(api)` and the same API, and are listed in `src/extensionHost/main/builtinExtensions.main.ts` and `src/extensionHost/renderer/builtinExtensions.renderer.ts`.
@@ -918,6 +1327,10 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 **Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, the Raw, Staging and Incremental layer entries of the project run menu with their dialogs, `rosetta/main.conf` in dbt projects (as a participant, section 6.4), the models the CLI generated (copied into the project, and kept in step with the project's `models/` folder when the user saves one), and where the `rosetta` MCP server is started from.
 
 **dbt Charts** (`src/extensions/dbt-charts/`) needs the dbt extension and can be switched off. It holds the board view of files under `charts/`, the board server and its panel, the board icon in the file tree, and the chart tools of the project agent (a toolset for dbt projects). Its `deactivate()` stops the board server.
+
+**Voice** (`src/extensions/voice/`) has a UI half only and can be switched off. It holds dictation, reading answers aloud and voice mode for the assistant, built on `api.ai.speech` and `api.ai.chat` (section 4.9).
+
+**AI Providers** (`src/extensions/ai-providers/`) is always on. It holds the seven kinds of AI provider Studio ships with (OpenAI, ChatGPT sign-in, Anthropic, Gemini, Ollama, LM Studio, OpenAI-compatible): how each builds, lists and tests its models (`main/providers/`), the whole ChatGPT sign-in with its own channels (`main/chatgpt/`, `renderer/chatgpt/`), and how each kind shows in the dialog, on its card and in the chat (`renderer/providers.ts`).
 
 The first internal extension is **Pipelines** (`src/extensions/pipeline/`): `manifest.shared.ts` is its manifest and `renderer/index.ts` its `activate`, which shows most UI injection points in use. Its main half has the local runner, the pipeline templates, and the pipeline tools of the project agent (`main/pipelineToolset.ts`).
 
@@ -942,7 +1355,7 @@ Where to look for a real example of each injection point:
 | Stopping kernels on `deactivate` | `src/extensions/notebooks/main/index.ts` |
 | Progress events to the main window | `src/extensions/analytics/main/staticSiteHandlers.ts` |
 | The AI agent of a screen | `src/extensions/sql/main/index.ts`, `sqlAgent.ts` |
-| An agent's bridge to the open window | `src/extensions/notebooks/main/notebookAgentBridge.ts` |
+| An agent's bridge to the open window (`api.bridge`) | `src/extensions/sql/main/sqlEditorBridge.ts` and `src/extensions/sql/renderer/editorBridge.service.ts` |
 | Tools for the project agent | `src/extensions/pipeline/main/pipelineToolset.ts` |
 | Tools for the project agent in one kind of project | `src/extensions/dbt-charts/main/chartsToolset.ts` (`projectTypes`) |
 | The project agent's profile for a project type | `src/extensions/dbt/main/agent/dbtAgentProfile.ts` |
@@ -956,6 +1369,8 @@ Where to look for a real example of each injection point:
 | Reading another extension's exports | `src/extensions/dbt-charts/main/dbtApi.ts`, `src/extensions/dbt-charts/renderer/dbtApi.ts` |
 | Adding to the Python autocomplete | `src/extensions/dbt/renderer/languageIntelligence/pythonDbtCompletions.ts` |
 | Before a connection is deleted | `src/extensions/notebooks/main/index.ts` (`onWillDelete`) |
+| A kind of AI provider | `src/extensions/ai-providers/main/providers/ollama.ts`, `src/extensions/ai-providers/renderer/providers.ts` |
+| An AI provider with a sign-in in place of an API key | `src/extensions/ai-providers/main/providers/chatgpt.ts`, `src/extensions/ai-providers/renderer/chatgpt/ChatGptFormSection.tsx` |
 | A database connection | `docs/extensions/examples/clickhouse/` |
 | A database dbt projects can use | `docs/extensions/examples/clickhouse/main.js` (`dbtSupport`) |
 
@@ -963,13 +1378,13 @@ Where to look for a real example of each injection point:
 
 Test it through the real hosts, not by calling its functions one by one: that is what proves the extension adds what it should and takes everything back.
 
-- **UI half:** create an `ExtensionHostRenderer`, `registerBuiltin(manifest, module)`, `apply([description])` with the state `active`, check the registries (`navigationItems`, `screens`, `dashboardCards`, `workspaceTabRegistry(screenId)`, the connection lookups), then `apply` again with `disabled` and check they are empty.
-- **Main half:** create an `ExtensionHostMain`, `registerBuiltin(manifest, module)`, `start()`, check `host.list()` says `active` and that `ipcMain.handle` got the channels; `deactivateAll()` and check what was given to Studio is gone (a screen agent, project agent tools, a database).
+- **UI half:** create an `ExtensionHostRenderer`, `registerBuiltin(manifest, module)`, `apply([description])` with the state `active`, check the registries (`navigationItems`, `screens`, `dashboardCards`, `workspaceTabRegistry(screenId)`, the connection lookups, and for the chat `chatScopes`, `chatToolCallRenderers` and the others of `src/renderer/components/chat/contributions/registry.ts`), then `apply` again with `disabled` and check they are empty.
+- **Main half:** create an `ExtensionHostMain`, `registerBuiltin(manifest, module)`, `start()`, check `host.list()` says `active` and that `ipcMain.handle` got the channels; `deactivateAll()` and check what was given to Studio is gone (a screen agent with `getScreenAgent(scope)`, AI toolsets with `listAiToolsets()`, project agent tools, a database).
 - **An installed extension:** `host.install(folder)` runs the real install from a folder, as Settings → Extensions does.
 - Stop every host a test started (`deactivateAll()`), or what it registered stays for the next test.
 - Mock what is not under test at its own module (the AI SDK, a heavy service). Studio pieces reached through `src/extensionApi/` are mocked at their original Studio path; the API file only re-exports them.
 
-Examples: `tests/unit/extensions/sql.activate.test.ts` (both halves and the agent), `notebooks.activate.test.ts` (agent, bridge channels, connection deletion, kernel shutdown), `pipeline.main.test.ts` (handlers, start-up task, project agent tools), `clickhouseExample.test.ts` (install from a folder, a database used through Studio's services), `clickhouseExampleForm.test.tsx` (a UI script loaded the way the loader does).
+Examples: `tests/unit/extensions/sql.activate.test.ts` (both halves and the agent), `notebooks.activate.test.ts` (agent, bridge, connection deletion, kernel shutdown), `sql.editorBridge.test.ts` (what the window answers for an open editor, and for none), `pipeline.main.test.ts` (handlers, start-up task, project agent tools), `clickhouseExample.test.ts` (install from a folder, a database used through Studio's services), `clickhouseExampleForm.test.tsx` (a UI script loaded the way the loader does).
 
 ## 9. Rules
 

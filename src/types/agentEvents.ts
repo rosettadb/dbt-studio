@@ -15,14 +15,18 @@
 import type { TextStreamPart } from 'ai';
 
 /**
- * Identifies which screen the AI agent is loaded in.
+ * Identifies which chat the AI agent runs for: `project` (the project
+ * screen, the default) or the scope of the screen an extension owns (`sql`,
+ * `notebooks`, `analytics`, or one an installed extension added).
  * Used to scope sessions, system prompts, and tool sets.
  */
-export type AgentScreenKey =
-  | 'project' // dbt project screen (existing default)
-  | 'sql' // SQL Editor screen
-  | 'notebooks' // Notebooks screen
-  | 'analytics'; // Analytics pages screen
+export type AgentScope = string;
+
+/**
+ * The scope of the full-window chat: one conversation that can use every
+ * capability of Studio. Its agent is Studio's own, like `project`.
+ */
+export const STUDIO_CHAT_SCOPE = 'studio';
 
 export const MAX_USER_MESSAGE_CHARS = 20_000;
 export const MAX_USER_MESSAGE_TOKENS = 8_000;
