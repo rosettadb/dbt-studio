@@ -1,7 +1,6 @@
-import {
-  STUDIO_SLOTS,
-  type ExtensionRendererApi,
-  type ExtensionRendererModule,
+import type {
+  ExtensionRendererApi,
+  ExtensionRendererModule,
 } from '../../../extensionApi/renderer';
 import type { DbtRendererExports } from '../../../extensionApi/dbt';
 import { useGetSettings } from '../../../extensionApi/studio/controllers';
@@ -13,9 +12,8 @@ import { registerJinjaSqlCompletions } from './languageIntelligence/jinjaSqlComp
 import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtCompletions';
 import { lineagePanel } from './lineage/LineagePanel';
 import { dbtSqlFileView } from './run/DbtSqlFileView';
+import { isDbtSqlFile } from './run/sqlFileKind';
 import { dbtRunGroup } from './run/ProjectDbtRunOptions';
-import { plainSqlResultsPanel } from './run/plainSqlResults/PlainSqlResultsPanel';
-import { projectDataSection } from './data/ProjectDataSection';
 import { runHistoryPanel } from './runHistory/RunHistoryPanel';
 import { DbtSettingsPage } from './settings/DbtSettingsPage';
 import { dbtSetupItem } from './setup/dbtSetupItem';
@@ -51,15 +49,12 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
   // The first questions of the setup wizard: which dbt to install.
   api.setup.addItem(dbtSetupItem);
 
-  // A .sql file of a dbt project is dbt SQL: Jinja, the Execute code
-  // lenses, the AI actions on a model and the model's run menu.
+  // dbt SQL (a .sql file in models/, analyses/, macros/, tests/ or
+  // snapshots/ of a dbt project) gets what dbt adds: Jinja, the Execute
+  // code lenses, the AI actions and the model's run menu, on top of the
+  // SQL Editor extension's file editor while that extension is on. A .sql
+  // file anywhere else is plain SQL, which is the SQL Editor extension's.
   api.fileViews.add(dbtSqlFileView);
-  // Plain .sql files (outside models/, analyses/, macros/, tests/ and
-  // snapshots/) run as written: on the connection picked in the Data
-  // section under the file tree, with the rows in the SQL RESULTS panel.
-  api.slots.add(STUDIO_SLOTS.projectExplorerFooter, projectDataSection);
-  // Right after the query results (500).
-  api.panels.add({ ...plainSqlResultsPanel, order: 550 });
 
   // Between the shell (200) and the process panel (400).
   api.panels.add({ ...lineagePanel, order: 300 });
@@ -83,7 +78,7 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
   });
 
   // What other extensions ask the dbt extension (src/extensionApi/dbt.ts).
-  return { apiVersion: 1, useRuntime };
+  return { apiVersion: 1, useRuntime, isDbtSqlFile };
 };
 
 export const dbtRenderer: ExtensionRendererModule = { activate };

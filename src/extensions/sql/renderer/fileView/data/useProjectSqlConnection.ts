@@ -1,11 +1,12 @@
 import React from 'react';
-import { useGetConnections } from '../../../../extensionApi/studio/controllers';
-import { isDuckLakeType } from '../../../../extensionApi/studio/ducklakeShared';
+import { useGetConnections } from '../../../../../extensionApi/studio/controllers';
+import { isDuckLakeType } from '../../../../../extensionApi/studio/ducklakeShared';
 
-// The connection a dbt project's plain .sql files run against, picked in the
-// sidebar's Data section. The sidebar and the SQL file view both read it, so
-// it lives in one shared store (saved in localStorage) instead of
-// per-component state.
+// The connection a project's plain .sql files run against, picked in the
+// sidebar's Data section. The sidebar and the SQL file editor both read it,
+// so it lives in one shared store (saved in localStorage) instead of
+// per-component state. The key is from when the dbt extension had the
+// section; renaming it would drop every project's pick.
 const STORAGE_KEY = 'dbt.projectSqlConnections';
 const listeners = new Set<() => void>();
 
@@ -78,7 +79,20 @@ export const useProjectSqlConnection = (
     pickedConnectionId && pickedStillExists
       ? pickedConnectionId
       : projectConnectionId;
-  const connectionType = connections?.find((c) => c.id === connectionId)
-    ?.connection.type;
-  return [connectionId, setConnectionId, connectionType] as const;
+  const connection = connections?.find((c) => c.id === connectionId)
+    ?.connection as { type: string; instanceId?: string } | undefined;
+  const connectionType = connection?.type;
+  // Where the connection's tables are read from. A DuckLake connection's
+  // tables come from its instance; queries still run on the saved
+  // connection.
+  const schemaSourceId =
+    connection && isDuckLakeType(connection.type)
+      ? `ducklake-${connection.instanceId}`
+      : connectionId;
+  return [
+    connectionId,
+    setConnectionId,
+    connectionType,
+    schemaSourceId,
+  ] as const;
 };

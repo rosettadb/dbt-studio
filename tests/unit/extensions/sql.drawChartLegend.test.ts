@@ -1,4 +1,4 @@
-import { drawChartLegend } from '../../../src/extensions/dbt/renderer/run/plainSqlResults/drawChartLegend';
+import { drawChartLegend } from '../../../src/extensions/sql/renderer/fileView/results/drawChartLegend';
 
 // A box on screen, as getBoundingClientRect reports it
 const placeAt = (

@@ -7,6 +7,11 @@ import type {
   FileViewProps,
 } from '../../../../extensionApi/renderer';
 import { EditorTabs } from '../../../../extensionApi/studio/fileViews';
+import { useExtensionExports } from '../../../../extensionApi/studio/extensionExports';
+import {
+  SQL_EXTENSION_ID,
+  type SqlRendererExports,
+} from '../../../../extensionApi/sql';
 import { SplitButton } from '../../../../extensionApi/studio/splitButton';
 import {
   AiPromptModal,
@@ -26,34 +31,25 @@ import {
   path as nodePath,
   toPosix,
 } from '../../../../extensionApi/studio/path';
-import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 import type { SupportedConnectionTypes } from '../../../../extensionApi/studio/types';
 import { AI_PROMPTS } from './aiPrompts';
 import { ModelSplitButton } from './ModelSplitButton';
 import useDbt from './useDbt';
-import { sqlFileKindOf } from './sqlFileKind';
-import { findEditorOfFile, useSqlRunArrows } from './useSqlRunArrows';
-import { useRunAction } from '../../../../extensionApi/studio/runActions';
-import {
-  runPlainSql,
-  usePlainSqlRun,
-} from './plainSqlResults/plainSqlRunStore';
-import { useProjectSqlConnection } from '../data/useProjectSqlConnection';
-import { getConnectionUi } from '../../../../extensionApi/studio/connectionsRegistry';
-import { parseSqlEditorStatements } from '../../../../extensionApi/studio/sqlStatements';
+import { isDbtSqlFile, sqlFileKindOf } from './sqlFileKind';
 
 /**
- * A `.sql` file of a dbt project. The same editor as any other file, with
- * what dbt adds: Jinja highlighting, the AI actions and the model's run menu.
+ * A dbt SQL file: a `.sql` file in one of the dbt folders of a dbt project.
+ * What dbt adds to it is Jinja highlighting, the AI actions and the model's
+ * run menu.
  *
  * A file in the project's `models/` or `analyses/` folder is dbt Jinja SQL:
  * the Execute code lenses run it compiled by dbt. Files in `macros/`,
  * `tests/` and `snapshots/` are dbt definitions, not queries, so they get no
- * run controls. Any other `.sql` file is plain SQL, run as written like a
- * database console: the ▶ button runs the selection or the statement at the
- * cursor, and a green arrow in the gutter runs its statement. Plain SQL runs
- * on the connection picked in the sidebar's Data section, and its rows land
- * in the SQL RESULTS panel.
+ * run controls. Any other `.sql` file is plain SQL and never comes here: it
+ * is the SQL Editor extension's.
+ *
+ * All of it goes on top of the SQL Editor extension's file editor while
+ * that extension is on, and on Studio's plain editor while it is off.
  */
 const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const {
@@ -68,6 +64,10 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const { mutate: updateFileContent } = useSaveFileContent();
   // Compiles a model to the SQL the database runs.
   const { compile: dbtCompileModel } = useDbt();
+  // The SQL Editor's editor of a .sql file when that extension is on,
+  // Studio's plain editor when it is not. Both take the same props.
+  const sqlEditor = useExtensionExports<SqlRendererExports>(SQL_EXTENSION_ID);
+  const FileEditor = sqlEditor?.FileEditor ?? EditorTabs;
 
   const filePath = activeTab?.path;
   const fileContent = activeTab?.content;
@@ -75,7 +75,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
   const sqlFileKind = filePath
     ? sqlFileKindOf(project.path, filePath)
     : 'plain';
-  const isPlainSqlFile = isSqlFile && sqlFileKind === 'plain';
 
   // How dbt compiles the file. A model goes by its name under models/
   // (staging.orders), which the editor passes. Anything else, like an
@@ -184,55 +183,6 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
       dbtCompileModel,
       dbtCompileOf,
     ],
-  );
-
-  // --- Plain SQL, run as written ----------------------------------------
-  const [connectionId, , pickedConnectionType] = useProjectSqlConnection(
-    project.id,
-    project.connectionId,
-  );
-  // Some databases split statements their own way (Oracle's PL/SQL blocks)
-  const parseStatements =
-    getConnectionUi(pickedConnectionType)?.parseEditorStatements ??
-    parseSqlEditorStatements;
-  const runPlainSqlOnPickedConnection = (sql: string) => {
-    if (!sql.trim()) return;
-    if (!connectionId) {
-      toast.info('Pick a connection in the Data section first');
-      return;
-    }
-    runPlainSql({ project, connectionId, sql, limit: queryState.limit });
-  };
-  useSqlRunArrows({
-    projectId: project.id,
-    filePath,
-    enabled: isPlainSqlFile,
-    parseStatements,
-    onRun: runPlainSqlOnPickedConnection,
-  });
-  // The Run button of the top bar runs the whole file, as the SQL editor's
-  // does; the gutter arrows run one statement.
-  const plainSqlRun = usePlainSqlRun();
-  useRunAction(
-    isPlainSqlFile
-      ? {
-          id: 'dbt.plainSql.run',
-          priority: 100,
-          label: 'Run',
-          run: () => {
-            if (!filePath) return;
-            // With the editor's unsaved edits, as on screen
-            const editor = findEditorOfFile(project.id, filePath);
-            if (editor) runPlainSqlOnPickedConnection(editor.getValue());
-          },
-          isRunning:
-            plainSqlRun.isRunning && plainSqlRun.projectId === project.id,
-          disabled: !connectionId,
-          tooltip: connectionId
-            ? 'Run all queries in this file'
-            : 'Pick a connection in the Data section first',
-        }
-      : null,
   );
 
   // --- AI actions on .sql models ----------------------------------------
@@ -396,7 +346,7 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
 
   return (
     <>
-      <EditorTabs
+      <FileEditor
         project={project}
         sqlLanguage="jinja-sql"
         // Only dbt SQL has the Execute code lenses
@@ -456,14 +406,15 @@ const DbtSqlFileView: React.FC<FileViewProps> = ({ project }) => {
 };
 
 /**
- * Takes `.sql` files in projects with dbt, ahead of the plain code editor
- * (priority 0). In any other project, and for every other kind of file, the
- * file goes to whichever view handles it.
+ * Takes dbt SQL (the `.sql` files in `models/`, `analyses/`, `macros/`,
+ * `tests/` and `snapshots/` of a project with dbt), ahead of the SQL Editor
+ * extension's view (priority 5) and the plain code editor (priority 0). A
+ * `.sql` file anywhere else, or in a project without dbt, is plain SQL and
+ * goes to whichever view handles it.
  */
 export const dbtSqlFileView: FileViewDefinition = {
   id: 'dbt-sql',
   priority: 10,
-  matches: (tab, { project }) =>
-    tab.path.endsWith('.sql') && projectTypeOf(project).capabilities.dbt,
+  matches: (tab, { project }) => isDbtSqlFile(project, tab.path),
   Component: DbtSqlFileView,
 };

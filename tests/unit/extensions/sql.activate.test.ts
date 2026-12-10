@@ -6,7 +6,15 @@ import {
   dashboardCards,
   navigationItems,
   screens,
+  slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import { STUDIO_SLOTS } from '../../../src/extensionApi/renderer';
+import type { SqlRendererExports } from '../../../src/extensionApi/sql';
+import { listTerminalPanels } from '../../../src/renderer/components/terminal/panels/registry';
+import {
+  registerFallbackFileView,
+  resolveFileView,
+} from '../../../src/renderer/components/fileViews/registry';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { sqlManifest } from '../../../src/extensions/sql/manifest.shared';
 import { sqlRenderer } from '../../../src/extensions/sql/renderer';
@@ -33,6 +41,13 @@ jest.mock('../../../src/main/database', () => ({
   __esModule: true,
   default: { getField: jest.fn(), updateField: jest.fn() },
 }));
+
+// Studio's plain editor, which takes what no other view does.
+registerFallbackFileView({
+  id: 'plain',
+  matches: () => true,
+  Component: () => null,
+});
 
 const description = (state: 'active' | 'disabled') => {
   const parsed = parseExtensionManifest(sqlManifest);
@@ -90,6 +105,46 @@ describe('SQL Editor extension', () => {
     expect(navigationItems.get('sql')).toBeUndefined();
     expect(screens.get('sql')).toBeUndefined();
     expect(dashboardCards.get('sql-editor')).toBeUndefined();
+  });
+
+  it('takes the .sql files of a project, with the Data section and the SQL RESULTS tab, and gives them back', async () => {
+    const host = new ExtensionHostRenderer();
+    host.registerBuiltin(sqlManifest, sqlRenderer);
+    const sqlTab = { path: '/projects/shop/queries/top.sql' } as any;
+    const context = { project: { type: 'analytics' } as any };
+    const dataSection = () =>
+      slotRegistry(STUDIO_SLOTS.projectExplorerFooter).get(
+        'dbt.project-data-section',
+      );
+    const resultsPanel = () =>
+      listTerminalPanels().find((panel) => panel.id === 'dbt.plainSqlResults');
+
+    await host.apply([description('active')]);
+
+    // A .sql file opens in the SQL Editor's view; any other file does not.
+    expect(resolveFileView(sqlTab, context).id).toBe('sql.file');
+    expect(
+      resolveFileView({ path: '/projects/shop/README.md' } as any, context).id,
+    ).toBe('plain');
+    // The connection picker under the file tree, in every kind of project,
+    // and the results right after Studio's Query Results (500). Their ids
+    // are from when the dbt extension had them.
+    expect(dataSection()).toMatchObject({ order: 100 });
+    expect(dataSection()?.when).toBeUndefined();
+    expect(resultsPanel()).toMatchObject({ label: 'SQL RESULTS', order: 550 });
+
+    // What other extensions build on: its editor of a .sql file.
+    const sql = host.getExports<SqlRendererExports>('rosetta.sql');
+    expect(sql?.apiVersion).toBe(1);
+    expect(typeof sql?.FileEditor).toBe('function');
+
+    await host.apply([description('disabled')]);
+
+    // Without it a .sql file is plain text again.
+    expect(resolveFileView(sqlTab, context).id).toBe('plain');
+    expect(dataSection()).toBeUndefined();
+    expect(resultsPanel()).toBeUndefined();
+    expect(host.getExports('rosetta.sql')).toBeUndefined();
   });
 
   it('answers the saved-query channels from its main half', async () => {

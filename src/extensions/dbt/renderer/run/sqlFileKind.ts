@@ -1,4 +1,5 @@
 import { isInside, path } from '../../../../extensionApi/studio/path';
+import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
 
 /**
  * What a `.sql` file of a dbt project is, by the folder it sits in:
@@ -30,3 +31,16 @@ export const sqlFileKindOf = (
   }
   return 'plain';
 };
+
+/**
+ * Whether a file is dbt SQL: a `.sql` file in one of the dbt folders of a
+ * project with dbt. Anything else is plain SQL, which is the SQL Editor
+ * extension's to run.
+ */
+export const isDbtSqlFile = (
+  project: { path: string; type?: string },
+  filePath: string,
+): boolean =>
+  filePath.endsWith('.sql') &&
+  projectTypeOf(project).capabilities.dbt &&
+  sqlFileKindOf(project.path, filePath) !== 'plain';

@@ -57,17 +57,17 @@ jest.mock('../../../src/extensions/dbt/renderer/setup/dbtSetupItem', () => ({
   },
 }));
 jest.mock('../../../src/extensions/dbt/renderer/run/DbtSqlFileView', () => {
-  // The real rule: .sql files, in projects with dbt.
-  const { projectTypeOf } = jest.requireActual(
-    '../../../src/shared/projectTypes',
+  // The real rule: dbt SQL, which is a .sql file in a dbt folder of a
+  // project with dbt.
+  const { isDbtSqlFile } = jest.requireActual(
+    '../../../src/extensions/dbt/renderer/run/sqlFileKind',
   );
   return {
     dbtSqlFileView: {
       id: 'dbt-sql',
       priority: 10,
       matches: (tab: { path: string }, context: { project: any }) =>
-        tab.path.endsWith('.sql') &&
-        projectTypeOf(context.project).capabilities.dbt,
+        isDbtSqlFile(context.project, tab.path),
       Component: () => null,
     },
   };
@@ -79,27 +79,6 @@ jest.mock(
       id: 'runHistory',
       label: 'RUN HISTORY',
       useState: () => ({ visible: false }),
-      Component: () => null,
-    },
-  }),
-);
-jest.mock(
-  '../../../src/extensions/dbt/renderer/run/plainSqlResults/PlainSqlResultsPanel',
-  () => ({
-    plainSqlResultsPanel: {
-      id: 'dbt.plainSqlResults',
-      label: 'SQL RESULTS',
-      useState: () => ({ visible: false }),
-      Component: () => null,
-    },
-  }),
-);
-jest.mock(
-  '../../../src/extensions/dbt/renderer/data/ProjectDataSection',
-  () => ({
-    projectDataSection: {
-      id: 'dbt.project-data-section',
-      order: 100,
       Component: () => null,
     },
   }),
@@ -187,26 +166,36 @@ describe('dbt extension, UI half', () => {
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),
     ).toMatchObject({ order: 600 });
 
-    // Plain .sql files: the Data section under the file tree, and their
-    // results in a tab right after Studio's Query Results (500).
+    // Running plain .sql files is the SQL Editor extension's: the Data
+    // section under the file tree and the SQL RESULTS tab are not dbt's.
     expect(
       slotRegistry(STUDIO_SLOTS.projectExplorerFooter).get(
         'dbt.project-data-section',
       ),
-    ).toMatchObject({ order: 100 });
+    ).toBeUndefined();
     expect(
       listTerminalPanels().find((panel) => panel.id === 'dbt.plainSqlResults'),
-    ).toMatchObject({ order: 550 });
+    ).toBeUndefined();
 
-    // A .sql file is dbt SQL in a dbt project, and nowhere else: there it
-    // goes to whichever view handles it, ending at the plain editor.
-    const sqlTab = { path: '/projects/shop/models/orders.sql' } as any;
-    const dbtProject = { project: { type: 'dbt' } as any };
+    // A .sql file in a dbt folder of a dbt project is dbt SQL, and nothing
+    // else is: that goes to whichever view handles it (the SQL Editor
+    // extension's, which is not running here), ending at the plain editor.
+    const shopPath = '/projects/shop';
+    const sqlTab = { path: `${shopPath}/models/orders.sql` } as any;
+    const dbtProject = { project: { path: shopPath, type: 'dbt' } as any };
     expect(resolveFileView(sqlTab, dbtProject).id).toBe('dbt-sql');
     // A project saved before project types existed is a dbt project.
-    expect(resolveFileView(sqlTab, { project: {} as any }).id).toBe('dbt-sql');
     expect(
-      resolveFileView(sqlTab, { project: { type: 'analytics' } as any }).id,
+      resolveFileView(sqlTab, { project: { path: shopPath } as any }).id,
+    ).toBe('dbt-sql');
+    expect(
+      resolveFileView(sqlTab, {
+        project: { path: shopPath, type: 'analytics' } as any,
+      }).id,
+    ).toBe('plain');
+    // Plain SQL of a dbt project is not dbt's.
+    expect(
+      resolveFileView({ path: `${shopPath}/test.sql` } as any, dbtProject).id,
     ).toBe('plain');
     expect(
       resolveFileView({ path: '/projects/shop/README.md' } as any, dbtProject)
@@ -242,6 +231,15 @@ describe('dbt extension, UI half', () => {
       version: '1.10.4',
       executablePath: '/venv/bin/dbt',
     });
+    // Which .sql files are dbt SQL, so the SQL Editor does not run them as
+    // written.
+    const shop = { path: '/projects/shop', type: 'dbt' };
+    expect(dbt?.isDbtSqlFile(shop, '/projects/shop/models/orders.sql')).toBe(
+      true,
+    );
+    expect(dbt?.isDbtSqlFile(shop, '/projects/shop/scratch/check.sql')).toBe(
+      false,
+    );
 
     await host.apply([description('disabled')]);
     expect(listProjectTypes().map((type) => type.id)).toEqual(['analytics']);
@@ -249,14 +247,6 @@ describe('dbt extension, UI half', () => {
     expect(resolveFileView(sqlTab, dbtProject).id).toBe('plain');
     expect(
       listTerminalPanels().find((panel) => panel.id === 'runHistory'),
-    ).toBeUndefined();
-    expect(
-      slotRegistry(STUDIO_SLOTS.projectExplorerFooter).get(
-        'dbt.project-data-section',
-      ),
-    ).toBeUndefined();
-    expect(
-      listTerminalPanels().find((panel) => panel.id === 'dbt.plainSqlResults'),
     ).toBeUndefined();
     expect(consoleCommands.get('dbt')).toBeUndefined();
     expect(settingsPages.get('dbt')).toBeUndefined();

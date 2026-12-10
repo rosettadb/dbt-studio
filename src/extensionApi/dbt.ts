@@ -178,6 +178,16 @@ export interface DbtRendererExports {
    * switched or removed. Call it like any hook, in a component.
    */
   useRuntime: () => DbtRuntime;
+  /**
+   * Whether a file is dbt SQL: a `.sql` file in `models/`, `analyses/`,
+   * `macros/`, `tests/` or `snapshots/` of a dbt project. dbt SQL is
+   * compiled by dbt (or is a definition, not a query), so it is not run as
+   * written. Any other `.sql` file is plain SQL.
+   */
+  isDbtSqlFile: (
+    project: { path: string; type?: string },
+    filePath: string,
+  ) => boolean;
 }
 
 /** Writes references to values Studio provides when a dbt command runs. */

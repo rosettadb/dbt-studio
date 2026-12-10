@@ -13,19 +13,18 @@ import { treeItemClasses } from '@mui/x-tree-view';
 import {
   PanelHeaderDropdown,
   buildConnectionDropdownItems,
-} from '../../../../extensionApi/studio/components';
-import { SchemaTreeViewerWithSchema } from '../../../../extensionApi/studio/schemaTreeViewer';
+} from '../../../../../extensionApi/studio/components';
+import { SchemaTreeViewerWithSchema } from '../../../../../extensionApi/studio/schemaTreeViewer';
 import {
   useLocalStorage,
   useSchemaForConnection,
-} from '../../../../extensionApi/studio/hooks';
-import { useGetConnections } from '../../../../extensionApi/studio/controllers';
-import { isDuckLakeType } from '../../../../extensionApi/studio/ducklakeShared';
-import { useTabs } from '../../../../extensionApi/studio/tabs';
-import { projectTypeOf } from '../../../../extensionApi/studio/projectTypes';
-import type { SlotContribution } from '../../../../extensionApi/renderer';
-import type { Project } from '../../../../extensionApi/studio/types';
-import { sqlFileKindOf } from '../run/sqlFileKind';
+} from '../../../../../extensionApi/studio/hooks';
+import { useGetConnections } from '../../../../../extensionApi/studio/controllers';
+import { isDuckLakeType } from '../../../../../extensionApi/studio/ducklakeShared';
+import { useTabs } from '../../../../../extensionApi/studio/tabs';
+import type { SlotContribution } from '../../../../../extensionApi/renderer';
+import type { Project } from '../../../../../extensionApi/studio/types';
+import { runsAsWritten } from '../runsAsWritten';
 import { useProjectSqlConnection } from './useProjectSqlConnection';
 
 const HEADER_HEIGHT = 28;
@@ -33,9 +32,9 @@ const MIN_DATA_HEIGHT = 120;
 // Room the file tree keeps above the section when it is dragged up
 const MIN_FILES_HEIGHT = 80;
 
-// The "Data" section under a dbt project's file tree: the connection its
-// plain .sql files run against, and that connection's tables. Starts folded
-// and opens by itself when a plain .sql file is opened.
+// The "Data" section under a project's file tree: the connection its plain
+// .sql files run against, and that connection's tables. Starts folded and
+// opens by itself when a plain .sql file is opened.
 const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
   const navigate = useNavigate();
   const { activeFilePath } = useTabs();
@@ -54,14 +53,16 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
   const stopDraggingRef = React.useRef<() => void>();
   React.useEffect(() => () => stopDraggingRef.current?.(), []);
 
+  // By its path and type, not the project object: a project that is read
+  // again must not open a section the user folded.
+  const { path: projectPath, type: projectType } = project;
   React.useEffect(() => {
     if (
-      activeFilePath?.endsWith('.sql') &&
-      sqlFileKindOf(project.path, activeFilePath) === 'plain'
+      runsAsWritten({ path: projectPath, type: projectType }, activeFilePath)
     ) {
       setOpen(true);
     }
-  }, [activeFilePath, project.path, setOpen]);
+  }, [activeFilePath, projectPath, projectType, setOpen]);
 
   // A DuckLake project's own "ducklake" connection is left out of the
   // default list, so the list includes DuckLake, keeping only this
@@ -70,17 +71,11 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
   const connections = allConnections.filter(
     (c) => !isDuckLakeType(c.connection.type) || c.id === project.connectionId,
   );
-  const [connectionId, setConnectionId] = useProjectSqlConnection(
-    project.id,
-    project.connectionId,
-  );
+  // `schemaSourceId`: a DuckLake connection's tables come from its
+  // instance; queries still run on the saved connection.
+  const [connectionId, setConnectionId, , schemaSourceId] =
+    useProjectSqlConnection(project.id, project.connectionId);
   const connection = connections.find((c) => c.id === connectionId);
-  // A DuckLake connection's tables come from its instance; queries still
-  // run on the saved connection.
-  const schemaSourceId =
-    connection && isDuckLakeType(connection.connection.type)
-      ? `ducklake-${(connection.connection as { instanceId?: string }).instanceId}`
-      : connectionId;
   // Cached per connection, so folding the section does not reload it.
   const {
     data: schema,
@@ -266,10 +261,12 @@ const ProjectDataSection: React.FC<{ project: Project }> = ({ project }) => {
   );
 };
 
-/** Under the file tree of dbt projects, before the Create Pipeline button. */
+/**
+ * Under the file tree of every project, before the Create Pipeline button.
+ * The id is from when the dbt extension had the section.
+ */
 export const projectDataSection: SlotContribution<{ project: Project }> = {
   id: 'dbt.project-data-section',
   order: 100,
-  when: ({ project }) => projectTypeOf(project).capabilities.dbt,
   Component: ProjectDataSection,
 };

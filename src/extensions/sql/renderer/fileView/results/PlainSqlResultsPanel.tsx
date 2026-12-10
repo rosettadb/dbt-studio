@@ -19,9 +19,8 @@ import { CustomTable } from '../../../../../extensionApi/studio/customTable';
 import { QueryResultVisualization } from '../../../../../extensionApi/studio/queryResultVisualization';
 import { client } from '../../../../../extensionApi/studio/ipcClient';
 import { useTabs } from '../../../../../extensionApi/studio/tabs';
-import { projectTypeOf } from '../../../../../extensionApi/studio/projectTypes';
 import type { QueryResponseType } from '../../../../../extensionApi/studio/types';
-import { sqlFileKindOf } from '../sqlFileKind';
+import { runsAsWritten } from '../runsAsWritten';
 import { drawChartLegend } from './drawChartLegend';
 import { usePlainSqlRun } from './plainSqlRunStore';
 
@@ -283,9 +282,9 @@ const PlainSqlResultsPanel: React.FC<TerminalPanelContext> = ({ project }) => {
 };
 
 /**
- * The result of running a plain .sql file of a dbt project (one outside
- * models/, analyses/, macros/, tests/ and snapshots/). Shown while such a
- * file is open or once one has run.
+ * The result of running a plain .sql file of a project (in a dbt project,
+ * one outside models/, analyses/, macros/, tests/ and snapshots/). Shown
+ * while such a file is open or once one has run.
  */
 export const plainSqlResultsPanel: TerminalPanelDefinition = {
   id: 'dbt.plainSqlResults',
@@ -293,14 +292,8 @@ export const plainSqlResultsPanel: TerminalPanelDefinition = {
   useState: ({ project }) => {
     const run = usePlainSqlRun();
     const { activeFilePath } = useTabs();
-    // Other project types have no way to run a plain .sql file
-    if (!projectTypeOf(project).capabilities.dbt) {
-      return { visible: false, activity: undefined };
-    }
     const isThisProject = run.projectId === project.id;
-    const isPlainSqlFileOpen =
-      !!activeFilePath?.endsWith('.sql') &&
-      sqlFileKindOf(project.path, activeFilePath) === 'plain';
+    const isPlainSqlFileOpen = runsAsWritten(project, activeFilePath);
     return {
       visible: isPlainSqlFileOpen || (isThisProject && run.activity > 0),
       // 0, not undefined, before this project's first run: the panel bar

@@ -104,7 +104,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.app.addProvider(provider)` | A React provider around the whole app |
 | `api.ipc.invoke(channel, ...args)` / `api.ipc.on(channel, listener)` | Calls to and events from your main half |
 | `api.bridge.handle(operation, handler)` | An answer to `api.bridge.request` from your main half |
-| `api.extensions.getExports(id)` | What another extension's `activate` returned |
+| `api.extensions.getExports(id)` | What another extension's `activate` returned, at the moment of the call. In a component use `useExtensionExports(id)` from `@rosetta/studio-api`, which follows the other extension being switched on and off |
 | `api.storage.get / set / remove` | Small values in local storage, private to the extension |
 | `api.log.info / warn / error` | Console output tagged with the extension id |
 
@@ -264,7 +264,23 @@ api.fileViews.add({
 
 `matches` gets the tab (`path`, `content`, `isModified`, ...) and the project the file is open in, so a view can take a kind of file only in its own kind of project. The first matching view by priority wins; the code editor is the fallback, so a file no view takes is shown as plain text. While an extension is off its views are gone and its files go to whichever view is next.
 
-A view that is "the code editor, plus something" renders `EditorTabs` (from `@rosetta/studio-api`) with its additions: `sqlLanguage` (the Monaco language of `.sql` files), `onExecuteQuery` / `onExecuteCte` (which switch on the Execute code lenses) and `extraActions` (buttons above the editor). The dbt extension's view of `.sql` files in dbt projects is built this way: `matches: (tab, { project }) => tab.path.endsWith('.sql') && projectTypeOf(project).capabilities.dbt`, with Jinja SQL, the lenses that run the compiled model, and the model's run menu (`src/extensions/dbt/renderer/run/DbtSqlFileView.tsx`). In a project without dbt the same file is plain SQL in the plain editor. The same component can be registered more than once with different `props`.
+A view that is "the code editor, plus something" renders `EditorTabs` (from `@rosetta/studio-api`) with its additions: `sqlLanguage` (the Monaco language of `.sql` files), `onExecuteQuery` / `onExecuteCte` (which switch on the Execute code lenses) and `extraActions` (buttons above the editor). The same component can be registered more than once with different `props`.
+
+**`.sql` files are handled in layers**, each adding to the one below:
+
+1. Studio shows any file as text in the code editor (the fallback).
+2. The SQL Editor extension takes every `.sql` file (`id: 'sql.file'`, priority 5) and shows `EditorTabs` with what plain SQL needs: a gutter arrow per statement and Run on the top bar, run as written on the connection picked in the Data section under the file tree, with the rows in the SQL RESULTS panel and that connection's tables and columns in the autocomplete (`src/extensions/sql/renderer/fileView/`).
+3. The dbt extension takes dbt SQL only (priority 10): a `.sql` file in `models/`, `analyses/`, `macros/`, `tests/` or `snapshots/` of a dbt project. It adds Jinja SQL, the lenses that run the compiled model, the AI actions and the model's run menu (`src/extensions/dbt/renderer/run/DbtSqlFileView.tsx`), drawn on the SQL Editor's file editor while that extension is on, and on `EditorTabs` while it is off. A `.sql` file anywhere else in a dbt project is plain SQL and stays with layer 2.
+
+An extension with its own kind of SQL file builds on the SQL Editor the same way. The SQL Editor's `activate` returns its file editor, which takes the props of `EditorTabs`, and `useExtensionExports` (from `@rosetta/studio-api`) reads it in a component and renders the component again when the SQL Editor is switched on or off:
+
+```tsx
+const sql = useExtensionExports('rosetta.sql');     // undefined while it is off
+const FileEditor = sql?.FileEditor ?? EditorTabs;
+return <FileEditor project={project} sqlLanguage="jinja-sql" extraActions={<MyButtons />} />;
+```
+
+The types are in `src/extensionApi/sql.ts`. Which `.sql` files run as written is asked the other way round: the SQL Editor gives no run controls to a file the dbt extension says is dbt SQL (`getExports('rosetta.dbt')?.isDbtSqlFile(project, filePath)`: a file in `models/`, `analyses/`, `macros/`, `tests/` or `snapshots/` of a dbt project).
 
 ### 4.5 File tree rows and the project run menu
 

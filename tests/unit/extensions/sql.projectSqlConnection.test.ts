@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { useProjectSqlConnection } from '../../../src/extensions/dbt/renderer/data/useProjectSqlConnection';
+import { useProjectSqlConnection } from '../../../src/extensions/sql/renderer/fileView/data/useProjectSqlConnection';
 
+// The key is from when the dbt extension had the Data section.
 const STORAGE_KEY = 'dbt.projectSqlConnections';
 let mockConnections: { id: string; connection: { type: string } }[] | undefined;
 const saved = (id: string, type = 'postgres') => ({ id, connection: { type } });
@@ -12,7 +13,18 @@ jest.mock('../../../src/extensionApi/studio/controllers', () => ({
 const pick = (picks: Record<string, string>) =>
   localStorage.setItem(STORAGE_KEY, JSON.stringify(picks));
 
-describe('dbt: the connection a project’s plain .sql files run against', () => {
+describe('SQL Editor: the connection a project’s plain .sql files run against', () => {
+  it('reads the tables of any other connection from the connection itself', () => {
+    localStorage.clear();
+    mockConnections = [saved('project-conn')];
+
+    const { result } = renderHook(() =>
+      useProjectSqlConnection('p1', 'project-conn'),
+    );
+
+    expect(result.current[3]).toBe('project-conn');
+  });
+
   beforeEach(() => {
     localStorage.clear();
     mockConnections = [saved('project-conn'), saved('other-conn')];
@@ -146,6 +158,20 @@ describe('dbt: the connection a project’s plain .sql files run against', () =>
       );
 
       expect(result.current[0]).toBe('lake-shop');
+    });
+
+    it('reads its tables from the DuckLake instance, while queries stay on the saved connection', () => {
+      mockConnections = [
+        { id: 'lake-shop', connection: { type: 'ducklake', instanceId: 'i1' } },
+        saved('warehouse'),
+      ] as any;
+
+      const { result } = renderHook(() =>
+        useProjectSqlConnection('p1', 'lake-shop'),
+      );
+
+      expect(result.current[0]).toBe('lake-shop');
+      expect(result.current[3]).toBe('ducklake-i1');
     });
 
     it("falls back to the project's new connection after it changes", () => {
