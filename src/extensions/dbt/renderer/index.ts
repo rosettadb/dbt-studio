@@ -1,6 +1,7 @@
-import type {
-  ExtensionRendererApi,
-  ExtensionRendererModule,
+import {
+  STUDIO_SLOTS,
+  type ExtensionRendererApi,
+  type ExtensionRendererModule,
 } from '../../../extensionApi/renderer';
 import type { DbtRendererExports } from '../../../extensionApi/dbt';
 import { useGetSettings } from '../../../extensionApi/studio/controllers';
@@ -13,6 +14,8 @@ import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtComp
 import { lineagePanel } from './lineage/LineagePanel';
 import { dbtSqlFileView } from './run/DbtSqlFileView';
 import { dbtRunGroup } from './run/ProjectDbtRunOptions';
+import { plainSqlResultsPanel } from './run/plainSqlResults/PlainSqlResultsPanel';
+import { projectDataSection } from './data/ProjectDataSection';
 import { runHistoryPanel } from './runHistory/RunHistoryPanel';
 import { DbtSettingsPage } from './settings/DbtSettingsPage';
 import { dbtSetupItem } from './setup/dbtSetupItem';
@@ -51,6 +54,12 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
   // A .sql file of a dbt project is dbt SQL: Jinja, the Execute code
   // lenses, the AI actions on a model and the model's run menu.
   api.fileViews.add(dbtSqlFileView);
+  // Plain .sql files (outside models/, analyses/, macros/, tests/ and
+  // snapshots/) run as written: on the connection picked in the Data
+  // section under the file tree, with the rows in the SQL RESULTS panel.
+  api.slots.add(STUDIO_SLOTS.projectExplorerFooter, projectDataSection);
+  // Right after the query results (500).
+  api.panels.add({ ...plainSqlResultsPanel, order: 550 });
 
   // Between the shell (200) and the process panel (400).
   api.panels.add({ ...lineagePanel, order: 300 });

@@ -90,20 +90,23 @@ export const ArboristTree: React.FC<ArboristTreeProps> = ({
   // eslint-disable-next-line no-undef
   const expandTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Measure container height
+  // Measure container height, again whenever the container changes size:
+  // with the window, and when something under the tree in the explorer
+  // grows or shrinks.
   React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
     const updateHeight = () => {
-      if (containerRef.current) {
-        const height = containerRef.current.clientHeight;
-        if (height > 0) {
-          setContainerHeight(height);
-        }
+      const height = container.clientHeight;
+      if (height > 0) {
+        setContainerHeight(height);
       }
     };
 
     updateHeight();
-    window.addEventListener('resize', updateHeight);
-    return () => window.removeEventListener('resize', updateHeight);
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, []);
 
   const treeData = useMemo(() => {
