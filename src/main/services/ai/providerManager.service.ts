@@ -417,7 +417,17 @@ export class AIProviderManager {
       // The provider's definition knows where its models are listed
       const definition = findAiProvider(provider.type);
       if (!definition) return [];
-      return await definition.listModels(savedAiProviderContext(provider));
+      const models = await definition.listModels(
+        savedAiProviderContext(provider),
+      );
+      // The effort levels of each model, for the model picker of the AI
+      // workspace. Models without levels stay as they are listed.
+      const { effort } = definition;
+      if (!effort) return models;
+      return models.map((model) => {
+        const efforts = effort.levelsOf(model.id);
+        return efforts.length > 0 ? { ...model, efforts } : model;
+      });
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error(`=== Failed to get models for provider ${providerId} ===`);

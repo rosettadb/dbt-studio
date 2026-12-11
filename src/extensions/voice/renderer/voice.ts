@@ -4,6 +4,7 @@ import type {
   ExtensionRendererApi,
 } from '../../../extensionApi/renderer';
 import { speechTextOf } from './speechText';
+import { watchForSilence } from './silence';
 
 /**
  * The state of voice in the window: one microphone and one voice, shared by
@@ -13,8 +14,9 @@ export type VoicePhase = 'idle' | 'recording' | 'transcribing' | 'speaking';
 
 export interface VoiceState {
   /**
-   * Voice mode: what is dictated is sent right away, and the answer to it
-   * is read aloud. Off again with every start of Studio.
+   * Voice mode: what is dictated is sent right away, the answer to it is
+   * read aloud, and the microphone opens again when the answer was read.
+   * Off again with every start of Studio.
    */
   voiceMode: boolean;
   phase: VoicePhase;
@@ -71,9 +73,12 @@ export const refreshCapabilities = async (): Promise<void> => {
 };
 
 let stopCurrentSpeech: (() => void) | undefined;
+/** The reading that is going on; marked when something cuts it short. */
+let currentSpeech: { interrupted: boolean } | undefined;
 
 /** Stops what is being read aloud. */
 export const stopSpeaking = (): void => {
+  if (currentSpeech) currentSpeech.interrupted = true;
   stopCurrentSpeech?.();
 };
 
@@ -82,16 +87,26 @@ export const stopSpeaking = (): void => {
 let recorder: MediaRecorder | undefined;
 let recording: Promise<Blob> | undefined;
 let recordingTimer: ReturnType<typeof setTimeout> | undefined;
+let stopSilenceWatch: (() => void) | undefined;
 
 const releaseRecorder = () => {
   if (recordingTimer) clearTimeout(recordingTimer);
   recordingTimer = undefined;
+  stopSilenceWatch?.();
+  stopSilenceWatch = undefined;
   recorder?.stream.getTracks().forEach((track) => track.stop());
   recorder = undefined;
 };
 
-/** Opens the microphone and records until `finishRecording`. */
-export const startRecording = async (): Promise<void> => {
+/**
+ * Opens the microphone and records until `finishRecording`. With
+ * `onStoppedTalking` the microphone is listened to as well: it is called
+ * once, when the speaker has stopped talking (or said nothing at all), and
+ * whoever started the recording ends it then.
+ */
+export const startRecording = async (
+  onStoppedTalking?: () => void,
+): Promise<void> => {
   if (state.phase === 'recording' || state.phase === 'transcribing') return;
   // The user talks now: whatever is being read aloud stops.
   stopSpeaking();
@@ -117,6 +132,14 @@ export const startRecording = async (): Promise<void> => {
   recordingTimer = setTimeout(() => {
     if (active.state === 'recording') active.stop();
   }, MAX_RECORDING_MS);
+  if (onStoppedTalking) {
+    stopSilenceWatch = watchForSilence(stream, () => {
+      // Only for the recording it was started for, while it still runs.
+      if (recorder === active && active.state === 'recording') {
+        onStoppedTalking();
+      }
+    });
+  }
   update({ phase: 'recording' });
 };
 
@@ -182,16 +205,22 @@ const speakWithSystemVoice = (text: string): Promise<void> =>
 
 /**
  * Reads a message aloud: with the voice of an AI provider that has one,
- * otherwise with the voice of the operating system.
+ * otherwise with the voice of the operating system. Resolves true when the
+ * message was read to its end (or has nothing to read), false when the
+ * reading was cut short or never started.
  */
 export const speakMessage = async (
   messageId: number,
   markdown: string,
-): Promise<void> => {
+): Promise<boolean> => {
   stopSpeaking();
-  if (state.phase === 'recording' || state.phase === 'transcribing') return;
+  if (state.phase === 'recording' || state.phase === 'transcribing') {
+    return false;
+  }
   const text = speechTextOf(markdown);
-  if (!text) return;
+  if (!text) return true;
+  const run = { interrupted: false };
+  currentSpeech = run;
   update({ phase: 'speaking', speakingMessageId: messageId });
   let stopped = false;
   stopCurrentSpeech = () => {
@@ -209,8 +238,13 @@ export const speakMessage = async (
         'Nothing here can read text aloud: add an AI provider with a voice (OpenAI) under Settings > AI > Providers.',
       );
     }
+    return !run.interrupted;
   } finally {
-    stopCurrentSpeech = undefined;
+    // A newer reading has put its own stop in place by now; leave it.
+    if (currentSpeech === run) {
+      currentSpeech = undefined;
+      stopCurrentSpeech = undefined;
+    }
     if (state.speakingMessageId === messageId && state.phase === 'speaking') {
       update({ phase: 'idle', speakingMessageId: null });
     }
@@ -222,7 +256,13 @@ export const speakMessage = async (
 /** The newest message seen in each conversation. */
 const newestSeen = new Map<number | undefined, number>();
 /** The conversation whose next answer is read aloud, and what it had then. */
-let awaited: { conversationId?: number; afterMessageId: number } | undefined;
+let awaited:
+  | {
+      conversationId?: number;
+      afterMessageId: number;
+      onAnswerRead?: () => void;
+    }
+  | undefined;
 let candidates: Array<{ messageId: number; content: string }> = [];
 let pickTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -234,11 +274,20 @@ export const setVoiceMode = (on: boolean): void => {
   update({ voiceMode: on });
 };
 
-/** A dictated message was sent: its answer is the one to read aloud. */
-export const expectAnswer = (conversationId: number | undefined): void => {
+/**
+ * A dictated message was sent: its answer is the one to read aloud.
+ * `onAnswerRead` is called when that answer was read to its end with voice
+ * mode still on (the microphone opens again then, so a conversation needs
+ * no clicks); not when the reading was stopped.
+ */
+export const expectAnswer = (
+  conversationId: number | undefined,
+  onAnswerRead?: () => void,
+): void => {
   awaited = {
     conversationId,
     afterMessageId: newestSeen.get(conversationId) ?? 0,
+    onAnswerRead,
   };
 };
 
@@ -268,8 +317,16 @@ export const noteAssistantMessage = (
         candidate.messageId > newest.messageId ? candidate : newest,
       );
       candidates = [];
+      const onAnswerRead = awaited?.onAnswerRead;
       awaited = undefined;
-      speakMessage(last.messageId, last.content).catch(() => undefined);
+      speakMessage(last.messageId, last.content)
+        .then((readToTheEnd) => {
+          if (readToTheEnd && state.voiceMode && state.phase === 'idle') {
+            onAnswerRead?.();
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
     }, 0);
   }
   if (!isStreaming) {

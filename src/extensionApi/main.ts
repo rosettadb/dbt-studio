@@ -33,6 +33,7 @@ import type {
 import type {
   AiProviderContext,
   AiProviderDefinition,
+  AiProviderEffort,
   AiProviderModel,
   AiProviderSdkModel,
   AiProviderSpeech,
@@ -74,6 +75,7 @@ export type { AiToolContext, AiToolInfo, AiToolset };
 export type {
   AiProviderContext,
   AiProviderDefinition,
+  AiProviderEffort,
   AiProviderModel,
   AiProviderSdkModel,
   AiProviderSpeech,

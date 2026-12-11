@@ -15,6 +15,7 @@ import {
 import type { ToolCallState } from '../../hooks/useAgentStream';
 import { renderArguments, renderResult } from './ToolCallFormatters';
 import { ChatToolWidgetSlot } from './ChatToolWidgetSlot';
+import { useChatLook } from './chatLook';
 import {
   findToolCallRenderer,
   useChatToolCallRenderers,
@@ -30,6 +31,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
   isExpanded = false,
 }) => {
   const theme = useTheme();
+  const isWorkspaceLook = useChatLook() === 'workspace';
   const [expanded, setExpanded] = React.useState(isExpanded);
   const [showDetails, setShowDetails] = React.useState(false);
 
@@ -88,9 +90,9 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
           fontSize: '0.8rem',
           cursor: 'pointer',
           background: hasError ? 'rgba(211, 47, 47, 0.05)' : 'transparent',
-          borderRadius: 0.5,
-          px: 0.5,
-          py: 0.25,
+          borderRadius: isWorkspaceLook ? 2 : 0.5,
+          px: isWorkspaceLook ? 1 : 0.5,
+          py: isWorkspaceLook ? 0.5 : 0.25,
           '&:hover': {
             background: hasError ? 'rgba(211, 47, 47, 0.1)' : 'action.hover',
           },
@@ -179,7 +181,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
             fontSize: '0.75rem',
             fontFamily: 'monospace',
             bgcolor: 'background.paper',
-            borderRadius: 1,
+            borderRadius: isWorkspaceLook ? 2 : 1,
             mt: 0.5,
             mb: 1,
             borderLeft: `2px solid ${theme.palette.divider}`,

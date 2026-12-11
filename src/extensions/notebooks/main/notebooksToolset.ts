@@ -1,6 +1,7 @@
 import type { AiToolset } from '../../../extensionApi/main';
 import { createStudioNotebooksTools } from './notebooks.tools';
 import { createPythonNotebookTools } from './pythonNotebook.tools';
+import { createNotebookLibraryTools } from './notebookLibrary.tools';
 import {
   notebookKindOf,
   resolveNotebookIds,
@@ -109,7 +110,7 @@ export const createNotebookTools = (
     });
   };
 
-  return Object.fromEntries(
+  const cellTools = Object.fromEntries(
     Object.entries(byKind[shown]).map(([name, shownTool]) => [
       name,
       {
@@ -126,14 +127,31 @@ export const createNotebookTools = (
       },
     ]),
   );
+
+  return {
+    // Listing and creating notebooks is the same for both kinds.
+    ...createNotebookLibraryTools(conversationId, defaults),
+    ...cellTools,
+  };
 };
 
-/** The tools that work on the cells of a notebook. */
+/** The tools that work on notebooks and on the cells of one. */
 export const notebookToolset: AiToolset = {
   id: 'notebooks.cells',
   description:
-    'Work on SQL and Python notebooks: read, add, change and run cells, read their results, inspect variables and packages.',
+    'Work on SQL and Python notebooks: list them, create a Python notebook, read, add, change and run cells, read their results, inspect variables and packages.',
   tools: [
+    {
+      name: 'notebooks_list',
+      description:
+        'List the notebooks of a connection, or of every connection, with their ids',
+      readOnly: true,
+    },
+    {
+      name: 'notebooks_create',
+      description: 'Create a new, empty Python notebook on a connection',
+      readOnly: false,
+    },
     {
       name: 'notebooks_get_state',
       description:
@@ -174,13 +192,13 @@ export const notebookToolset: AiToolset = {
     {
       name: 'notebooks_cell_run',
       description:
-        'Run a cell. Python, shell commands and SQL that changes data ask first',
+        'Run a cell. Python, shell commands and SQL that changes data ask first, unless the user allowed them for the chat or switched Autopilot on',
       readOnly: false,
     },
     {
       name: 'notebooks_packages_install',
       description:
-        "pip install packages into a Python notebook's environment (always asks first)",
+        "pip install packages into a Python notebook's environment (asks first, unless the user allowed installs for the chat or switched Autopilot on)",
       readOnly: false,
     },
   ],

@@ -15,6 +15,8 @@ import { pipelineToolset } from '../../../../src/extensions/pipeline/main/pipeli
 import { registerProjectAgentProfile } from '../../../../src/main/services/ai/agents/projectAgentProfiles';
 import { registerAiToolset } from '../../../../src/main/services/ai/agents/aiToolsets';
 import { dbtAgentProfile } from '../../../../src/extensions/dbt/main/agent/dbtAgentProfile';
+import ProjectsService from '../../../../src/main/services/projects.service';
+import { TerminalConfirmGate } from '../../../../src/main/services/ai/tools/terminalConfirmGate';
 
 // The pipeline tools reach the project agent the way the Pipelines extension
 // gives them, and the dbt tools the way the dbt extension does.
@@ -142,6 +144,10 @@ jest.mock('../../../../src/main/services/mainDatabase.service', () => ({
     saveCompactionSummary: jest.fn(),
     addMessageWithContext: jest.fn(),
     compactConversationMessages: jest.fn(),
+    getSessionMetadata: jest.fn(),
+    setSessionMetadata: jest.fn(),
+    deleteSessionMetadata: jest.fn(),
+    getConversationScope: jest.fn(),
   },
 }));
 
@@ -149,6 +155,7 @@ jest.mock('../../../../src/main/services/projects.service', () => ({
   __esModule: true,
   default: {
     getSelectedProject: jest.fn(),
+    loadProjects: jest.fn(),
   },
 }));
 
@@ -630,6 +637,250 @@ describe('AgentService (Phase 1)', () => {
           1_000_000,
         ),
       ).toThrow(/20,000 characters/);
+    });
+  });
+
+  // A run that stops where the model is asked for: everything a run settles
+  // before that (its project, Autopilot, the model it asks for) is seen.
+  const runUntilTheModel = async (request: Record<string, unknown>) => {
+    (getVercelModel as jest.Mock).mockRejectedValueOnce(
+      new Error('stopped at the model'),
+    );
+    await expect(
+      AgentService.runAgent({ sender: { send: jest.fn() } } as any, {
+        conversationId: 5,
+        content: 'hello',
+        ...request,
+      } as any),
+    ).rejects.toThrow('stopped at the model');
+  };
+
+  describe('Autopilot of a conversation', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+      setSessionMetadata: jest.Mock;
+      deleteSessionMetadata: jest.Mock;
+      getConversationScope: jest.Mock;
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      db.setSessionMetadata.mockResolvedValue(undefined);
+      db.deleteSessionMetadata.mockResolvedValue(undefined);
+      db.getConversationScope.mockResolvedValue(null);
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('is off for a conversation it was never switched on for', async () => {
+      await expect(AgentService.getAutopilot(5)).resolves.toBe(false);
+
+      expect(db.getSessionMetadata).toHaveBeenCalledWith(5, 'autopilot');
+    });
+
+    it('is on for a conversation it was saved on for, and only then', async () => {
+      db.getSessionMetadata.mockResolvedValue([{ value: 'true' }]);
+      await expect(AgentService.getAutopilot(5)).resolves.toBe(true);
+
+      db.getSessionMetadata.mockResolvedValue([{ value: 'yes' }]);
+      await expect(AgentService.getAutopilot(5)).resolves.toBe(false);
+    });
+
+    it('is saved with the conversation when switched on, and holds for what runs right now', async () => {
+      await expect(AgentService.setAutopilot(5, true)).resolves.toEqual({
+        success: true,
+        enabled: true,
+      });
+
+      expect(db.setSessionMetadata).toHaveBeenCalledWith(5, 'autopilot', 'true');
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(true);
+      // Of this conversation only
+      expect(TerminalConfirmGate.isAutopilot(6)).toBe(false);
+    });
+
+    it('is taken away again when switched off', async () => {
+      await AgentService.setAutopilot(5, true);
+
+      await expect(AgentService.setAutopilot(5, false)).resolves.toEqual({
+        success: true,
+        enabled: false,
+      });
+
+      expect(db.deleteSessionMetadata).toHaveBeenCalledWith(5, 'autopilot');
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+
+    it('is not switched on when it could not be saved', async () => {
+      db.setSessionMetadata.mockRejectedValue(new Error('database is locked'));
+
+      await expect(AgentService.setAutopilot(5, true)).rejects.toThrow(
+        'database is locked',
+      );
+
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+
+    it('is known to a run from its start: what was saved for the conversation', async () => {
+      db.getSessionMetadata.mockResolvedValue([{ value: 'true' }]);
+      await runUntilTheModel({});
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(true);
+
+      // Switched off since (in another window, or before Studio restarted)
+      db.getSessionMetadata.mockResolvedValue([]);
+      await runUntilTheModel({});
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+
+    it('is off for a run when what was saved cannot be read', async () => {
+      await AgentService.setAutopilot(5, true);
+      db.getSessionMetadata.mockRejectedValue(new Error('database is locked'));
+
+      await runUntilTheModel({});
+
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+  });
+
+  describe('The project of a conversation of the AI workspace', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+      getConversationScope: jest.Mock;
+    };
+    const projects = ProjectsService as unknown as {
+      getSelectedProject: jest.Mock;
+      loadProjects: jest.Mock;
+    };
+    const shop = { id: '1', name: 'shop', path: '/projects/shop' };
+    const lake = {
+      id: '2',
+      name: 'lake',
+      path: '/projects/lake',
+      connectionId: 'warehouse',
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      projects.loadProjects.mockResolvedValue([shop, lake]);
+      projects.getSelectedProject.mockResolvedValue(shop);
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('is the project the conversation was started in', async () => {
+      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 2 });
+
+      await expect(AgentService.resolveConversationProject(5)).resolves.toBe(
+        lake,
+      );
+      expect(db.getConversationScope).toHaveBeenCalledWith(5);
+    });
+
+    it('is none for a conversation without a project, or whose project is gone', async () => {
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: null,
+      });
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+      expect(projects.loadProjects).not.toHaveBeenCalled();
+
+      db.getConversationScope.mockResolvedValue(null);
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+
+      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 42 });
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+    });
+
+    it('is none when it cannot be looked up', async () => {
+      db.getConversationScope.mockRejectedValue(new Error('database is locked'));
+
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+    });
+
+    it('is what a run of the AI workspace works on, whatever is selected in Studio', async () => {
+      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 2 });
+
+      await runUntilTheModel({ scope: 'studio' });
+
+      expect(db.getConversationScope).toHaveBeenCalledWith(5);
+      // The selected project is not asked for: the conversation has its own
+      expect(projects.getSelectedProject).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the project selected in Studio for a conversation without one', async () => {
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: null,
+      });
+
+      await runUntilTheModel({ scope: 'studio' });
+
+      expect(projects.getSelectedProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not looked at for the chats of the IDE', async () => {
+      await runUntilTheModel({ scope: 'sql', connectionId: 'warehouse' });
+      await runUntilTheModel({ scope: 'project' });
+      await runUntilTheModel({});
+
+      expect(db.getConversationScope).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('The model a conversation picked', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      (ProjectsService.getSelectedProject as jest.Mock).mockResolvedValue(
+        undefined,
+      );
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('is what the run asks for: the saved provider, its model and the effort', async () => {
+      await runUntilTheModel({
+        requestedModel: 'claude-opus-5-5',
+        providerId: 9,
+        effort: 'high',
+      });
+
+      expect(getVercelModel).toHaveBeenCalledWith('claude-opus-5-5', {
+        providerId: 9,
+        effort: 'high',
+      });
+    });
+
+    it('is the active provider as it was set up when nothing was picked', async () => {
+      await runUntilTheModel({});
+
+      expect(getVercelModel).toHaveBeenCalledWith(undefined, {
+        providerId: undefined,
+        effort: undefined,
+      });
     });
   });
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { TipTapEditor } from '../../../../src/renderer/components/chat/TipTapEditor';
 
 // jsdom has no layout, but ProseMirror measures the caret to scroll it into
@@ -160,6 +160,87 @@ describe('TipTapEditor pasted value round trip', () => {
 
     expect(editorDom.textContent).toBe('');
     expect(onChange).toHaveBeenLastCalledWith('<p></p>');
+  });
+});
+
+// Dictation puts its words into the input while the focus is on the
+// microphone button. The placeholder used to stay on top of them (it has
+// the background of the input), so nothing seemed to arrive until the input
+// was clicked.
+describe('TipTapEditor placeholder', () => {
+  const PLACEHOLDER = 'Type a message...';
+
+  it('goes away when text is set from outside while the editor has no focus', async () => {
+    const onChange = jest.fn();
+    const { container, rerender, queryByText } = render(
+      <TipTapEditor value="" onChange={onChange} placeholder={PLACEHOLDER} />,
+    );
+    const editorDom = await getProseMirror(container);
+    act(() => {
+      fireEvent.blur(editorDom);
+    });
+    expect(queryByText(PLACEHOLDER)).not.toBeNull();
+
+    act(() => {
+      rerender(
+        <TipTapEditor
+          value="<p>show me the orders</p>"
+          onChange={onChange}
+          placeholder={PLACEHOLDER}
+        />,
+      );
+    });
+
+    expect(editorDom.textContent).toBe('show me the orders');
+    expect(queryByText(PLACEHOLDER)).toBeNull();
+  });
+
+  it('comes back when the text is cleared from outside', async () => {
+    const onChange = jest.fn();
+    const { container, rerender, queryByText } = render(
+      <TipTapEditor
+        value="<p>hello</p>"
+        onChange={onChange}
+        placeholder={PLACEHOLDER}
+      />,
+    );
+    const editorDom = await getProseMirror(container);
+    act(() => {
+      fireEvent.blur(editorDom);
+    });
+    expect(queryByText(PLACEHOLDER)).toBeNull();
+
+    act(() => {
+      rerender(
+        <TipTapEditor value="" onChange={onChange} placeholder={PLACEHOLDER} />,
+      );
+    });
+
+    expect(queryByText(PLACEHOLDER)).not.toBeNull();
+  });
+
+  it('puts the caret at the end of the text when asked to take the focus', async () => {
+    const onChange = jest.fn();
+    const { container, rerender } = render(
+      <TipTapEditor value="" onChange={onChange} focusRequest={0} />,
+    );
+    const editorDom = await getProseMirror(container);
+    act(() => {
+      editorDom.blur();
+    });
+    expect(document.activeElement).not.toBe(editorDom);
+
+    act(() => {
+      rerender(
+        <TipTapEditor
+          value="<p>show me the orders</p>"
+          onChange={onChange}
+          focusRequest={1}
+        />,
+      );
+    });
+
+    await waitFor(() => expect(document.activeElement).toBe(editorDom));
   });
 });
 

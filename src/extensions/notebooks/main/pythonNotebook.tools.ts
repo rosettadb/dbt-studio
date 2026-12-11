@@ -10,9 +10,12 @@
  * the real ones) so tests pass fakes.
  *
  * Approval (classifyAgentRun): read-only SQL runs without asking; SQL that
- * changes data and Python with detected shell commands ask every time; other
- * Python asks once per chat ("Allow for this chat"), and that grant covers any
- * Python. Package installs always ask.
+ * changes data, Python with detected shell commands, other Python and
+ * package installs ask. Every prompt offers "Allow for this chat": for
+ * plain Python that grant covers any Python in the chat; for SQL that
+ * changes data, for shell commands and for installs it covers the same kind
+ * of run in the same notebook. Nothing asks while Autopilot is on in the
+ * chat (TerminalConfirmGate).
  */
 
 import { tool } from 'ai';
@@ -196,6 +199,10 @@ export function classifyAgentRun(cell: {
 /** Says what "Allow for this chat" covers. */
 export const PYTHON_GRANT_NOTE =
   'Allow for this chat lets the agent run any Python in this chat without asking, including code that reads and writes files.';
+export const SHELL_GRANT_NOTE =
+  'Allow for this chat lets the agent run cells with shell commands in this notebook without asking, for the rest of this chat.';
+export const SQL_GRANT_NOTE =
+  'Allow for this chat lets the agent run SQL that changes data from this notebook without asking, for the rest of this chat.';
 
 function sourcePreview(source: string): string {
   const lines = source.split('\n');
@@ -211,10 +218,10 @@ function approvalCommand(
   const where = `cell ${cell.index} in "${cell.notebookName}"`;
   const preview = sourcePreview(cell.source);
   if (approval.reason === 'mutation-sql') {
-    return `⚠️ Run SQL ${where}. It modifies your database:\n\n${preview}`;
+    return `⚠️ Run SQL ${where}. It modifies your database:\n\n${preview}\n\n${SQL_GRANT_NOTE}`;
   }
   if (approval.reason === 'shell') {
-    return `Run Python ${where}. It runs shell commands or other programs:\n${approval.shellLines.join('\n')}\n\nCell source:\n${preview}`;
+    return `Run Python ${where}. It runs shell commands or other programs:\n${approval.shellLines.join('\n')}\n\nCell source:\n${preview}\n\n${SHELL_GRANT_NOTE}`;
   }
   return `Run Python ${where}:\n\n${preview}\n\n${PYTHON_GRANT_NOTE}`;
 }
@@ -546,7 +553,7 @@ export function createPythonNotebookTools(
 
     notebooks_cell_run: tool({
       description:
-        "Run a cell in the notebook's kernel and wait up to waitSeconds (default 120) for it to finish. Returns the status and outputs like notebooks_cell_result, with finished: false when the cell is still running. Waits for other running cells to finish before starting. Read-only SQL runs right away; SQL that changes data, shell commands and the first Python run in this chat ask the user first.",
+        "Run a cell in the notebook's kernel and wait up to waitSeconds (default 120) for it to finish. Returns the status and outputs like notebooks_cell_result, with finished: false when the cell is still running. Waits for other running cells to finish before starting. Read-only SQL runs right away; SQL that changes data, shell commands and the first Python run in this chat ask the user first, unless the user allowed them for this chat or switched Autopilot on.",
       inputSchema: z.object({
         cellId: z.string().describe('Cell id from notebooks_get_state'),
         waitSeconds: z
@@ -591,10 +598,13 @@ export function createPythonNotebookTools(
               toolName: 'notebooks_cell_run',
               command: approvalCommand(cell, approval),
               cwd: `notebook:${cell.notebookName}`,
+              // "Allow for this chat": any plain Python in the chat, but
+              // shell commands and SQL that changes data only of this
+              // notebook, each on its own.
               allowScope:
                 approval.ask === 'once-per-chat'
                   ? PYTHON_RUN_ALLOW_SCOPE
-                  : undefined,
+                  : `notebook-${approval.reason}:${cell.notebookName}`,
             });
             if (!allowed) {
               return fail(
@@ -695,7 +705,7 @@ export function createPythonNotebookTools(
 
     notebooks_packages_install: tool({
       description:
-        "pip install packages into the notebook's Python environment. Always asks the user first. Takes pip specs such as 'pandas' or 'plotly>=5'. New packages import without a kernel restart; upgrading an already imported package needs a restart, which only the user can do.",
+        "pip install packages into the notebook's Python environment. Asks the user first, unless they allowed installs for this chat or switched Autopilot on. Takes pip specs such as 'pandas' or 'plotly>=5'. New packages import without a kernel restart; upgrading an already imported package needs a restart, which only the user can do.",
       inputSchema: z.object({
         packages: z
           .array(z.string().min(1).max(200))

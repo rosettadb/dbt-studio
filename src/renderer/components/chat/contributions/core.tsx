@@ -525,15 +525,14 @@ const studioChatScope: ChatScope = {
   disabledReason: () => null,
   emptyState: {
     title: 'What do you want to do?',
-    subtitle:
-      'One conversation for everything in Studio. Results show up here as you go.',
+    subtitle: 'Ask for anything in Studio. Results show up here as you go.',
     bullets: [
       {
         text: 'Explore a connection and run SQL on it',
         icon: StorageIcon,
       },
       {
-        text: 'Work on the files and models of the selected project',
+        text: 'Work on the files and models of the project of this conversation',
         icon: AccountTreeIcon,
       },
       {

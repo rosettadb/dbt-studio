@@ -11,6 +11,7 @@ import {
 } from '@mui/material';
 import {
   ArrowForward,
+  AutoAwesome,
   Code,
   ChevronRight,
   ExpandMore,
@@ -351,10 +352,11 @@ export const CommandPalette: React.FC = () => {
           ? [
               {
                 id: 'command-ai-workspace',
-                label: isAiWorkspace
+                label: isAiWorkspace ? 'Open IDE' : 'Open the AI workspace',
+                description: isAiWorkspace
                   ? 'Leave the AI workspace'
-                  : 'Open the AI workspace',
-                icon: <Code sx={{ fontSize: 16 }} />,
+                  : undefined,
+                icon: <AutoAwesome sx={{ fontSize: 16 }} />,
                 run: () => setIsAiWorkspace(!isAiWorkspace),
               },
             ]

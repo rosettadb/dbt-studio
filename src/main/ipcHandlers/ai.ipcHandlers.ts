@@ -67,6 +67,8 @@ const aiHandlerChannels: string[] = [
   'agent:cancel',
   'agent:tools:list',
   'agent:terminal-resolve',
+  'agent:autopilot:get',
+  'agent:autopilot:set',
   'chat:context:add-items',
   'chat:context:get-items',
   'chat:context:resolve-file',

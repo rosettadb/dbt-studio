@@ -18,8 +18,8 @@ export type AppContextType = {
   isChatOpen?: boolean;
   setIsChatOpen?: (open: boolean) => void;
   /**
-   * The AI workspace: the whole window as one chat (scope `studio`) in
-   * place of the screens. Kept across restarts.
+   * The AI workspace: the whole window as a chat (scope `studio`, with its
+   * list of conversations) in place of the screens. Kept across restarts.
    */
   isAiWorkspace?: boolean;
   setIsAiWorkspace?: (on: boolean) => void;

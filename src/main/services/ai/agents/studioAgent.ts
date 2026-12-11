@@ -1,9 +1,9 @@
 /**
- * The agent of the full-window chat (scope `studio`): one conversation
- * that can use every capability of Studio.
+ * The agent of the full-window chat (scope `studio`): a conversation that
+ * can use every capability of Studio.
  *
- * It is given every tool there is: Studio's own, those of the selected
- * project and its type, the toolsets extensions registered and the tools of
+ * It is given every tool there is: Studio's own, those of the project of
+ * the conversation and its type, the toolsets extensions registered and the tools of
  * the connected MCP servers. The model is shown only a small core of them
  * and an index of the rest as toolsets, which it switches on when a request
  * needs them (see toolDiscovery).
@@ -42,6 +42,11 @@ export interface StudioAgentProject {
   name?: string;
   /** The id of its project type (`dbt`, `analytics`), when it is known. */
   type?: string;
+  /**
+   * True when the conversation works on this project while another one is
+   * selected in Studio's screens.
+   */
+  otherProjectSelected?: boolean;
 }
 
 export interface StudioAgentOptions {
@@ -49,7 +54,10 @@ export interface StudioAgentOptions {
   toolMode: 'chat' | 'agent';
   /** The skills text of the run (names and one line each). */
   skills: string;
-  /** The project that is selected in Studio, when there is one. */
+  /**
+   * The project the conversation works on, when there is one: the project
+   * it belongs to, or the one that is selected in Studio.
+   */
   project?: StudioAgentProject;
   /** The connection SQL runs on when a call names none. */
   connection?: { id?: string; name?: string; type?: string };
@@ -164,7 +172,11 @@ const instructionsOf = (
     ? `## Selected project
 
 ${project.name ? `Name: ${project.name}\n` : ''}Path: ${project.path}${project.type ? `\nType: ${project.type}` : ''}
-The file tools work inside this folder. \`studio_projects_list\` shows the other projects; the \`studio.projects\` toolset creates a new one and selects another one.`
+The file tools work inside this folder. \`studio_projects_list\` shows the other projects; the \`studio.projects\` toolset creates a new one and selects another one.${
+        project.otherProjectSelected
+          ? `\nThis conversation belongs to this project and keeps working on it. Another project is selected in Studio's screens right now (\`studio_projects_list\` marks that one as selected), which does not change the project of this conversation. Selecting a project with the \`studio.projects\` toolset moves this conversation to it.`
+          : ''
+      }`
     : `## Selected project
 
 No project is selected, so the tools that work on project files are not there in this answer. \`studio_projects_list\` shows the projects; the \`studio.projects\` toolset creates one and selects one.`;
@@ -221,6 +233,16 @@ export async function createStudioAgent(
   const projectsTools = createStudioProjectsTools({
     onChanged: () =>
       base.mainWindow?.webContents.send(PROJECTS_CHANGED_CHANNEL),
+    // The conversation goes with the project it selects: its next message
+    // works on that project, also when another one is selected in Studio
+    // by then.
+    onSelected: async (selected) => {
+      const projectId = Number(selected.id);
+      if (!Number.isFinite(projectId)) return;
+      await MainDatabaseService.updateConversation(conversationId, {
+        projectId,
+      });
+    },
   });
   const fileTools = project ? createFilesystemTools(project.path) : {};
   const profile = project ? getProjectAgentProfile(project.type) : undefined;

@@ -67,8 +67,20 @@ jest.mock('../../../../src/renderer/hooks/useToolMode', () => ({
 jest.mock('../../../../src/renderer/hooks/useAutoRenameSession', () => ({
   useAutoRenameSession: () => ({ autoRename: jest.fn() }),
 }));
+// The editor has its own tests. Here it shows what it is given: its text
+// (as the HTML it gets) and how often it was asked to take the focus.
 jest.mock('../../../../src/renderer/components/chat/TipTapEditor', () => ({
-  TipTapEditor: () => null,
+  TipTapEditor: ({
+    value,
+    focusRequest,
+  }: {
+    value: string;
+    focusRequest?: number;
+  }) => (
+    <output aria-label="Editor" data-focus-requests={focusRequest}>
+      {value}
+    </output>
+  ),
 }));
 jest.mock('../../../../src/renderer/components/chat/FilePickerModal', () => ({
   FilePickerModal: () => null,
@@ -78,6 +90,10 @@ jest.mock('../../../../src/renderer/components/chat/ContextTabs', () => ({
 }));
 jest.mock('../../../../src/renderer/components/chat/ImageLightbox', () => ({
   ImageLightbox: () => null,
+}));
+// The Autopilot switch has its own tests (AutopilotToggle.test.tsx).
+jest.mock('../../../../src/renderer/components/chat/AutopilotToggle', () => ({
+  AutopilotToggle: () => null,
 }));
 
 const image: ChatImageAttachment = {
@@ -264,6 +280,127 @@ describe('ChatInputBox actions next to the Send button', () => {
 
     unmount();
     registrations.forEach((registration) => registration.dispose());
+  });
+
+  // Dictation: the focus is on the microphone, not in the input.
+  describe('an action that works while the input does not have the focus', () => {
+    const Dictation: React.FC<ChatInputActionProps> = ({
+      text,
+      setText,
+      send,
+    }) => (
+      <>
+        <button type="button" onClick={() => setText('show me the orders')}>
+          Put words in the input
+        </button>
+        <button type="button" onClick={() => send('show me the orders')}>
+          Send words
+        </button>
+        <output aria-label="Text the action sees">{text}</output>
+      </>
+    );
+    const editor = () => screen.getByLabelText('Editor');
+
+    it('puts its words into the input and gives the input the focus', async () => {
+      mockActiveProvider = { id: 7 };
+      const registration = chatInputActions.add({
+        id: 'test.dictation',
+        Component: Dictation,
+      });
+      const { unmount } = render(
+        <ChatContextProvider value={chat}>
+          <ChatInputBox sessionId={1} scope="sql" isStreaming={false} />
+        </ChatContextProvider>,
+      );
+      expect(editor()).toHaveTextContent('');
+      expect(editor()).toHaveAttribute('data-focus-requests', '0');
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Put words in the input' }),
+      );
+
+      expect(editor()).toHaveTextContent('show me the orders');
+      // The words can be typed on, or sent with Enter, without a click
+      expect(editor()).toHaveAttribute('data-focus-requests', '1');
+      // And the action sees them as the text of the input
+      expect(screen.getByLabelText('Text the action sees')).toHaveTextContent(
+        'show me the orders',
+      );
+
+      unmount();
+      registration.dispose();
+    });
+
+    it('keeps what it could not send in the input, so the words are not lost', async () => {
+      // No AI provider: the chat cannot take a message
+      mockActiveProvider = null;
+      const onStartStream = jest.fn().mockResolvedValue(true);
+      const registration = chatInputActions.add({
+        id: 'test.dictation',
+        Component: Dictation,
+      });
+      const { unmount } = render(
+        <ChatContextProvider value={chat}>
+          <ChatInputBox
+            sessionId={1}
+            scope="sql"
+            isStreaming={false}
+            onStartStream={onStartStream}
+          />
+        </ChatContextProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send words' }));
+      });
+
+      await waitFor(() =>
+        expect(editor()).toHaveTextContent('show me the orders'),
+      );
+      expect(editor()).toHaveAttribute('data-focus-requests', '1');
+      expect(onStartStream).not.toHaveBeenCalled();
+
+      unmount();
+      registration.dispose();
+    });
+
+    it('leaves the input empty after what it sent', async () => {
+      mockActiveProvider = { id: 7 };
+      const onStartStream = jest.fn().mockResolvedValue(true);
+      const registration = chatInputActions.add({
+        id: 'test.dictation',
+        Component: Dictation,
+      });
+      const { unmount } = render(
+        <ChatContextProvider value={chat}>
+          <ChatInputBox
+            sessionId={1}
+            scope="sql"
+            isStreaming={false}
+            onStartStream={onStartStream}
+          />
+        </ChatContextProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send words' }));
+      });
+
+      await waitFor(() =>
+        expect(onStartStream).toHaveBeenCalledWith(
+          'show me the orders',
+          undefined,
+          'chat',
+          [],
+          [],
+        ),
+      );
+      expect(editor()).toHaveTextContent('');
+      expect(editor()).toHaveAttribute('data-focus-requests', '0');
+
+      unmount();
+      registration.dispose();
+    });
   });
 
   it('shows nothing more once the action is removed', () => {

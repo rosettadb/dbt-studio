@@ -112,6 +112,13 @@ jest.mock(
   }),
 );
 jest.mock(
+  '../../../src/extensions/notebooks/main/notebookLibrary.tools',
+  () => ({
+    createNotebookLibraryTools: () =>
+      mockNamed('notebooks_list', 'notebooks_create'),
+  }),
+);
+jest.mock(
   '../../../src/extensions/analytics/main/analyticsPages.tools',
   () => ({
     createStudioAnalyticsPagesTools: () =>
@@ -319,6 +326,7 @@ describe('the tools of the Notebooks agent', () => {
         'notebooks_cell_read',
         'notebooks_cell_result',
         'notebooks_get_state',
+        'notebooks_list',
         'studio_cloud_list_objects',
         'studio_cloud_preview_data',
         'studio_connections_list',
@@ -328,6 +336,8 @@ describe('the tools of the Notebooks agent', () => {
         notebooks_cell_add: stubOf('notebooks_cell_add'),
         notebooks_cell_run: stubOf('notebooks_cell_run'),
         notebooks_cell_update: stubOf('notebooks_cell_update'),
+        // Creating a notebook changes Studio: Code mode only.
+        notebooks_create: stubOf('notebooks_create'),
         studio_connections_test: stubOf('studio_connections_test'),
       },
     });
@@ -343,6 +353,7 @@ describe('the tools of the Notebooks agent', () => {
         'notebooks_cell_read',
         'notebooks_cell_result',
         'notebooks_get_state',
+        'notebooks_list',
         'notebooks_packages_list',
         'notebooks_variables',
         'studio_cloud_list_objects',
@@ -354,6 +365,7 @@ describe('the tools of the Notebooks agent', () => {
         notebooks_cell_add: stubOf('notebooks_cell_add'),
         notebooks_cell_run: stubOf('notebooks_cell_run'),
         notebooks_cell_update: stubOf('notebooks_cell_update'),
+        notebooks_create: stubOf('notebooks_create'),
         notebooks_packages_install: stubOf('notebooks_packages_install'),
         studio_connections_test: stubOf('studio_connections_test'),
       },

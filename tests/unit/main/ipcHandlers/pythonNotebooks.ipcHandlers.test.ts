@@ -98,6 +98,10 @@ describe('pythonNotebooks.ipcHandlers', () => {
       '../../../../src/extensions/notebooks/main/pythonNotebook.tools',
       () => ({ createPythonNotebookTools: jest.fn() }),
     );
+    jest.doMock(
+      '../../../../src/extensions/notebooks/main/notebookLibrary.tools',
+      () => ({ createNotebookLibraryTools: jest.fn() }),
+    );
     // The SQL notebooks store is not under test here.
     jest.doMock(
       '../../../../src/extensions/notebooks/main/notebooks.service',

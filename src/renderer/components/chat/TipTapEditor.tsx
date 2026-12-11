@@ -3,23 +3,28 @@ import { Box } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { useChatLook } from './chatLook';
 
-const EditorContainer = styled('div')(({ theme }) => ({
+// `plain` is the editor of the AI workspace: the rounded card around the
+// whole input is its frame, so the editor itself has none.
+const EditorContainer = styled('div', {
+  shouldForwardProp: (prop) => prop !== 'plain',
+})<{ plain?: boolean }>(({ theme, plain }) => ({
   position: 'relative',
-  border: `1px solid ${theme.palette.divider}`,
+  border: plain ? 'none' : `1px solid ${theme.palette.divider}`,
   borderRadius: theme.shape.borderRadius * 1.25,
-  padding: theme.spacing(1, 1.25),
-  minHeight: 64,
+  padding: plain ? theme.spacing(0.75, 1) : theme.spacing(1, 1.25),
+  minHeight: plain ? 56 : 64,
   maxHeight: '100%',
   overflowY: 'auto',
-  backgroundColor: theme.palette.background.paper,
+  backgroundColor: plain ? 'transparent' : theme.palette.background.paper,
   '& .ProseMirror': {
     outline: 'none',
     background: 'transparent',
     color: theme.palette.text.primary,
     fontFamily: theme.typography.fontFamily,
-    fontSize: '13px' as any,
-    lineHeight: 1.4,
+    fontSize: (plain ? '14px' : '13px') as any,
+    lineHeight: plain ? 1.5 : 1.4,
     '& p': {
       margin: 0,
     },
@@ -38,6 +43,12 @@ interface TipTapEditorProps {
    * command menu uses the arrows, Enter, Tab and Escape).
    */
   onKeyDown?: (event: KeyboardEvent) => boolean;
+  /**
+   * Counts up when the editor should take the focus, with the caret at the
+   * end of its text: after text was put in from outside by something that
+   * had the focus itself (dictation).
+   */
+  focusRequest?: number;
 }
 
 // Pasted line breaks are stored as "\n" inside the text (see handlePaste).
@@ -52,8 +63,14 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
   disabled,
   onSubmit,
   onKeyDown,
+  focusRequest,
 }) => {
+  const plain = useChatLook() === 'workspace';
   const [focused, setFocused] = React.useState(false);
+  // Whether the editor has no text. Kept as state: the editor changes its
+  // content without rendering this component again, and the placeholder
+  // must follow text that is set while the focus is elsewhere.
+  const [isEmpty, setIsEmpty] = React.useState(!value);
   // The editor keeps the props it was created with; the newest `onKeyDown`
   // is read through a ref.
   const onKeyDownRef = React.useRef(onKeyDown);
@@ -88,7 +105,11 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
         return true;
       },
     },
+    onCreate: ({ editor }) => {
+      setIsEmpty(!editor.getText());
+    },
     onUpdate: ({ editor }) => {
+      setIsEmpty(!editor.getText());
       onChange?.(editor.getHTML());
     },
   });
@@ -103,11 +124,21 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
       tiptapEditor.commands.setContent(value, {
         parseOptions: VALUE_PARSE_OPTIONS,
       });
+      setIsEmpty(!tiptapEditor.getText());
       // Text set from outside (a picked command) is typed on at its end.
       if (wasFocused && value) tiptapEditor.commands.focus('end');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
+
+  // After the effect above, so the caret lands behind text set in the same
+  // render.
+  const handledFocusRequestRef = React.useRef(focusRequest);
+  React.useEffect(() => {
+    if (handledFocusRequestRef.current === focusRequest) return;
+    handledFocusRequestRef.current = focusRequest;
+    if (!disabled) tiptapEditor?.commands.focus('end');
+  }, [focusRequest, disabled, tiptapEditor]);
 
   // Enter to send, Shift+Enter newline
   // Use EditorContent onKeyDown for reliability instead of DOM listener
@@ -139,22 +170,26 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
     }
   }, [tiptapEditor, disabled]);
   return (
-    <EditorContainer>
+    <EditorContainer plain={plain}>
       <EditorContent
         editor={tiptapEditor}
         onKeyDown={handleKeyDown}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
       />
-      {placeholder && !tiptapEditor?.getText() && !focused && (
+      {placeholder && isEmpty && !focused && (
         <Box
           sx={(theme) => ({
             position: 'absolute',
-            top: theme.spacing(1), // match container vertical padding
-            left: theme.spacing(1.25), // match container horizontal padding
+            // match container vertical and horizontal padding
+            top: theme.spacing(plain ? 0.75 : 1),
+            left: theme.spacing(plain ? 1 : 1.25),
             color: 'text.disabled',
             pointerEvents: 'none',
-            backgroundColor: theme.palette.background.paper,
+            backgroundColor: plain
+              ? 'transparent'
+              : theme.palette.background.paper,
+            ...(plain ? { fontSize: 14, lineHeight: 1.5 } : null),
           })}
         >
           {placeholder}

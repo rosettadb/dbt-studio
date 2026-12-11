@@ -17,6 +17,8 @@ import { MessageRenderer } from './MessageRenderer';
 import { ToolCallRow } from './ToolCallRow';
 import { TerminalConfirmBanner } from './TerminalConfirmBanner';
 import { AgentErrorAlert } from './AgentErrorAlert';
+import { RunElapsed } from './RunDuration';
+import { useChatLook } from './chatLook';
 import { subscribeToContextCompacted } from '../../services/agentEvents.service';
 import { useChatScope, type ChatEmptyState } from './contributions';
 import type {
@@ -83,6 +85,8 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   const { data: messages = [], isLoading } =
     useGetChatMessagesWithContext(sessionId);
   const { data: aiSettings } = useGetAISettings();
+  // The AI workspace shows the same list with larger type.
+  const isWorkspaceLook = useChatLook() === 'workspace';
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const bottomRef = React.useRef<HTMLDivElement | null>(null);
   const projectMemoryAssistantRole = 'assistant' as const;
@@ -255,20 +259,39 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
             textAlign: 'center',
           }}
         >
-          <Stack spacing={1} sx={{ maxWidth: 420, alignItems: 'center' }}>
+          <Stack
+            spacing={isWorkspaceLook ? 1.5 : 1}
+            sx={{ maxWidth: isWorkspaceLook ? 520 : 420, alignItems: 'center' }}
+          >
             <Typography
               variant="body2"
-              sx={{ fontWeight: 600, color: 'text.primary' }}
+              sx={{
+                fontWeight: 600,
+                color: 'text.primary',
+                ...(isWorkspaceLook ? { fontSize: 22 } : null),
+              }}
             >
               {emptyState.title}
             </Typography>
             <Typography
               variant="caption"
-              sx={{ color: 'text.secondary', lineHeight: 1.5 }}
+              sx={{
+                color: 'text.secondary',
+                lineHeight: 1.5,
+                ...(isWorkspaceLook ? { fontSize: 13.5 } : null),
+              }}
             >
               {emptyState.subtitle}
             </Typography>
-            <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
+            <Stack
+              spacing={0.75}
+              sx={{
+                alignItems: 'flex-start',
+                ...(isWorkspaceLook
+                  ? { '& .MuiTypography-caption': { fontSize: 13 } }
+                  : null),
+              }}
+            >
               {emptyState.bullets.map((item) => (
                 <Box
                   key={item.text}
@@ -301,7 +324,29 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       ) : (
         <Stack
           spacing={0.25}
-          sx={{ minWidth: 0, overflowX: 'hidden', px: 1.5, pb: '50px' }}
+          sx={{
+            minWidth: 0,
+            overflowX: 'hidden',
+            px: 1.5,
+            pb: '50px',
+            // Larger type in the AI workspace. The markdown parts set
+            // their size inline, hence the `!important`.
+            ...(isWorkspaceLook
+              ? {
+                  pt: 1.5,
+                  '& .markdown-content': {
+                    '& p, & li, & ul, & ol': {
+                      fontSize: '14px !important',
+                      lineHeight: '1.6 !important',
+                    },
+                    '& h1': { fontSize: '1.25rem !important' },
+                    '& h2': { fontSize: '1.1rem !important' },
+                    '& h3': { fontSize: '1rem !important' },
+                    '& h4, & h5, & h6': { fontSize: '0.9rem !important' },
+                  },
+                }
+              : null),
+          }}
         >
           {messages.map((m, index) => {
             const showInlineCompactionDivider =
@@ -397,6 +442,12 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   }
                   showTokenCount={aiSettings?.chat?.showTokenCount}
                   orderedParts={m.metadata?.orderedParts}
+                  runDurationMs={
+                    m.role === 'assistant' &&
+                    typeof m.metadata?.durationMs === 'number'
+                      ? m.metadata.durationMs
+                      : undefined
+                  }
                 />
               </React.Fragment>
             );
@@ -527,7 +578,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 variant="caption"
                 sx={{
                   color: 'text.secondary',
-                  fontSize: '0.72rem',
+                  fontSize: isWorkspaceLook ? '0.82rem' : '0.72rem',
                   fontStyle: 'italic',
                   '@keyframes workingPulse': {
                     '0%, 100%': { opacity: 0.45 },
@@ -540,6 +591,21 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   ? 'Waiting for user input'
                   : 'Working'}
               </Typography>
+              {/* Since the message was sent; it keeps counting while the
+                  chat is off screen and while a prompt waits. */}
+              {streamState?.startedAt ? (
+                <Typography
+                  variant="caption"
+                  aria-label="Time since the message was sent"
+                  sx={{
+                    color: 'text.secondary',
+                    fontSize: isWorkspaceLook ? '0.82rem' : '0.72rem',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <RunElapsed startedAt={streamState.startedAt} />
+                </Typography>
+              ) : null}
               {!streamState?.pendingConfirm &&
                 [0, 1, 2].map((i) => (
                   <Box

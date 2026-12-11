@@ -8,6 +8,7 @@ import {
   missingApiKeyMessage,
   missingTestApiKeyMessage,
 } from './discovery';
+import { geminiEffort } from './effort';
 
 const TYPE = 'gemini';
 const MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -92,6 +93,7 @@ const firstModelId = async (apiKey: string): Promise<string | undefined> => {
 export const geminiProvider: AiProviderDefinition = {
   type: TYPE,
   requiresApiKey: () => true,
+  effort: geminiEffort,
   completionModel: 'gemini-2.5-flash',
   defaultModel: async ({ getApiKey }) => {
     const apiKey = await getApiKey();

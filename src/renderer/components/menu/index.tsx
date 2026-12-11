@@ -6,7 +6,7 @@ import {
   CircularProgress,
   Button,
 } from '@mui/material';
-import { OpenInFull, OpenInNew } from '@mui/icons-material';
+import { AutoAwesome, OpenInNew } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import { matchPath, useLocation } from 'react-router-dom';
 import {
@@ -196,14 +196,14 @@ export const Menu: React.FC<MenuProps> = ({ actions }) => {
         )}
         {profile && <CloudLocalEnvironmentSwitch />}
         {setIsAiWorkspace && (
-          <Tooltip title="AI workspace: the whole window as one chat">
+          <Tooltip title="AI workspace: the whole window as a chat">
             <IconButton
               size="small"
               aria-label="Open the AI workspace"
               onClick={() => setIsAiWorkspace(true)}
               color="primary"
             >
-              <OpenInFull sx={{ fontSize: 18 }} />
+              <AutoAwesome sx={{ fontSize: 18 }} />
             </IconButton>
           </Tooltip>
         )}

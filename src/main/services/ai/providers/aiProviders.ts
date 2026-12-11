@@ -11,6 +11,29 @@ export interface AiProviderModel {
   description?: string;
   supportsStreaming: boolean;
   contextWindow?: number;
+  /**
+   * The effort levels the model can be asked for, weakest first. Absent or
+   * empty: the model has none. Filled in by Studio from the definition's
+   * `effort`; a definition does not set it.
+   */
+  efforts?: string[];
+}
+
+/**
+ * Effort (how hard a model thinks before it answers) of a kind of provider
+ * whose models have it.
+ */
+export interface AiProviderEffort {
+  /** The levels of a model, weakest first. Empty: the model has none. */
+  levelsOf: (modelId: string) => string[];
+  /**
+   * The provider options of the AI SDK that ask the model for a level, as
+   * `providerOptions` of a call. Only asked for a level `levelsOf` named.
+   */
+  providerOptions: (
+    modelId: string,
+    level: string,
+  ) => Record<string, Record<string, any>>;
 }
 
 /**
@@ -89,6 +112,11 @@ export interface AiProviderDefinition {
   completionModel?: string;
   /** The models to offer for a saved provider. */
   listModels: (context: AiProviderContext) => Promise<AiProviderModel[]>;
+  /**
+   * Effort, for a kind of provider whose models can be asked to think more
+   * or less. The AI workspace offers the levels per conversation.
+   */
+  effort?: AiProviderEffort;
   /**
    * Test Connection of a provider that is not saved yet: the model Studio
    * sends its test prompt to and the models that were found, or why the

@@ -11,8 +11,10 @@ import type {
   ChatMessageActionProps,
 } from '../../../extensionApi/renderer';
 import {
+  cancelRecording,
   expectAnswer,
   finishRecording,
+  getVoiceState,
   noteAssistantMessage,
   refreshCapabilities,
   setVoiceMode,
@@ -29,53 +31,113 @@ const messageOf = (error: unknown, fallback: string): string =>
   ) || fallback;
 
 /**
- * The microphone next to Send. One click starts the recording, the next
- * one ends it; the words go into the message input, or straight to the
- * assistant in voice mode. Shown when an AI provider can transcribe.
+ * The microphone next to Send. One click starts the recording. It ends by
+ * itself when the speaker stops talking, and what was said is sent to the
+ * assistant. A click ends it by hand: the words then go into the message
+ * input (or, in voice mode, to the assistant as well). In voice mode the
+ * microphone opens again once the answer was read aloud. Shown when an AI
+ * provider can transcribe.
  */
-export const DictateButton: React.FC<ChatInputActionProps> = ({
-  text,
-  setText,
-  send,
-  disabled,
-  conversationId,
-}) => {
+export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
+  const { disabled } = props;
   const { phase, voiceMode, capabilities } = useVoiceState();
+  // What the chat is like when a recording ends, not when it started.
+  const latest = React.useRef(props);
+  latest.current = props;
+  const mounted = React.useRef(false);
+  // True while the recording that runs was started by this button.
+  const ownsRecording = React.useRef(false);
 
   // The providers may have changed since the last chat was opened.
   React.useEffect(() => {
     refreshCapabilities().catch(() => undefined);
   }, []);
 
+  // A chat that goes away takes its open microphone with it.
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (ownsRecording.current) {
+        ownsRecording.current = false;
+        cancelRecording();
+      }
+    };
+  }, []);
+
+  // `start` and `finish` call each other (the microphone opens again after
+  // an answer), so they are reached through a ref.
+  const startRef = React.useRef<() => Promise<void>>(async () => undefined);
+
+  const finish = React.useCallback(async (stoppedTalking: boolean) => {
+    try {
+      const words = await finishRecording();
+      ownsRecording.current = false;
+      const chat = latest.current;
+      if (!words) {
+        toast.info('Nothing was heard.');
+        return;
+      }
+      const message = [chat.text.trim(), words].filter(Boolean).join(' ');
+      const inVoiceMode = getVoiceState().voiceMode;
+      // Ending by hand outside voice mode leaves the words to be edited.
+      if ((stoppedTalking || inVoiceMode) && !chat.disabled) {
+        if (inVoiceMode) {
+          expectAnswer(chat.conversationId, () => {
+            if (
+              mounted.current &&
+              !latest.current.disabled &&
+              getVoiceState().phase === 'idle'
+            ) {
+              startRef.current().catch(() => undefined);
+            }
+          });
+        }
+        chat.send(message);
+      } else {
+        chat.setText(message);
+      }
+    } catch (error) {
+      ownsRecording.current = false;
+      toast.error(messageOf(error, 'Voice input failed.'));
+    }
+  }, []);
+
+  const start = React.useCallback(async () => {
+    try {
+      await startRecording(() => {
+        finish(true).catch(() => undefined);
+      });
+      ownsRecording.current = true;
+      // The chat went away while the microphone was being opened.
+      if (!mounted.current) {
+        ownsRecording.current = false;
+        cancelRecording();
+      }
+    } catch (error) {
+      toast.error(messageOf(error, 'Voice input failed.'));
+    }
+  }, [finish]);
+  startRef.current = start;
+
   if (!capabilities?.transcribe) return null;
 
   const isRecording = phase === 'recording';
   const isTranscribing = phase === 'transcribing';
 
-  const handleClick = async () => {
-    try {
-      if (!isRecording) {
-        await startRecording();
-        return;
-      }
-      const words = await finishRecording();
-      if (!words) {
-        toast.info('Nothing was heard.');
-        return;
-      }
-      if (voiceMode && !disabled) {
-        expectAnswer(conversationId);
-        send(words);
-      } else {
-        setText([text.trim(), words].filter(Boolean).join(' '));
-      }
-    } catch (error) {
-      toast.error(messageOf(error, 'Voice input failed.'));
-    }
+  const handleClick = () => {
+    if (isRecording) finish(false).catch(() => undefined);
+    else start().catch(() => undefined);
   };
 
-  let title = voiceMode ? 'Talk (sent when you stop)' : 'Dictate';
-  if (isRecording) title = voiceMode ? 'Stop and send' : 'Stop dictating';
+  let title = voiceMode
+    ? 'Talk (sent when you stop talking)'
+    : 'Dictate (sent when you stop talking)';
+  if (isRecording) {
+    title = voiceMode
+      ? 'Stop and send'
+      : 'Stop dictating (keeps the words in the input)';
+  }
   if (isTranscribing) title = 'Transcribing…';
 
   return (
@@ -153,7 +215,7 @@ export const VoiceModeButton: React.FC<ChatContext> = () => {
   const { voiceMode, capabilities } = useVoiceState();
   if (!capabilities?.transcribe) return null;
   const title = voiceMode
-    ? 'Voice mode is on: what you say is sent, the answer is read aloud'
+    ? 'Voice mode is on: what you say is sent, the answer is read aloud, then the microphone opens again'
     : 'Voice mode';
   return (
     <Tooltip title={title}>

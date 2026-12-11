@@ -640,7 +640,9 @@ api.ai.chat.input.addAction({                                                   
 api.ai.chat.message.addAction({ id: 'my.read-aloud', Component: ReadAloudButton });   // under a finished assistant message; gets { messageId, content }
 ```
 
-An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it), `send(text?)` (sends `text`, or what is typed) and `disabled` (no session, or a run in flight).
+An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it and puts the focus into the input, so what you put there can be typed on or sent with Enter while the focus was on your button), `send(text?)` (sends `text`, or what is typed; a `text` the chat cannot take at that moment is put into the input instead of being lost) and `disabled` (no session, or a run in flight).
+
+In the AI workspace the actions of the chat header and its three-dots menu are shown in the bar of the workspace, not in a header of the chat; they get the same context and need no change. The chat of the AI workspace looks different from a chat next to a screen (larger and rounded); what a contribution gets and does is the same in both.
 
 **Slash commands.** Typing `/` in the message input opens a menu of commands; the arrows move, Tab completes the marked one for its arguments, Enter runs it, Escape closes the menu. A command that does something in the window is added here:
 
@@ -699,7 +701,7 @@ api.ai.chat.renderers.addToolCall({
 
 `src/extensions/pipeline/renderer/pipelineToolCalls.tsx` (own display, results hidden, discard by restore) and `src/extensions/dbt/renderer/dbtToolCalls.tsx` (Studio's file displays reused for the dbt model tools) are the examples.
 
-**The full-window chat.** The AI workspace (the button in the top bar, or "Open the AI workspace" in the command palette) turns the whole window into one chat with the scope `studio`. It is one conversation that is never closed or switched; the screens stay mounted behind it, so what is open in them is still there on the way back, and going to a screen from the chat leaves the workspace. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
+**The full-window chat.** The AI workspace (the button in the top bar, or "Open the AI workspace" in the command palette) turns the whole window into a chat with the scope `studio`. Its sidebar lists the conversations of the workspace (searched by name, grouped by project or repository, renamed and deleted there), starts new ones, and opens the Plugins page (skills, MCP servers, extensions) and the settings, which are shown inside the workspace. Each conversation belongs to a project: the one that was selected when it was started, or one it created or selected since; its bar has "Open IDE" for the way back. The screens stay mounted behind the workspace, so what is open in them is still there on the way back, and going to a screen from the chat (any route but the settings) leaves the workspace. The user can pick a model and, where the model has levels, an effort for each conversation there; a chat next to a screen runs on the active provider as before. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
 
 **Widgets.** A widget is a component the chat shows right under a finished call of your tools, without the user opening the call:
 
@@ -967,6 +969,8 @@ In Ask mode every tool of `tools` that is not in `readOnlyTools` is replaced by 
 Shared tool sets an agent can use are in `api.studio` (section 6): connection SQL tools, DuckLake, cloud storage, connections, and the file tools of a linked project. The dbt tools of a linked dbt project come from the dbt extension: `api.extensions.getExports('rosetta.dbt')?.createAgentTools(projectPath)` (section 6.4). Build the agent with `api.studio.ToolLoopAgent` and `api.studio.tool`.
 
 **Running SQL.** `studio_sql_query` and `studio_ducklake_query` (from `createStudioSqlTools` / `createStudioDuckLakeTools`) take an optional `connectionId` / `instanceId`. When the SQL Editor has the connection open in the window of the chat, the statement is appended to the editor and runs there, and `studio_sql_get_agent_run_result` reads the outcome. Otherwise the tool runs the statement on the connection itself and returns the first rows. Statements that change data ask the user first in both cases.
+
+**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With Autopilot switched on for the conversation (the switch next to the mode of the chat, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
 
 `src/extensions/sql/main/index.ts` (agent, editor bridge), `src/extensions/analytics/main/index.ts` (agent, page bridge) and `src/extensions/notebooks/main/index.ts` (agent, notebook bridges, the empty-answer text, `onWillDelete`) are the examples.
 
@@ -1246,6 +1250,7 @@ api.ai.providers.add({
 - Every function gets `{ providerId?, config, getApiKey }`. `config` is the saved settings (`baseUrl`, `model`, whatever your dialog part saved) and never holds the key. `getApiKey()` reads the keystore for a saved provider and gives the typed key while the dialog tests one that is not saved yet; it reads once, and only when you call it.
 - `createModel` returns a model of the AI SDK (`ai`, version 6). The SDK package of your provider (`@ai-sdk/openai-compatible` above) is bundled into your extension.
 - `prepareTest` answers the model Studio sends its test prompt to and the models to list, or `{ error }` with the reason nothing can be tried. `probe` is for a server that counts as connected when it answers at all: it is asked when the test prompt failed.
+- Optional: `effort`, for models that can be told how hard to think: `{ levelsOf: (modelId) => ['low', 'medium', 'high'], providerOptions: (modelId, level) => ({ acme: { reasoningEffort: level } }) }`. `levelsOf` answers the levels of a model, lowest first, and `[]` for a model without them; the model picker of the AI workspace offers them, and the level the user picked is sent with every call of the run as the provider options you return. A level the model of a run does not have is left out.
 - Optional: `completionModel` (the model of one-shot completions), `fetchContextWindows` (read when the provider becomes the active one) and `contextWindowOf` (the context window of a model you built, when Studio's table does not know it), `clearsEmptyApiKey` (saving an empty key removes the stored one).
 - A provider that keeps something else than an API key (a sign-in) gives `prepareSave`: it turns what the dialog sent into the settings that are saved, and its `afterCreate(providerId)` runs once the row exists. Keep the secret yourself; such a kind gets no API key handling. `src/extensions/ai-providers/main/providers/chatgpt.ts` is the example.
 - One definition per `type`; a second one is refused. A saved provider whose kind is not there (its extension is off) stays in the list and fails with "The AI provider acme is not available: its extension is switched off."
@@ -1285,12 +1290,14 @@ Both are optional. Studio uses the active provider when its kind has the capabil
 
 ### 6.8 The full-window chat
 
-The chat of the AI workspace has the scope `studio` and Studio's own agent. That agent is given everything: Studio's tools (projects: list, create, select; connections, SQL, DuckLake, cloud storage), the file tools and the project tools of the selected project (its type's profile, `api.ai.projectAgent.addTools`), every toolset registered with `api.ai.tools.add`, and the tools of the connected MCP servers. Nothing has to be registered a second time for it.
+The chat of the AI workspace has the scope `studio` and Studio's own agent. That agent is given everything: Studio's tools (projects: list, create, select; connections, SQL, DuckLake, cloud storage), the file tools and the project tools of the project of the conversation (its type's profile, `api.ai.projectAgent.addTools`), every toolset registered with `api.ai.tools.add`, and the tools of the connected MCP servers. Nothing has to be registered a second time for it.
 
-To keep that from filling the context, the model is not shown all of them. It always has a small core (the lists of projects and connections, reading files of the selected project, skills, attachments, the memory) and an index of the rest as toolsets, one line each:
+The project of a conversation is the one that was selected in Studio when the conversation was started, whatever is selected by the time a message arrives; a conversation without a project (or whose project was deleted) works on the selected one.
+
+To keep that from filling the context, the model is not shown all of them. It always has a small core (the lists of projects and connections, reading files of the project of the conversation, skills, attachments, the memory) and an index of the rest as toolsets, one line each:
 
 ```
-- notebooks.cells: Read and edit the cells of a notebook and run them. Tools: notebook_get_cells, notebook_run_cell, ...
+- notebooks.cells: Work on SQL and Python notebooks: list them, create a Python notebook, read, add, change and run cells, ... Tools: notebooks_list, notebooks_create, notebooks_get_state, ...
 - mcp.github: GitHub: Issues and pull requests Tools: gh_search, ...
 ```
 
@@ -1301,7 +1308,7 @@ It switches a set on with the `useTools` tool when a request needs it; the tools
 - An MCP server is one set, `mcp.<server id>`, described by its `name` and `description`.
 - A tool the user switched off under Settings > AI > Tools is left out here too, and Ask mode replaces every tool that is not `readOnly` by a stand-in, as in every agent.
 
-The file tools and the project tools of an answer are built for the project that is selected when the message arrives. When the assistant creates or selects a project (`studio_projects_create`, `studio_projects_select`), the window switches at once, and those tools work on the new project from the user's next message.
+The file tools and the project tools of an answer are built for the project the conversation has when the message arrives. When the assistant creates or selects a project (`studio_projects_create`, `studio_projects_select`), the window switches at once, the conversation moves to that project, and those tools work on it from the user's next message.
 
 The scope `studio` cannot be given another agent with `api.ai.agents.add`. Skills, slash commands and attachment handlers registered without `scopes` are there in this chat like in any other; name `studio` in `scopes` to limit one to it.
 

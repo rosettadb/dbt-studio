@@ -8,7 +8,7 @@ import SecureStorageService from '../../../../../src/main/services/secureStorage
 
 jest.mock('../../../../../src/main/services/mainDatabase.service', () => ({
   __esModule: true,
-  default: { getActiveProvider: jest.fn() },
+  default: { getActiveProvider: jest.fn(), getProvider: jest.fn() },
 }));
 jest.mock('../../../../../src/main/services/secureStorage.service', () => ({
   __esModule: true,
@@ -20,10 +20,15 @@ jest.mock('@ai-sdk/devtools', () => ({
   devToolsMiddleware: jest.fn(() => 'devtools middleware'),
 }));
 jest.mock('ai', () => ({
-  wrapLanguageModel: jest.fn(({ model }) => ({ wrapped: model })),
+  wrapLanguageModel: jest.fn(({ model, middleware }) => ({
+    wrapped: model,
+    ...(middleware === 'devtools middleware' ? {} : { with: middleware }),
+  })),
+  defaultSettingsMiddleware: jest.fn(({ settings }) => ({ settings })),
 }));
 
 const getActiveProvider = MainDatabaseService.getActiveProvider as jest.Mock;
+const getProvider = MainDatabaseService.getProvider as jest.Mock;
 const getCredential = SecureStorageService.getAIProviderCredential as jest.Mock;
 
 const createModel = jest.fn();
@@ -137,5 +142,164 @@ describe('getVercelModel', () => {
     getActiveProvider.mockResolvedValue({ id: 4, type: 'acme', config: '{}' });
 
     await expect(getVercelModel('m')).resolves.toEqual({ wrapped: 'model m' });
+  });
+
+  describe('what a conversation picked for itself', () => {
+    it('uses the saved provider that was picked, not the active one', async () => {
+      getActiveProvider.mockResolvedValue({
+        id: 4,
+        type: 'acme',
+        config: JSON.stringify({ model: 'of-the-active-one' }),
+      });
+      getProvider.mockResolvedValue({
+        id: 9,
+        type: 'acme',
+        config: JSON.stringify({ model: 'of-the-picked-one' }),
+      });
+
+      await expect(getVercelModel(undefined, { providerId: 9 })).resolves.toBe(
+        'model of-the-picked-one',
+      );
+
+      expect(getProvider).toHaveBeenCalledWith(9);
+      expect(getActiveProvider).not.toHaveBeenCalled();
+      expect(createModel).toHaveBeenCalledWith(
+        expect.objectContaining({ providerId: 9 }),
+      );
+
+      // With a model of that provider that was picked as well
+      await expect(getVercelModel('picked', { providerId: 9 })).resolves.toBe(
+        'model picked',
+      );
+    });
+
+    it('says so when the picked provider was deleted, and does not run on another one', async () => {
+      getActiveProvider.mockResolvedValue({ id: 4, type: 'acme', config: '{}' });
+      getProvider.mockResolvedValue(null);
+
+      await expect(getVercelModel('m', { providerId: 9 })).rejects.toThrow(
+        'The AI provider chosen for this conversation no longer exists. Pick another model.',
+      );
+
+      expect(getActiveProvider).not.toHaveBeenCalled();
+      expect(createModel).not.toHaveBeenCalled();
+    });
+
+    it('uses the active provider when none was picked', async () => {
+      getActiveProvider.mockResolvedValue({ id: 4, type: 'acme', config: '{}' });
+
+      await expect(getVercelModel('m', {})).resolves.toBe('model m');
+      await expect(
+        getVercelModel('m', { providerId: undefined, effort: undefined }),
+      ).resolves.toBe('model m');
+
+      expect(getProvider).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the effort a conversation picked', () => {
+    const levelsOf = jest.fn();
+    const providerOptions = jest.fn();
+    let unregisterThinker: () => void;
+
+    beforeEach(() => {
+      levelsOf.mockImplementation((modelId: string) =>
+        modelId === 'thinker' ? ['low', 'high'] : [],
+      );
+      providerOptions.mockImplementation((modelId: string, level: string) => ({
+        acme: { effortOf: modelId, level },
+      }));
+      unregisterThinker = registerAiProvider({
+        ...acme,
+        type: 'acme-thinking',
+        effort: { levelsOf, providerOptions },
+      });
+      getActiveProvider.mockResolvedValue({
+        id: 5,
+        type: 'acme-thinking',
+        config: JSON.stringify({ model: 'thinker' }),
+      });
+    });
+    afterEach(() => unregisterThinker());
+
+    it('rides on every call of the run, in the words of the provider', async () => {
+      await expect(getVercelModel(undefined, { effort: 'high' })).resolves.toEqual(
+        {
+          wrapped: 'model thinker',
+          with: {
+            settings: {
+              providerOptions: { acme: { effortOf: 'thinker', level: 'high' } },
+            },
+          },
+        },
+      );
+
+      expect(levelsOf).toHaveBeenCalledWith('thinker');
+      expect(providerOptions).toHaveBeenCalledWith('thinker', 'high');
+    });
+
+    it('is left out for a level the model of the run does not have', async () => {
+      // A level this model has not
+      await expect(getVercelModel(undefined, { effort: 'max' })).resolves.toBe(
+        'model thinker',
+      );
+      // A model that cannot be told how hard to think
+      await expect(getVercelModel('plain', { effort: 'high' })).resolves.toBe(
+        'model plain',
+      );
+
+      expect(providerOptions).not.toHaveBeenCalled();
+    });
+
+    it('is left out for a provider that has no effort at all', async () => {
+      getActiveProvider.mockResolvedValue({ id: 4, type: 'acme', config: '{}' });
+
+      await expect(getVercelModel('m', { effort: 'high' })).resolves.toBe(
+        'model m',
+      );
+    });
+
+    it('changes nothing when none was picked', async () => {
+      await expect(getVercelModel()).resolves.toBe('model thinker');
+
+      expect(levelsOf).not.toHaveBeenCalled();
+      expect(providerOptions).not.toHaveBeenCalled();
+    });
+
+    it('goes with the provider that was picked for the conversation', async () => {
+      getProvider.mockResolvedValue({
+        id: 9,
+        type: 'acme-thinking',
+        config: JSON.stringify({ model: 'plain' }),
+      });
+
+      await expect(
+        getVercelModel('thinker', { providerId: 9, effort: 'low' }),
+      ).resolves.toEqual({
+        wrapped: 'model thinker',
+        with: {
+          settings: {
+            providerOptions: { acme: { effortOf: 'thinker', level: 'low' } },
+          },
+        },
+      });
+    });
+
+    it('is inside the devtools wrapping outside production', async () => {
+      process.env.NODE_ENV = 'development';
+
+      await expect(getVercelModel(undefined, { effort: 'low' })).resolves.toEqual(
+        {
+          wrapped: {
+            wrapped: 'model thinker',
+            with: {
+              settings: {
+                providerOptions: { acme: { effortOf: 'thinker', level: 'low' } },
+              },
+            },
+          },
+        },
+      );
+    });
   });
 });

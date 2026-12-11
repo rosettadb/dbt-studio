@@ -3,6 +3,7 @@
 import { useEffect, useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from 'react-query';
 import * as agentService from '../services/agent.service';
+import { clearAgentConfirms } from '../services/agentRuns.store';
 import type {
   AgentRunRequest,
   StreamChunkPayload,
@@ -141,6 +142,36 @@ export const useOnContextUsage = (
       if (payload.conversationId === conversationId) stableHandler(payload);
     });
   }, [conversationId, stableHandler]);
+};
+
+/**
+ * Autopilot of a conversation: while it is on, the assistant runs what it
+ * would otherwise ask about (commands, SQL that changes data, installs).
+ * The choice is saved with the conversation. Switching it on also allows
+ * what is waiting for an answer right now, so the prompts on screen go.
+ */
+export const useAutopilot = (
+  conversationId: number | undefined,
+  options?: { onError?: (error: Error) => void },
+) => {
+  const queryClient = useQueryClient();
+  const key = ['agent', 'autopilot', conversationId];
+  const { data: enabled = false } = useQuery(
+    key,
+    () => agentService.getAutopilot(conversationId!),
+    { enabled: conversationId != null },
+  );
+  const { mutate: setEnabled, isLoading: isSaving } = useMutation(
+    (next: boolean) => agentService.setAutopilot(conversationId!, next),
+    {
+      onSuccess: (_result, next) => {
+        queryClient.setQueryData(key, next);
+        if (next && conversationId != null) clearAgentConfirms(conversationId);
+      },
+      onError: (error: Error) => options?.onError?.(error),
+    },
+  );
+  return { enabled: conversationId != null && enabled, setEnabled, isSaving };
 };
 
 /**

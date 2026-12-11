@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Box,
   Paper,
@@ -47,6 +48,8 @@ import type { ContextUsageBreakdown } from './ContextUsageRing';
 import { useContextManager } from '../../hooks/useContextManager';
 import { useAgentStream } from '../../hooks/useAgentStream';
 import { useToolMode } from '../../hooks/useToolMode';
+import { useSessionModel } from '../../hooks/useSessionModel';
+import { ChatLookProvider } from './chatLook';
 import {
   useGetAgentContextOverhead,
   useOnStreamChunk,
@@ -94,10 +97,24 @@ export interface ChatWindowProps {
   onClose?: () => void;
   /**
    * `panel` (the default) is the chat docked next to a screen. `workspace`
-   * is the chat as the whole window: one conversation that is never closed
-   * or switched, in a centered column, with the side panels next to it.
+   * is the chat of the AI workspace: larger and rounded, in a centered
+   * column, with the side panels next to it. The workspace says which
+   * conversation is shown (`sessionId`); the chat itself neither lists,
+   * picks nor creates one.
    */
   variant?: 'panel' | 'workspace';
+  /** `workspace` only: the conversation that is shown. */
+  sessionId?: number;
+  /**
+   * `workspace` only: the folder of the project the conversation works on,
+   * or null when it has none. Next to a screen it is the selected project.
+   */
+  projectPath?: string | null;
+  /**
+   * `workspace` only: where the controls of the chat header go (the top
+   * bar of the workspace), so the chat needs no bar of its own.
+   */
+  headerPortal?: HTMLElement | null;
 }
 
 /** The widest the conversation of the full-window chat gets, in pixels. */
@@ -170,6 +187,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   projectId: propProjectId,
   onClose,
   variant = 'panel',
+  sessionId: workspaceSessionId,
+  projectPath: workspaceProjectPath,
+  headerPortal,
 }) => {
   const isWorkspace = variant === 'workspace';
   const { setIsChatOpen } = useAppContext();
@@ -180,13 +200,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     propProjectId !== undefined
       ? propProjectId
       : (project?.id as number | undefined);
+  // The folder the chat works in: the project of the conversation in the
+  // AI workspace, the selected project next to a screen.
+  const projectPath =
+    isWorkspace && workspaceProjectPath !== undefined
+      ? (workspaceProjectPath ?? undefined)
+      : project?.path;
   const navigate = useNavigate();
   const sessionScopeKey = React.useMemo(
     () =>
       `${scope}|${projectId ?? 'none'}|${connectionId ?? 'none'}|${notebookId ?? 'none'}|${pageId ?? 'none'}`,
     [scope, projectId, connectionId, notebookId, pageId],
   );
-  const [selectedSessionId, setSelectedSessionId] = React.useState<number>();
+  const [ownSessionId, setSelectedSessionId] = React.useState<number>();
+  // In the AI workspace the conversation is picked in its sidebar.
+  const selectedSessionId = isWorkspace ? workspaceSessionId : ownSessionId;
+  // The model picked for the conversation (AI workspace only); next to a
+  // screen every chat runs on the active provider.
+  const sessionModel = useSessionModel(
+    isWorkspace ? selectedSessionId : undefined,
+  );
   const previousScopeKeyRef = React.useRef<string | null>(null);
   const [lastUsage, setLastUsage] = React.useState<{
     promptTokens: number;
@@ -215,7 +248,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       scope,
       conversationId: selectedSessionId,
       projectId,
-      projectPath: project?.path,
+      projectPath,
       connectionId,
       notebookId,
       pageId,
@@ -226,7 +259,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       scope,
       selectedSessionId,
       projectId,
-      project?.path,
+      projectPath,
       connectionId,
       notebookId,
       pageId,
@@ -370,8 +403,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       selectedSessionId
         ? {
             conversationId: selectedSessionId,
-            requestedModel: activeProviderModel,
-            projectPath: project?.path,
+            requestedModel: isWorkspace
+              ? sessionModel.model || undefined
+              : activeProviderModel,
+            ...(sessionModel.run.providerId !== undefined
+              ? { providerId: sessionModel.run.providerId }
+              : {}),
+            projectPath,
             toolMode: currentMode,
             scope,
             connectionId,
@@ -381,8 +419,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         : undefined,
     [
       selectedSessionId,
+      isWorkspace,
+      sessionModel.model,
+      sessionModel.run.providerId,
       activeProviderModel,
-      project?.path,
+      projectPath,
       currentMode,
       scope,
       connectionId,
@@ -523,7 +564,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       pageId: pageId ?? null,
     },
     {
-      enabled: canUseChatScope,
+      // The AI workspace lists its conversations itself, in its sidebar.
+      enabled: canUseChatScope && !isWorkspace,
     },
   );
 
@@ -571,6 +613,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const isCreatingRef = React.useRef(false);
 
   React.useEffect(() => {
+    // The AI workspace picks and creates its conversations itself.
+    if (isWorkspace) return;
     if (!canUseChatScope) {
       previousScopeKeyRef.current = sessionScopeKey;
       setSelectedSessionId(undefined);
@@ -628,6 +672,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     canUseChatScope,
     sessionScopeKey,
     createSession,
+    isWorkspace,
   ]);
 
   // Reset isCreatingRef when isCreating state changes to false
@@ -775,10 +820,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
     // The files the run's tool calls changed, as the renderer of each tool
     // reports them; one entry per file.
-    const files = project?.path
+    const files = projectPath
       ? collectChangedFiles(
           toolCallRenderers,
-          project.path,
+          projectPath,
           streamState.steps.flatMap((step) => step.toolCalls),
         )
       : [];
@@ -795,7 +840,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     selectedSessionId,
     currentRunKey,
     dismissedRunKey,
-    project?.path,
+    projectPath,
     completedDiscard,
   ]);
 
@@ -994,179 +1039,256 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     );
   };
 
-  return (
-    <ChatContextProvider value={chatContext}>
-      <Paper
-        elevation={1}
-        sx={{
-          height: '100%',
-          minHeight: 0, // allow children to shrink and scroll
-          display: 'flex',
-          flexDirection: 'column',
-          borderRadius: 0,
-          borderLeft: isWorkspace ? 'none' : '1px solid',
-          borderColor: isDragOver ? 'primary.main' : 'divider',
-          borderWidth: isDragOver ? '2px' : '1px',
-          overflow: 'hidden',
-          position: 'relative',
-          transition: 'border-color 0.2s, border-width 0.2s',
+  // What the header holds in both looks: the buttons Studio and extensions
+  // add (voice mode), the buttons of the side panels, and the menu.
+  const headerButtons = (
+    <>
+      {visibleIn(headerActions, chatContext).map((action) => (
+        // eslint-disable-next-line react/jsx-props-no-spreading
+        <action.Component key={action.id} {...chatContext} />
+      ))}
+
+      <ChatSidePanelButtons
+        panels={sidePanels}
+        openId={openSidePanel?.id ?? null}
+        onToggle={(id) =>
+          setOpenSidePanelId((open) => (open === id ? null : id))
+        }
+      />
+    </>
+  );
+
+  const moreOptions = (
+    <>
+      <Tooltip title="More options">
+        <IconButton
+          size="small"
+          onClick={handleMenuOpen}
+          sx={{ width: 24, height: 24, padding: 0.25 }}
+        >
+          <MoreHoriz sx={{ fontSize: '0.875rem' }} />
+        </IconButton>
+      </Tooltip>
+
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={handleMenuClose}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        slotProps={{
+          paper: {
+            sx: {
+              minWidth: 190,
+              py: 0.5,
+              borderRadius: 1.5,
+              border: 1,
+              borderColor: 'divider',
+              boxShadow: 6,
+            },
+          },
         }}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
       >
-        {/* Drag overlay indicator */}
-        {isDragOver && (
-          <Box
+        {visibleIn(headerMenuItems, chatContext).flatMap((item) => [
+          item.dividerBefore ? (
+            <Divider key={`${item.id}-divider`} sx={{ my: 0.5 }} />
+          ) : null,
+          <MenuItem
+            key={item.id}
+            onClick={() => {
+              handleMenuClose();
+              item.onSelect({ ...chatContext, navigate });
+            }}
+            dense
             sx={{
-              position: 'absolute',
-              inset: 0,
-              zIndex: 1000,
-              bgcolor: 'rgba(25, 118, 210, 0.08)',
-              border: '2px dashed',
-              borderColor: 'primary.main',
-              borderRadius: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              pointerEvents: 'none',
+              minHeight: 34,
+              px: 1.25,
+              borderRadius: 0.75,
+              mx: 0.5,
             }}
           >
-            <Box
+            <ListItemIcon
               sx={{
-                bgcolor: 'background.paper',
-                px: 3,
-                py: 1.5,
-                borderRadius: 1,
-                boxShadow: 3,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1,
+                minWidth: 30,
+                color: 'text.secondary',
+                '& svg': { width: 17, height: 17 },
               }}
             >
-              <AddIcon sx={{ color: 'primary.main', fontSize: 20 }} />
-              <Typography variant="body2" color="primary.main" fontWeight={500}>
-                Drop to add to context
-              </Typography>
-            </Box>
-          </Box>
-        )}
+              <item.icon />
+            </ListItemIcon>
+            <ListItemText
+              primary={item.label}
+              primaryTypographyProps={{ fontSize: '0.8rem' }}
+            />
+          </MenuItem>,
+        ])}
+      </Menu>
+    </>
+  );
 
-        {/* Chat Header with Session Management */}
-        <Box
+  return (
+    <ChatContextProvider value={chatContext}>
+      <ChatLookProvider value={isWorkspace ? 'workspace' : 'panel'}>
+        <Paper
+          elevation={1}
           sx={{
-            px: 1,
-            pyb: 0.5,
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+            height: '100%',
+            minHeight: 0, // allow children to shrink and scroll
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 0.5,
-            minHeight: 32,
-            minWidth: 0,
+            flexDirection: 'column',
+            borderRadius: 0,
+            borderLeft: isWorkspace ? 'none' : '1px solid',
+            borderColor: isDragOver ? 'primary.main' : 'divider',
+            borderWidth: isDragOver ? '2px' : '1px',
             overflow: 'hidden',
             position: 'relative',
-            zIndex: 1,
+            transition: 'border-color 0.2s, border-width 0.2s',
           }}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
         >
-          {/* Left side: active session title */}
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 0.75,
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-            }}
-          >
-            {!isWorkspace &&
-              selectedSessionId &&
-              sessions.length > 0 &&
-              (() => {
-                const activeSession = sessions.find(
-                  (s) => (s.id as unknown as number) === selectedSessionId,
-                );
-                return activeSession ? (
-                  <>
-                    <Tag
-                      sx={{
-                        fontSize: '0.75rem',
-                        color: 'text.secondary',
-                        ml: 0.5,
-                      }}
-                    />
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        fontSize: '0.75rem',
-                        fontWeight: 400,
-                        color: 'text.secondary',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        minWidth: 0,
-                        lineHeight: 1,
-                      }}
-                    >
-                      {activeSession.title}
-                    </Typography>
-                  </>
-                ) : null;
-              })()}
-          </Box>
-
-          {/* Screen Context Badge */}
-          {screenBadge && (
-            <Tooltip title={screenBadge.tooltip} arrow>
+          {/* Drag overlay indicator */}
+          {isDragOver && (
+            <Box
+              sx={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: 1000,
+                bgcolor: 'rgba(25, 118, 210, 0.08)',
+                border: '2px dashed',
+                borderColor: 'primary.main',
+                borderRadius: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+              }}
+            >
               <Box
-                id={`ai-chat-screen-badge-${scope}`}
                 sx={{
-                  flexShrink: 0,
-                  fontSize: '0.5rem',
-                  fontWeight: 700,
-                  lineHeight: 1,
-                  px: 0.75,
-                  py: 0.25,
-                  borderRadius: '4px',
-                  bgcolor: screenBadge.color,
-                  color: '#fff',
-                  letterSpacing: '0.05em',
-                  textTransform: 'uppercase',
-                  cursor: 'help',
+                  bgcolor: 'background.paper',
+                  px: 3,
+                  py: 1.5,
+                  borderRadius: 1,
+                  boxShadow: 3,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1,
                 }}
               >
-                {screenBadge.label}
+                <AddIcon sx={{ color: 'primary.main', fontSize: 20 }} />
+                <Typography
+                  variant="body2"
+                  color="primary.main"
+                  fontWeight={500}
+                >
+                  Drop to add to context
+                </Typography>
               </Box>
-            </Tooltip>
+            </Box>
           )}
 
-          {/* Right side controls - Session Management + Close */}
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 0.25,
-              flexShrink: 0,
-            }}
-          >
-            {visibleIn(headerActions, chatContext).map((action) => (
-              // eslint-disable-next-line react/jsx-props-no-spreading
-              <action.Component key={action.id} {...chatContext} />
-            ))}
+          {/* Chat Header with Session Management */}
+          {!isWorkspace && (
+            <Box
+              sx={{
+                px: 1,
+                pyb: 0.5,
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 0.5,
+                minHeight: 32,
+                minWidth: 0,
+                overflow: 'hidden',
+                position: 'relative',
+                zIndex: 1,
+              }}
+            >
+              {/* Left side: active session title */}
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                }}
+              >
+                {selectedSessionId &&
+                  sessions.length > 0 &&
+                  (() => {
+                    const activeSession = sessions.find(
+                      (s) => (s.id as unknown as number) === selectedSessionId,
+                    );
+                    return activeSession ? (
+                      <>
+                        <Tag
+                          sx={{
+                            fontSize: '0.75rem',
+                            color: 'text.secondary',
+                            ml: 0.5,
+                          }}
+                        />
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            fontSize: '0.75rem',
+                            fontWeight: 400,
+                            color: 'text.secondary',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            minWidth: 0,
+                            lineHeight: 1,
+                          }}
+                        >
+                          {activeSession.title}
+                        </Typography>
+                      </>
+                    ) : null;
+                  })()}
+              </Box>
 
-            <ChatSidePanelButtons
-              panels={sidePanels}
-              openId={openSidePanel?.id ?? null}
-              onToggle={(id) =>
-                setOpenSidePanelId((open) => (open === id ? null : id))
-              }
-            />
+              {/* Screen Context Badge */}
+              {screenBadge && (
+                <Tooltip title={screenBadge.tooltip} arrow>
+                  <Box
+                    id={`ai-chat-screen-badge-${scope}`}
+                    sx={{
+                      flexShrink: 0,
+                      fontSize: '0.5rem',
+                      fontWeight: 700,
+                      lineHeight: 1,
+                      px: 0.75,
+                      py: 0.25,
+                      borderRadius: '4px',
+                      bgcolor: screenBadge.color,
+                      color: '#fff',
+                      letterSpacing: '0.05em',
+                      textTransform: 'uppercase',
+                      cursor: 'help',
+                    }}
+                  >
+                    {screenBadge.label}
+                  </Box>
+                </Tooltip>
+              )}
 
-            {/* The full-window chat is one conversation: nothing to start
-                or to switch to. */}
-            {!isWorkspace && (
-              <>
+              {/* Right side controls - Session Management + Close */}
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.25,
+                  flexShrink: 0,
+                }}
+              >
+                {headerButtons}
+
                 <NewChatButton
                   onCreate={handleCreateNewSession}
                   disabled={!canUseChatScope || isLoading}
@@ -1181,178 +1303,145 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   onRename={handleSessionRename}
                   disabled={!canUseChatScope || isLoading}
                 />
-              </>
-            )}
 
-            <Tooltip title="More options">
-              <IconButton
-                size="small"
-                onClick={handleMenuOpen}
-                sx={{ width: 24, height: 24, padding: 0.25 }}
-              >
-                <MoreHoriz sx={{ fontSize: '0.875rem' }} />
-              </IconButton>
-            </Tooltip>
+                {moreOptions}
 
-            <Menu
-              anchorEl={menuAnchor}
-              open={Boolean(menuAnchor)}
-              onClose={handleMenuClose}
-              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-              slotProps={{
-                paper: {
-                  sx: {
-                    minWidth: 190,
-                    py: 0.5,
-                    borderRadius: 1.5,
-                    border: 1,
-                    borderColor: 'divider',
-                    boxShadow: 6,
-                  },
-                },
-              }}
-            >
-              {visibleIn(headerMenuItems, chatContext).flatMap((item) => [
-                item.dividerBefore ? (
-                  <Divider key={`${item.id}-divider`} sx={{ my: 0.5 }} />
-                ) : null,
-                <MenuItem
-                  key={item.id}
-                  onClick={() => {
-                    handleMenuClose();
-                    item.onSelect({ ...chatContext, navigate });
-                  }}
-                  dense
-                  sx={{
-                    minHeight: 34,
-                    px: 1.25,
-                    borderRadius: 0.75,
-                    mx: 0.5,
-                  }}
-                >
-                  <ListItemIcon
+                <Tooltip title="Close">
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      if (onClose) onClose();
+                      else setIsChatOpen?.(false);
+                    }}
                     sx={{
-                      minWidth: 30,
-                      color: 'text.secondary',
-                      '& svg': { width: 17, height: 17 },
+                      width: 24,
+                      height: 24,
+                      padding: 0.25,
                     }}
                   >
-                    <item.icon />
-                  </ListItemIcon>
-                  <ListItemText
-                    primary={item.label}
-                    primaryTypographyProps={{ fontSize: '0.8rem' }}
-                  />
-                </MenuItem>,
-              ])}
-            </Menu>
+                    <Close sx={{ fontSize: '0.875rem' }} />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            </Box>
+          )}
 
-            {!isWorkspace && (
-              <Tooltip title="Close">
-                <IconButton
-                  size="small"
-                  onClick={() => {
-                    if (onClose) onClose();
-                    else setIsChatOpen?.(false);
-                  }}
-                  sx={{
-                    width: 24,
-                    height: 24,
-                    padding: 0.25,
-                  }}
-                >
-                  <Close sx={{ fontSize: '0.875rem' }} />
-                </IconButton>
-              </Tooltip>
+          {/* In the AI workspace the same controls sit in its top bar, so
+            the window has one bar. Starting and switching conversations is
+            the sidebar's. */}
+          {isWorkspace &&
+            headerPortal &&
+            createPortal(
+              <>
+                {headerButtons}
+                {moreOptions}
+              </>,
+              headerPortal,
             )}
-          </Box>
-        </Box>
 
-        <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          <Box
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              minHeight: 0,
-              display: 'flex',
-              flexDirection: 'column',
-            }}
-          >
-            {/* Messages Area */}
+          <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
             <Box
               sx={{
                 flex: 1,
+                minWidth: 0,
                 minHeight: 0,
                 display: 'flex',
                 flexDirection: 'column',
-                ...columnSx,
               }}
             >
-              {renderMessages()}
-            </Box>
+              {/* Messages Area */}
+              <Box
+                sx={{
+                  flex: 1,
+                  minHeight: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  ...columnSx,
+                }}
+              >
+                {renderMessages()}
+              </Box>
 
-            {/* Input Area */}
-            <Box
-              sx={
-                isWorkspace
-                  ? {
-                      ...columnSx,
-                      mb: 2,
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: 1,
-                      overflow: 'hidden',
-                    }
-                  : { borderTop: '1px solid', borderColor: 'divider' }
-              }
-            >
-              <GradientBorder loading={streamState.isStreaming}>
-                <ChatInputBox
-                  sessionId={selectedSessionId}
-                  scope={scope}
-                  contextManager={contextManager}
-                  isStreaming={streamState.isStreaming}
-                  disabledReason={disabledReason}
-                  onStartStream={(
-                    content,
-                    contextItems,
-                    toolMode,
-                    imageAttachmentIds,
-                    imageAttachments,
-                  ) =>
-                    // toolMode is now forwarded from ChatInputBox (owns the toggle state)
-                    startStream(
+              {/* Input Area */}
+              <Box
+                sx={
+                  isWorkspace
+                    ? {
+                        // One rounded card, in the look of the settings
+                        // sections: the page colour inside a soft border.
+                        ...columnSx,
+                        // Clear of the window's edges when it is narrow.
+                        width: 'calc(100% - 32px)',
+                        boxSizing: 'border-box',
+                        mb: 2.5,
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        borderRadius: 4,
+                        bgcolor: 'background.default',
+                        boxShadow: '0 2px 12px rgba(0, 0, 0, 0.12)',
+                        overflow: 'hidden',
+                        transition: 'border-color 0.15s ease',
+                        '&:focus-within': { borderColor: 'text.disabled' },
+                      }
+                    : { borderTop: '1px solid', borderColor: 'divider' }
+                }
+              >
+                <GradientBorder
+                  loading={streamState.isStreaming}
+                  radius={isWorkspace ? 4 : 1}
+                >
+                  <ChatInputBox
+                    sessionId={selectedSessionId}
+                    scope={scope}
+                    contextManager={contextManager}
+                    isStreaming={streamState.isStreaming}
+                    disabledReason={disabledReason}
+                    onStartStream={(
                       content,
                       contextItems,
-                      undefined,
-                      toolMode ?? currentMode,
-                      scope,
-                      connectionId,
-                      notebookId,
-                      pageId,
-                      projectMemoryEnabled,
+                      toolMode,
                       imageAttachmentIds,
                       imageAttachments,
-                    )
-                  }
-                  onCancelStream={cancelStream}
-                  contextBreakdown={contextBreakdown}
-                />
-              </GradientBorder>
+                    ) =>
+                      // toolMode is now forwarded from ChatInputBox (owns the toggle state)
+                      startStream(
+                        content,
+                        contextItems,
+                        // The model picked for the conversation; nothing
+                        // next to a screen, where the active provider runs.
+                        sessionModel.run.requestedModel,
+                        toolMode ?? currentMode,
+                        scope,
+                        connectionId,
+                        notebookId,
+                        pageId,
+                        projectMemoryEnabled,
+                        imageAttachmentIds,
+                        imageAttachments,
+                        {
+                          providerId: sessionModel.run.providerId,
+                          effort: sessionModel.run.effort,
+                        },
+                      )
+                    }
+                    onCancelStream={cancelStream}
+                    contextBreakdown={contextBreakdown}
+                  />
+                </GradientBorder>
+              </Box>
             </Box>
+            {openSidePanel && (
+              <ChatSidePanelPane
+                panel={openSidePanel}
+                context={chatContext}
+                onClose={() => setOpenSidePanelId(null)}
+              />
+            )}
           </Box>
-          {openSidePanel && (
-            <ChatSidePanelPane
-              panel={openSidePanel}
-              context={chatContext}
-              onClose={() => setOpenSidePanelId(null)}
-            />
-          )}
-        </Box>
 
-        <MemoryConsentDialog providerSetupState={providerSetupState} />
-      </Paper>
+          <MemoryConsentDialog providerSetupState={providerSetupState} />
+        </Paper>
+      </ChatLookProvider>
     </ChatContextProvider>
   );
 };

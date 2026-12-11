@@ -49,6 +49,26 @@ jest.mock('../../../../src/renderer/services/aiSpeech.service', () => ({
   requestMicrophoneAccess: jest.fn(),
 }));
 
+// Noticing that the speaker stopped talking has its own tests
+// (silence.test.ts). Here the test says when that happens.
+let mockStoppedTalking: (() => void) | undefined;
+const mockStopSilenceWatch = jest.fn();
+const mockWatchForSilence = jest.fn(
+  (_stream: unknown, onQuiet: () => void): (() => void) | undefined => {
+    mockStoppedTalking = onQuiet;
+    return mockStopSilenceWatch;
+  },
+);
+jest.mock('../../../../src/extensions/voice/renderer/silence', () => ({
+  watchForSilence: (stream: unknown, onQuiet: () => void) =>
+    mockWatchForSilence(stream, onQuiet),
+}));
+
+const DICTATE = 'Dictate (sent when you stop talking)';
+const STOP_DICTATING = 'Stop dictating (keeps the words in the input)';
+const TALK = 'Talk (sent when you stop talking)';
+const STOP_AND_SEND = 'Stop and send';
+
 // What the window has for recording and speaking; jsdom has neither.
 class FakeRecorder {
   static last: FakeRecorder | undefined;
@@ -177,6 +197,7 @@ describe('Voice extension', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     spoken.length = 0;
+    mockStoppedTalking = undefined;
     speech.getSpeechCapabilities.mockResolvedValue({
       transcribe: true,
       synthesize: false,
@@ -250,33 +271,136 @@ describe('Voice extension', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('dictates into the message input: one click starts, the next ends', async () => {
+  /** Clicks the microphone and waits until it records. */
+  const startTalking = async (name: string, stopName: string) => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: stopName })).toBeTruthy(),
+    );
+  };
+
+  it('sends what was dictated when the speaker stops talking, with what was typed', async () => {
     const props = inputProps({ text: 'Please' });
     render(<DictateButton {...props} />);
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
-    });
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Stop dictating' }),
-      ).toBeTruthy(),
-    );
+    await startTalking(DICTATE, STOP_DICTATING);
     expect(speech.requestMicrophoneAccess).toHaveBeenCalled();
     expect(getVoiceState().phase).toBe('recording');
+    // The microphone is listened to for the end of the speech
+    expect(mockWatchForSilence).toHaveBeenCalledTimes(1);
 
+    // The speaker stops talking: no click is needed
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Stop dictating' }));
+      mockStoppedTalking?.();
+    });
+    await waitFor(() =>
+      expect(props.send).toHaveBeenCalledWith('Please show me the orders'),
+    );
+
+    expect(props.send).toHaveBeenCalledTimes(1);
+    expect(props.setText).not.toHaveBeenCalled();
+    expect(speech.transcribeSpeech.mock.calls[0][0]).toBeInstanceOf(Blob);
+    // The microphone is closed again, and no longer listened to.
+    expect(track.stop).toHaveBeenCalled();
+    expect(mockStopSilenceWatch).toHaveBeenCalled();
+    expect(getVoiceState().phase).toBe('idle');
+    // Outside voice mode it stays closed
+    await nextTask();
+    expect(getVoiceState().phase).toBe('idle');
+    expect(speech.requestMicrophoneAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the words in the message input when the recording is ended by hand', async () => {
+    const props = inputProps({ text: 'Please' });
+    render(<DictateButton {...props} />);
+
+    await startTalking(DICTATE, STOP_DICTATING);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: STOP_DICTATING }));
     });
     await waitFor(() =>
       expect(props.setText).toHaveBeenCalledWith('Please show me the orders'),
     );
 
     expect(props.send).not.toHaveBeenCalled();
-    expect(speech.transcribeSpeech.mock.calls[0][0]).toBeInstanceOf(Blob);
-    // The microphone is closed again.
     expect(track.stop).toHaveBeenCalled();
     expect(getVoiceState().phase).toBe('idle');
+    // The end of the speech that comes later changes nothing
+    await act(async () => {
+      mockStoppedTalking?.();
+    });
+    await nextTask();
+    expect(props.send).not.toHaveBeenCalled();
+    expect(speech.transcribeSpeech).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the words in the input when the chat takes no message as the speaker stops', async () => {
+    const props = inputProps();
+    const { rerender } = render(<DictateButton {...props} />);
+    await startTalking(DICTATE, STOP_DICTATING);
+
+    // The assistant started to work meanwhile
+    rerender(<DictateButton {...props} disabled />);
+    await act(async () => {
+      mockStoppedTalking?.();
+    });
+
+    await waitFor(() =>
+      expect(props.setText).toHaveBeenCalledWith('show me the orders'),
+    );
+    expect(props.send).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when nothing was heard', async () => {
+    speech.transcribeSpeech.mockResolvedValue('  ');
+    const props = inputProps({ text: 'Please' });
+    render(<DictateButton {...props} />);
+    await startTalking(DICTATE, STOP_DICTATING);
+
+    await act(async () => {
+      mockStoppedTalking?.();
+    });
+
+    await waitFor(() =>
+      expect(toast.info).toHaveBeenCalledWith('Nothing was heard.'),
+    );
+    expect(props.send).not.toHaveBeenCalled();
+    expect(props.setText).not.toHaveBeenCalled();
+    expect(getVoiceState().phase).toBe('idle');
+  });
+
+  it('closes the microphone when the chat goes away while it records', async () => {
+    const props = inputProps();
+    const { unmount } = render(<DictateButton {...props} />);
+    await startTalking(DICTATE, STOP_DICTATING);
+
+    unmount();
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(getVoiceState().phase).toBe('idle');
+    await nextTask();
+    // What was said is dropped, not sent from a chat that is gone
+    expect(speech.transcribeSpeech).not.toHaveBeenCalled();
+    expect(props.send).not.toHaveBeenCalled();
+    expect(props.setText).not.toHaveBeenCalled();
+  });
+
+  it('leaves the microphone of another chat open when a chat goes away', async () => {
+    const recordingChat = inputProps();
+    const otherChat = inputProps({ conversationId: 6 });
+    render(<DictateButton {...recordingChat} />);
+    const other = render(<DictateButton {...otherChat} />);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: DICTATE })[0]);
+    });
+    await waitFor(() => expect(getVoiceState().phase).toBe('recording'));
+
+    other.unmount();
+
+    expect(getVoiceState().phase).toBe('recording');
+    expect(track.stop).not.toHaveBeenCalled();
   });
 
   it('says so when the microphone is not allowed', async () => {
@@ -284,7 +408,7 @@ describe('Voice extension', () => {
     render(<DictateButton {...inputProps()} />);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Dictate' }));
+      fireEvent.click(screen.getByRole('button', { name: DICTATE }));
     });
 
     await waitFor(() =>
@@ -295,66 +419,134 @@ describe('Voice extension', () => {
     expect(getVoiceState().phase).toBe('idle');
   });
 
-  it('in voice mode sends what was said and reads the answer aloud, once', async () => {
+  /** The chat in voice mode, with the answer once it has arrived. */
+  const voiceChat = (
+    props: ReturnType<typeof inputProps>,
+    withAnswer: boolean,
+  ) => (
+    <>
+      <VoiceModeButton {...chat} />
+      <DictateButton {...props} />
+      <ReadAloudButton {...chat} messageId={10} content="An old answer." />
+      {withAnswer && (
+        <>
+          {/* Two assistant messages of the same turn. */}
+          <ReadAloudButton {...chat} messageId={12} content="Looking it up." />
+          <ReadAloudButton
+            {...chat}
+            messageId={13}
+            content="There are **42** orders."
+          />
+        </>
+      )}
+    </>
+  );
+
+  it('in voice mode sends what was said, reads the answer aloud once, and opens the microphone again', async () => {
     const props = inputProps();
-    const { rerender } = render(
-      <>
-        <VoiceModeButton {...chat} />
-        <DictateButton {...props} />
-        <ReadAloudButton {...chat} messageId={10} content="An old answer." />
-      </>,
-    );
+    const { rerender } = render(voiceChat(props, false));
 
     fireEvent.click(screen.getByRole('button', { name: 'Voice mode' }));
     expect(getVoiceState().voiceMode).toBe(true);
 
+    await startTalking(TALK, STOP_AND_SEND);
+    // The speaker stops talking: it is sent without a click
     await act(async () => {
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Talk (sent when you stop)' }),
-      );
-    });
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Stop and send' }),
-      ).toBeTruthy(),
-    );
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Stop and send' }));
+      mockStoppedTalking?.();
     });
     await waitFor(() =>
       expect(props.send).toHaveBeenCalledWith('show me the orders'),
     );
     expect(props.setText).not.toHaveBeenCalled();
 
-    // The answer arrives: two assistant messages of the same turn.
-    rerender(
-      <>
-        <VoiceModeButton {...chat} />
-        <DictateButton {...props} />
-        <ReadAloudButton {...chat} messageId={10} content="An old answer." />
-        <ReadAloudButton {...chat} messageId={12} content="Looking it up." />
-        <ReadAloudButton
-          {...chat}
-          messageId={13}
-          content="There are **42** orders."
-        />
-      </>,
-    );
+    rerender(voiceChat(props, true));
     await nextTask();
 
     expect(spoken.map((utterance) => utterance.text)).toEqual([
       'There are 42 orders.',
     ]);
     expect(getVoiceState().speakingMessageId).toBe(13);
+    // Not while the answer is being read
+    expect(speech.requestMicrophoneAccess).toHaveBeenCalledTimes(1);
 
-    // The voice finishes; nothing is read a second time.
+    // The voice finishes: the microphone opens for the next thing to say,
+    // and nothing is read a second time.
     await act(async () => {
       spoken[0].onend?.();
       await Promise.resolve();
     });
-    await nextTask();
-    expect(getVoiceState().phase).toBe('idle');
+    await waitFor(() => expect(getVoiceState().phase).toBe('recording'));
+    expect(speech.requestMicrophoneAccess).toHaveBeenCalledTimes(2);
     expect(speechSynthesisMock.speak).toHaveBeenCalledTimes(1);
+
+    // The next thing that is said is sent as well
+    speech.transcribeSpeech.mockResolvedValue('and the customers');
+    await act(async () => {
+      mockStoppedTalking?.();
+    });
+    await waitFor(() =>
+      expect(props.send).toHaveBeenLastCalledWith('and the customers'),
+    );
+    expect(props.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('in voice mode a click on the microphone sends what was said as well', async () => {
+    const props = inputProps({ text: 'Please' });
+    render(voiceChat(props, false));
+    fireEvent.click(screen.getByRole('button', { name: 'Voice mode' }));
+
+    await startTalking(TALK, STOP_AND_SEND);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: STOP_AND_SEND }));
+    });
+
+    await waitFor(() =>
+      expect(props.send).toHaveBeenCalledWith('Please show me the orders'),
+    );
+    expect(props.setText).not.toHaveBeenCalled();
+  });
+
+  it('in voice mode leaves the microphone closed when the reading was stopped', async () => {
+    const props = inputProps();
+    const { rerender } = render(voiceChat(props, false));
+    fireEvent.click(screen.getByRole('button', { name: 'Voice mode' }));
+    await startTalking(TALK, STOP_AND_SEND);
+    await act(async () => {
+      mockStoppedTalking?.();
+    });
+    await waitFor(() => expect(props.send).toHaveBeenCalled());
+    rerender(voiceChat(props, true));
+    await nextTask();
+    expect(getVoiceState().speakingMessageId).toBe(13);
+
+    // The user has heard enough
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop reading' }));
+    });
+    await nextTask();
+
+    expect(getVoiceState().phase).toBe('idle');
+    expect(speech.requestMicrophoneAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('in voice mode leaves the microphone closed when voice mode was switched off meanwhile', async () => {
+    const props = inputProps();
+    const { rerender } = render(voiceChat(props, false));
+    fireEvent.click(screen.getByRole('button', { name: 'Voice mode' }));
+    await startTalking(TALK, STOP_AND_SEND);
+    await act(async () => {
+      mockStoppedTalking?.();
+    });
+    await waitFor(() => expect(props.send).toHaveBeenCalled());
+    rerender(voiceChat(props, true));
+    await nextTask();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voice mode' }));
+    await nextTask();
+
+    expect(getVoiceState().voiceMode).toBe(false);
+    expect(getVoiceState().phase).toBe('idle');
+    expect(speech.requestMicrophoneAccess).toHaveBeenCalledTimes(1);
   });
 
   it('reads a message aloud on request and stops on the next click', async () => {

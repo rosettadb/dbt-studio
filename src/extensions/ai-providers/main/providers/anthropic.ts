@@ -4,6 +4,7 @@ import type {
   AiProviderModel,
 } from '../../../../extensionApi/main';
 import { missingApiKeyMessage, missingTestApiKeyMessage } from './discovery';
+import { anthropicEffort } from './effort';
 
 const TYPE = 'anthropic';
 // Anthropic doesn't have a public models API: the latest known model.
@@ -32,6 +33,7 @@ const MODELS: AiProviderModel[] = [
 export const anthropicProvider: AiProviderDefinition = {
   type: TYPE,
   requiresApiKey: () => true,
+  effort: anthropicEffort,
   completionModel: 'claude-4.1-sonnet-20250815',
   defaultModel: () => LATEST_MODEL,
   createModel: async ({ getApiKey, modelId }) => {

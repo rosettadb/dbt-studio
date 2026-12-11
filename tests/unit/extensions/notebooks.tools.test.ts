@@ -68,6 +68,17 @@ jest.mock('../../../src/extensions/notebooks/main/notebookEnv.service', () => ({
   __esModule: true,
   default: {},
 }));
+// Listing and creating notebooks has its own tests
+// (notebookLibrary.tools.test.ts); here only that both kinds come with it.
+jest.mock(
+  '../../../src/extensions/notebooks/main/notebookLibrary.tools',
+  () => ({
+    createNotebookLibraryTools: () => ({
+      notebooks_list: { execute: jest.fn() },
+      notebooks_create: { execute: jest.fn() },
+    }),
+  }),
+);
 
 const run = (tools: AnyRecord, name: string, input: AnyRecord = {}) =>
   tools[name].execute(input, { toolCallId: 't1', messages: [] });
@@ -503,8 +514,11 @@ describe('a call that names a notebook of the other kind', () => {
     });
     // Its kind is known: no look at the files
     expect(mockNotebookExists).not.toHaveBeenCalled();
-    // Only the tools of a SQL notebook are shown
+    // Only the tools of a SQL notebook are shown, after the two that list
+    // and create notebooks
     expect(Object.keys(tools)).toEqual([
+      'notebooks_list',
+      'notebooks_create',
       'notebooks_get_state',
       'notebooks_cell_read',
       'notebooks_cell_add',

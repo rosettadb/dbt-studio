@@ -12,6 +12,7 @@ import {
   CHATGPT_MODELS,
   CHATGPT_PROVIDER_ID,
 } from '../../shared/chatgptModels';
+import { openAiEffort } from './effort';
 
 const models = (): AiProviderModel[] =>
   CHATGPT_MODELS.map((model) => ({ ...model }));
@@ -23,6 +24,10 @@ const models = (): AiProviderModel[] =>
  */
 export const chatGptProvider: AiProviderDefinition = {
   type: CHATGPT_PROVIDER_TYPE,
+  // The same models as with an API key, so the same levels. The `gpt-6`
+  // models get none: `@ai-sdk/openai` does not take them for reasoning
+  // models and would drop the option.
+  effort: openAiEffort,
   completionModel: CHATGPT_DEFAULT_MODEL,
   defaultModel: () => CHATGPT_DEFAULT_MODEL,
   createModel: ({ providerId, modelId }) =>

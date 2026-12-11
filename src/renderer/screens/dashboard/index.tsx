@@ -21,7 +21,7 @@ import { toast } from 'react-toastify';
 import AddIcon from '@mui/icons-material/Add';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
-import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import DatabaseIcon from '@mui/icons-material/Storage';
 import ElectricalServicesIcon from '@mui/icons-material/ElectricalServices';
 
@@ -404,11 +404,11 @@ const Dashboard: React.FC = () => {
             >
               <CommandPalette />
               {/* Home has no top bar, so the switch to the AI workspace
-              (the whole window as one chat) is here */}
+              (the whole window as a chat) is here */}
               {setIsAiWorkspace && (
                 <Button
                   variant="outlined"
-                  startIcon={<OpenInFullIcon />}
+                  startIcon={<AutoAwesomeIcon />}
                   onClick={() => setIsAiWorkspace(true)}
                   sx={outlinedButtonSx}
                 >

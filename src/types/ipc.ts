@@ -483,6 +483,7 @@ export type PythonNotebookChannels =
   | 'pythonNotebooks:selectImportFile'
   | 'pythonNotebooks:import'
   | 'pythonNotebooks:convertFromSql' // legacy SQL notebook (.json) → .ipynb
+  | 'pythonNotebooks:list:changed' // main → renderer: the assistant created a notebook
   // Per-notebook virtualenv
   | 'pythonNotebooks:env:status'
   | 'pythonNotebooks:env:recreate'
@@ -511,6 +512,8 @@ export type AgentChannels =
   | 'agent:terminal-confirm'
   | 'agent:terminal-resolve'
   | 'agent:terminal:confirm-response'
+  | 'agent:autopilot:get'
+  | 'agent:autopilot:set'
   | 'agent:context-usage'
   | 'agent:context-compacted'
   | 'agent:tools:list'

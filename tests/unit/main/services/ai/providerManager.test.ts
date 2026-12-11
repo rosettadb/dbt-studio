@@ -361,6 +361,34 @@ describe('AIProviderManager', () => {
       );
     });
 
+    it('says for each model how hard it can be told to think, where the provider knows', async () => {
+      const levelsOf = jest.fn((modelId: string) =>
+        modelId === 'acme-think' ? ['low', 'high'] : [],
+      );
+      use(
+        keyed({
+          listModels: jest.fn(async () => [
+            { id: 'acme-1', name: 'Acme 1', supportsStreaming: true },
+            { id: 'acme-think', name: 'Acme Think', supportsStreaming: true },
+          ]),
+          effort: { levelsOf, providerOptions: () => ({}) },
+        }),
+      );
+
+      await expect(AIProviderManager.getProviderModels('7')).resolves.toEqual([
+        // A model without levels stays as the provider listed it
+        { id: 'acme-1', name: 'Acme 1', supportsStreaming: true },
+        {
+          id: 'acme-think',
+          name: 'Acme Think',
+          supportsStreaming: true,
+          efforts: ['low', 'high'],
+        },
+      ]);
+      expect(levelsOf).toHaveBeenCalledWith('acme-1');
+      expect(levelsOf).toHaveBeenCalledWith('acme-think');
+    });
+
     it('fails its test early when it needs an API key and has none', async () => {
       use(keyed());
       keystore.getAIProviderCredential.mockResolvedValue(null);

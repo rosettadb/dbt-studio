@@ -52,6 +52,10 @@ export interface BaseAgentConfig {
 
 export async function buildBaseAgentConfig(options: {
   requestedModel?: string;
+  /** The saved provider the conversation chose, instead of the active one. */
+  providerId?: number;
+  /** The effort level the conversation chose for its model. */
+  effort?: string;
   conversationId: number;
   aiSettings: AISettingsConfig;
   /** The scope of the chat: which skills it is offered. */
@@ -64,6 +68,8 @@ export async function buildBaseAgentConfig(options: {
 }): Promise<BaseAgentConfig> {
   const {
     requestedModel,
+    providerId,
+    effort,
     conversationId,
     aiSettings,
     scope,
@@ -73,7 +79,7 @@ export async function buildBaseAgentConfig(options: {
     secondBrainTokens = 0,
   } = options;
 
-  const model = await getVercelModel(requestedModel);
+  const model = await getVercelModel(requestedModel, { providerId, effort });
   const mcpToolsByServer = await buildMCPToolsetsByServer();
   const mcpTools = mergeMCPToolsets(mcpToolsByServer);
   const skills = await listAvailableSkills(scope ?? 'project');

@@ -91,6 +91,17 @@ jest.mock(
     })),
   }),
 );
+// Listing and creating notebooks has its own tests
+// (notebookLibrary.tools.test.ts).
+jest.mock(
+  '../../../src/extensions/notebooks/main/notebookLibrary.tools',
+  () => ({
+    createNotebookLibraryTools: jest.fn(() => ({
+      notebooks_list: { execute: jest.fn() },
+      notebooks_create: { execute: jest.fn() },
+    })),
+  }),
+);
 // Studio's agent runtime has its own tests; here only what the extension
 // asks of it matters.
 jest.mock('../../../src/main/services/agent.service', () => ({
@@ -285,13 +296,14 @@ describe('Notebooks extension', () => {
       toolMode: 'agent',
     });
 
-    // Its tools for the cells of a notebook, which any agent of Studio can
-    // be given.
+    // Its tools for notebooks and the cells of one, which any agent of
+    // Studio can be given.
     const [toolset] = listAiToolsets();
     expect(toolset.id).toBe('notebooks.cells');
     expect(
       toolset.tools.filter((info) => info.readOnly).map((info) => info.name),
     ).toEqual([
+      'notebooks_list',
       'notebooks_get_state',
       'notebooks_cell_read',
       'notebooks_cell_result',
@@ -301,6 +313,7 @@ describe('Notebooks extension', () => {
     expect(
       toolset.tools.filter((info) => !info.readOnly).map((info) => info.name),
     ).toEqual([
+      'notebooks_create',
       'notebooks_cell_add',
       'notebooks_cell_update',
       'notebooks_cell_run',
@@ -309,6 +322,10 @@ describe('Notebooks extension', () => {
     // The model is shown the inputs of the kind of notebook the run is
     // about, and the tools work on that notebook unless a call names another.
     const run = { conversationId: 5, connectionId: 'c1' };
+    // Listing and creating notebooks comes with either kind.
+    expect(
+      Object.keys(await toolset.createTools({ ...run, notebookId: 'nb1' })),
+    ).toEqual(['notebooks_list', 'notebooks_create', 'notebooks_get_state']);
     const shownKind = async (
       context: Parameters<typeof toolset.createTools>[0],
     ) => (await toolset.createTools(context)).notebooks_get_state.kind;

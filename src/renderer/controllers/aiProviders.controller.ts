@@ -44,6 +44,11 @@ export interface AIModel {
   supportsStreaming: boolean;
   supportsStructuredOutput?: boolean;
   lastCheckedAt?: string;
+  /**
+   * How hard the model can be told to think (`low`, `medium`, `high`, ...),
+   * lowest first. Left out for a model that cannot be told.
+   */
+  efforts?: string[];
 }
 
 export interface ProviderTestResult {

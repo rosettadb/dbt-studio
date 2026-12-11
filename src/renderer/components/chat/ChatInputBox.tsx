@@ -34,6 +34,9 @@ import {
   useAiProviderUis,
 } from '../ai/providers/aiProviderUi';
 import { TipTapEditor } from './TipTapEditor';
+import { AutopilotToggle } from './AutopilotToggle';
+import { WorkspaceModelPicker } from './WorkspaceModelPicker';
+import { useChatLook } from './chatLook';
 import { ContextTabs } from './ContextTabs';
 import { useAutoRenameSession } from '../../hooks/useAutoRenameSession';
 import { htmlToPlainText } from '../../utils/chatHelpers';
@@ -228,7 +231,11 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
 }) => {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
+  // The AI workspace shows the same input larger and rounded.
+  const isWorkspaceLook = useChatLook() === 'workspace';
   const [input, setInput] = React.useState('');
+  // Counts up when the editor should take the focus (after dictation).
+  const [focusRequest, setFocusRequest] = React.useState(0);
   const [isFilePickerOpen, setIsFilePickerOpen] = React.useState(false);
   const [addMenuAnchor, setAddMenuAnchor] = React.useState<null | HTMLElement>(
     null,
@@ -396,21 +403,36 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
     );
   };
 
-  const handleSendMessage = async (content?: string) => {
-    if (disabledReason) return;
+  /** Resolves false when the message was not sent (the chat cannot take it). */
+  const handleSendMessage = async (content?: string): Promise<boolean> => {
+    if (disabledReason) return false;
 
     const messageContent = content || plainText.trim();
     const limitError = getUserMessageLimitError(
       messageContent,
       contextBreakdown?.contextWindow ?? 32_000,
     );
-    if (limitError) return;
+    if (limitError) return false;
     if (
       sessionId &&
       (messageContent || images.length > 0 || attachments.length > 0) &&
       activeProvider
     ) {
       await handleSendAgentMessage(messageContent);
+      return true;
+    }
+    return false;
+  };
+
+  /**
+   * What an action next to Send (dictation) sends. Text the chat cannot
+   * take right now is put into the input, so what was said is not lost.
+   */
+  const sendFromAction = async (text?: string) => {
+    const sent = await handleSendMessage(text);
+    if (!sent && text) {
+      setInput(plainTextToEditorHtml(text));
+      setFocusRequest((count) => count + 1);
     }
   };
 
@@ -736,8 +758,8 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
       />
       <Box
         sx={{
-          px: 1,
-          pt: 1,
+          px: isWorkspaceLook ? 1.25 : 1,
+          pt: isWorkspaceLook ? 1.25 : 1,
           pb: 0.25,
           display: 'flex',
           alignItems: 'center',
@@ -758,20 +780,26 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           <TipTapEditor
             value={input}
             onChange={setInput}
-            placeholder={disabledReason ?? 'Type a message...'}
+            placeholder={
+              disabledReason ??
+              (isWorkspaceLook
+                ? 'Ask anything, / for commands'
+                : 'Type a message...')
+            }
             disabled={inputDisabled}
             onSubmit={handleSend}
             onKeyDown={handleEditorKeyDown}
+            focusRequest={focusRequest}
           />
         </Box>
       </Box>
       <Box
         sx={{
           px: 1.5,
-          pb: 1,
+          pb: isWorkspaceLook ? 1.25 : 1,
           display: 'flex',
           alignItems: 'center',
-          gap: 0.75,
+          gap: isWorkspaceLook ? 1 : 0.75,
         }}
       >
         {/* + button to add context files */}
@@ -789,11 +817,11 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
               }}
               disabled={isBlocked}
               sx={{
-                width: 20,
-                height: 20,
+                width: isWorkspaceLook ? 28 : 20,
+                height: isWorkspaceLook ? 28 : 20,
                 color: 'text.secondary',
                 border: `1px solid ${theme.palette.divider}`,
-                borderRadius: 0.5,
+                borderRadius: isWorkspaceLook ? '50%' : 0.5,
                 '&:hover': {
                   color: 'text.primary',
                   bgcolor: 'action.hover',
@@ -801,7 +829,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                 },
               }}
             >
-              <AddIcon sx={{ fontSize: '0.8rem' }} />
+              <AddIcon sx={{ fontSize: isWorkspaceLook ? '1rem' : '0.8rem' }} />
             </IconButton>
           </Tooltip>
 
@@ -892,11 +920,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           sx={{
             display: 'flex',
             alignItems: 'center',
-            gap: 0.25,
             position: 'relative',
-            borderRadius: 0.5,
-            px: 0.5,
-            py: 0.125,
             border: '1px solid',
             borderColor: 'divider',
             opacity: isBlocked ? 0.6 : 1,
@@ -904,19 +928,36 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             '&:hover': {
               bgcolor: inputDisabled ? 'transparent' : 'action.hover',
             },
+            ...(isWorkspaceLook
+              ? {
+                  gap: 0.5,
+                  height: 28,
+                  px: 1.25,
+                  borderRadius: 999,
+                  flexShrink: 0,
+                }
+              : { gap: 0.25, borderRadius: 0.5, px: 0.5, py: 0.125 }),
           }}
         >
           {isCodeMode ? (
-            <CodeOutlinedIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
+            <CodeOutlinedIcon
+              sx={{
+                fontSize: isWorkspaceLook ? 16 : 14,
+                color: 'text.secondary',
+              }}
+            />
           ) : (
             <QuestionAnswerOutlinedIcon
-              sx={{ fontSize: 14, color: 'text.secondary' }}
+              sx={{
+                fontSize: isWorkspaceLook ? 16 : 14,
+                color: 'text.secondary',
+              }}
             />
           )}
           <Typography
             variant="caption"
             sx={{
-              fontSize: 11,
+              fontSize: isWorkspaceLook ? 12.5 : 11,
               color: 'text.primary',
               userSelect: 'none',
             }}
@@ -925,61 +966,79 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           </Typography>
         </Box>
 
-        {/* AI Provider Selector - Custom Dropdown */}
-        <Box
-          onClick={(e) =>
-            !switching &&
-            !inputDisabled &&
-            setProviderMenuAnchor(e.currentTarget)
-          }
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 0.5,
-            position: 'relative',
-            borderRadius: 0.5,
-            px: 0.5,
-            py: 0.125,
-            border: '1px solid',
-            borderColor: 'divider',
-            opacity: isBlocked ? 0.6 : 1,
-            cursor: switching || inputDisabled ? 'default' : 'pointer',
-            '&:hover': {
-              bgcolor:
-                switching || inputDisabled ? 'transparent' : 'action.hover',
-            },
-          }}
-        >
-          <Box
-            component="img"
-            src={selectedIcon.src}
-            sx={{
-              width: 10,
-              height: 10,
-              filter:
-                isDarkMode && selectedIcon.monochrome
-                  ? 'brightness(0) invert(1) opacity(0.85)'
-                  : undefined,
-            }}
+        {/* Autopilot: nothing is asked while it is on. It can be switched
+            while the assistant works, so a run in flight does not lock it. */}
+        <AutopilotToggle conversationId={sessionId} disabled={isBlocked} />
+
+        {/* The model. The AI workspace picks one per conversation; next to a
+            screen the chip switches the active provider of Studio. */}
+        {isWorkspaceLook && (
+          <WorkspaceModelPicker
+            sessionId={sessionId}
+            disabled={inputDisabled}
           />
-          <Typography
-            variant="caption"
+        )}
+
+        {/* AI Provider Selector - Custom Dropdown */}
+        {!isWorkspaceLook && (
+          <Box
+            onClick={(e) =>
+              !switching &&
+              !inputDisabled &&
+              setProviderMenuAnchor(e.currentTarget)
+            }
             sx={{
-              fontSize: 11,
-              color: 'text.primary',
-              userSelect: 'none',
-              maxWidth: 180,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.5,
+              position: 'relative',
+              borderRadius: 0.5,
+              px: 0.5,
+              py: 0.125,
+              border: '1px solid',
+              borderColor: 'divider',
+              opacity: isBlocked ? 0.6 : 1,
+              cursor: switching || inputDisabled ? 'default' : 'pointer',
+              '&:hover': {
+                bgcolor:
+                  switching || inputDisabled ? 'transparent' : 'action.hover',
+              },
             }}
           >
-            {selectedModelLabel}
-          </Typography>
-        </Box>
+            <Box
+              component="img"
+              src={selectedIcon.src}
+              sx={{
+                width: 10,
+                height: 10,
+                filter:
+                  isDarkMode && selectedIcon.monochrome
+                    ? 'brightness(0) invert(1) opacity(0.85)'
+                    : undefined,
+              }}
+            />
+            <Typography
+              variant="caption"
+              sx={{
+                fontSize: 11,
+                color: 'text.primary',
+                userSelect: 'none',
+                maxWidth: 180,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {selectedModelLabel}
+            </Typography>
+          </Box>
+        )}
 
         {/* Context usage ring — right of provider selector */}
-        <ContextUsageRing breakdown={contextBreakdown ?? null} size={16} />
+        <ContextUsageRing
+          breakdown={contextBreakdown ?? null}
+          size={isWorkspaceLook ? 20 : 16}
+        />
 
         <Menu
           anchorEl={providerMenuAnchor}
@@ -1139,16 +1198,26 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             // eslint-disable-next-line react/jsx-props-no-spreading
             {...chatContext}
             text={plainText}
-            setText={(text) => setInput(plainTextToEditorHtml(text))}
+            setText={(text) => {
+              setInput(plainTextToEditorHtml(text));
+              // The focus is on the action's button: the words are typed
+              // on (or sent with Enter) without a click into the input.
+              setFocusRequest((count) => count + 1);
+            }}
             send={(text) => {
-              handleSendMessage(text);
+              sendFromAction(text);
             }}
             disabled={inputDisabled || !sessionId}
           />
         ))}
 
         {isStreaming && (
-          <span style={{ fontSize: 11, color: theme.palette.text.disabled }}>
+          <span
+            style={{
+              fontSize: isWorkspaceLook ? 12 : 11,
+              color: theme.palette.text.disabled,
+            }}
+          >
             Generating…
           </span>
         )}
@@ -1173,8 +1242,8 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                     sx={{
                       bgcolor: 'primary.main',
                       color: 'primary.contrastText',
-                      width: 22,
-                      height: 22,
+                      width: isWorkspaceLook ? 32 : 22,
+                      height: isWorkspaceLook ? 32 : 22,
                       borderRadius: '50%',
                       p: 0,
                       ml: 'auto',
@@ -1237,8 +1306,8 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                   sx={{
                     bgcolor: 'primary.main',
                     color: 'primary.contrastText',
-                    width: 22,
-                    height: 22,
+                    width: isWorkspaceLook ? 32 : 22,
+                    height: isWorkspaceLook ? 32 : 22,
                     borderRadius: '50%',
                     p: 0,
                     ml: 'auto',

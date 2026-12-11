@@ -23,8 +23,9 @@ import type { TextStreamPart } from 'ai';
 export type AgentScope = string;
 
 /**
- * The scope of the full-window chat: one conversation that can use every
- * capability of Studio. Its agent is Studio's own, like `project`.
+ * The scope of the full-window chat (the AI workspace): conversations that
+ * can use every capability of Studio. Its agent is Studio's own, like
+ * `project`.
  */
 export const STUDIO_CHAT_SCOPE = 'studio';
 

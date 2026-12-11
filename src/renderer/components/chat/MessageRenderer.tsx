@@ -29,6 +29,7 @@ import { ToolCallRow } from './ToolCallRow';
 import { ImageLightbox } from './ImageLightbox';
 import { isVisibleUserContextItem } from './userContextVisibility';
 import { detectCodeBlockMeta } from './codeBlockMeta';
+import { useChatLook } from './chatLook';
 import {
   findCodeBlockRenderer,
   useChatCodeBlockRenderers,
@@ -189,6 +190,8 @@ interface MessageRendererProps {
   } | null;
   showTokenCount?: boolean;
   orderedParts?: StreamContentPart[];
+  /** How long the run behind an assistant answer took ("Worked for ..."). */
+  runDurationMs?: number;
   imageAttachments?: Array<{
     id: string;
     conversationId: number;
@@ -356,6 +359,7 @@ const MarkdownCodeBlock = ({
   const [expanded, setExpanded] = React.useState(true);
   const chatContext = useChatContext();
   const codeBlockRenderers = useChatCodeBlockRenderers();
+  const isWorkspaceLook = useChatLook() === 'workspace';
 
   const codeRef = React.useRef<HTMLElement | null>(null);
   const copy = React.useCallback(async () => {
@@ -475,8 +479,8 @@ const MarkdownCodeBlock = ({
       sx={{
         border: '1px solid',
         borderColor: 'divider',
-        borderRadius: 0.5,
-        my: 0.5,
+        borderRadius: isWorkspaceLook ? 2 : 0.5,
+        my: isWorkspaceLook ? 1 : 0.5,
         overflow: 'hidden',
       }}
     >
@@ -777,9 +781,11 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
   tokenUsage,
   showTokenCount,
   orderedParts,
+  runDurationMs,
   imageAttachments,
 }) => {
   const Container = role === 'user' ? UserMessage : AssistantMessage;
+  const isWorkspaceLook = useChatLook() === 'workspace';
   const { openFile } = useTabs();
   const visibleContextItems = React.useMemo(
     () => contextItems?.filter(isVisibleUserContextItem) ?? [],
@@ -822,7 +828,13 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
   return role === 'user' ? (
     // Full-width row that right-aligns the bubble with symmetric spacing
     <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-      <Container>
+      <Container
+        sx={
+          isWorkspaceLook
+            ? { borderRadius: '16px', px: 1.75, py: 1, mb: 1.5 }
+            : undefined
+        }
+      >
         {/* Show context items (files + images) for user messages */}
         {(visibleContextItems.length > 0 ||
           (imageAttachments && imageAttachments.length > 0)) && (
@@ -974,6 +986,7 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
         onDelete={onDelete}
         tokenUsage={tokenUsage}
         showTokenCount={showTokenCount}
+        runDurationMs={runDurationMs}
       />
     </Container>
   );

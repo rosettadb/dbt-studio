@@ -64,4 +64,18 @@ export const registerAgentHandlers = () => {
   ipcMain.handle('agent:terminal-resolve', async (_event, req) =>
     TerminalConfirmGate.resolve(req.requestId, req.allow, req.remember),
   );
+
+  ipcMain.handle(
+    'agent:autopilot:get',
+    async (_event, { conversationId }: { conversationId: number }) =>
+      AgentService.getAutopilot(conversationId),
+  );
+
+  ipcMain.handle(
+    'agent:autopilot:set',
+    async (
+      _event,
+      { conversationId, enabled }: { conversationId: number; enabled: boolean },
+    ) => AgentService.setAutopilot(conversationId, enabled === true),
+  );
 };

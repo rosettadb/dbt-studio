@@ -26,6 +26,11 @@ export const PROJECTS_CHANGED_CHANNEL = 'projects:changed';
 export interface StudioProjectsToolsOptions {
   /** Called after a project was created or selected. */
   onChanged?: () => void;
+  /**
+   * Called with the project a call selected (a created one that became the
+   * selected one too), before `onChanged`.
+   */
+  onSelected?: (project: Project) => void | Promise<void>;
 }
 
 /**
@@ -98,6 +103,14 @@ export function createStudioProjectsTools(
       options.onChanged?.();
     } catch {
       // The window is gone; the next start reads the projects anyway.
+    }
+  };
+  const noteSelected = async (project: Project) => {
+    try {
+      await options.onSelected?.(project);
+    } catch {
+      // The project is selected either way; only the caller's bookkeeping
+      // failed.
     }
   };
 
@@ -207,6 +220,7 @@ export function createStudioProjectsTools(
           );
           if (select !== false) {
             await ProjectsService.selectProject({ projectId: project.id });
+            await noteSelected(project);
           }
           changed();
           return {
@@ -248,6 +262,7 @@ export function createStudioProjectsTools(
             );
           }
           await ProjectsService.selectProject({ projectId });
+          await noteSelected(project);
           changed();
           return {
             ok: true,

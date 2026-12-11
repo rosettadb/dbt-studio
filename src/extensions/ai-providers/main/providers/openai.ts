@@ -9,6 +9,7 @@ import {
   missingTestApiKeyMessage,
 } from './discovery';
 import { openAiSpeech } from './openaiSpeech';
+import { openAiEffort } from './effort';
 
 const TYPE = 'openai';
 const MODELS_URL = 'https://api.openai.com/v1/models';
@@ -64,6 +65,7 @@ export const openAiProvider: AiProviderDefinition = {
   type: TYPE,
   requiresApiKey: () => true,
   speech: openAiSpeech,
+  effort: openAiEffort,
   completionModel: 'gpt-4.1',
   defaultModel: async ({ getApiKey }) => {
     const apiKey = await getApiKey();

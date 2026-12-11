@@ -200,6 +200,9 @@ export const saveAISettings = async (
 
 export const getAISettingsFilePath = (): string => aiSettingsFilePath();
 
+/** The key Autopilot of a conversation is saved under (`session_metadata`). */
+const AUTOPILOT_METADATA_KEY = 'autopilot';
+
 // Track active agent executions by conversationId
 const activeAgents = new Map<number, AbortController>();
 // What to do when Studio is factory reset: code that waits for an answer
@@ -281,6 +284,13 @@ export interface AgentRunRequest {
   imageAttachmentIds?: string[];
   contextItems?: Omit<NewContextItem, 'messageId'>[];
   requestedModel?: string;
+  /**
+   * The saved AI provider the conversation chose for itself (the model
+   * picker of the AI workspace). Without it the active provider is used.
+   */
+  providerId?: number;
+  /** The effort level the conversation chose for its model. */
+  effort?: string;
   projectPath?: string;
   toolMode?: 'chat' | 'agent';
   scope?: import('../../types/agentEvents').AgentScope;
@@ -572,8 +582,11 @@ class AgentService {
     messages: ChatMessage[],
     previousSummary: string | undefined,
     maxTokens: number,
+    providerId?: number,
   ): Promise<string> {
-    const model = await getVercelModel();
+    // The provider the conversation chose writes its summary too; without
+    // a choice it is the active one, as before.
+    const model = await getVercelModel(undefined, { providerId });
     const conversationText = messages
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n\n');
@@ -613,6 +626,7 @@ COMBINED SUMMARY:`,
     latestSummary: any | null,
     event: IpcMainInvokeEvent,
     contextWindow: number,
+    providerId?: number,
   ): Promise<ModelMessage[]> {
     const tailTokenBudget = Math.floor(contextWindow * 0.2);
     const summaryMaxTokens = Math.floor(contextWindow * 0.05);
@@ -659,6 +673,7 @@ COMBINED SUMMARY:`,
         olderMessages,
         latestSummary?.content,
         summaryMaxTokens,
+        providerId,
       );
 
       const coversUpToMessageId = olderMessages[olderMessages.length - 1].id;
@@ -706,6 +721,7 @@ COMBINED SUMMARY:`,
       secondBrain?: number;
     },
     modelProvider?: string,
+    providerId?: number,
   ): Promise<{
     messages: ModelMessage[];
     breakdown: ContextUsageBreakdown;
@@ -771,6 +787,7 @@ COMBINED SUMMARY:`,
         latestSummary,
         event,
         contextWindow,
+        providerId,
       );
       const compactedHistoryTokens = estimateMessagesTokens(compactedMessages);
       const totalAfterCompaction =
@@ -883,12 +900,20 @@ COMBINED SUMMARY:`,
     request: AgentContextOverheadRequest,
   ): Promise<AgentContextOverhead> {
     let { projectPath } = request;
-    if (!projectPath) {
+    const conversationProject =
+      request.scope === STUDIO_CHAT_SCOPE
+        ? await this.resolveConversationProject(request.conversationId)
+        : undefined;
+    if (conversationProject) {
+      projectPath = conversationProject.path;
+    } else if (!projectPath) {
       const selectedProject = await ProjectsService.getSelectedProject();
       projectPath = selectedProject?.path;
     }
     const aiSettings = await loadAISettings();
-    const model = await getVercelModel(request.requestedModel);
+    const model = await getVercelModel(request.requestedModel, {
+      providerId: request.providerId,
+    });
     const modelId: string =
       (model as any).modelId ||
       (model as any).model ||
@@ -903,6 +928,71 @@ COMBINED SUMMARY:`,
       ...fixedOverheadTokens,
       contextWindow: getContextWindow(modelId, (model as any).provider),
     };
+  }
+
+  /**
+   * The project a conversation of the AI workspace belongs to: the one that
+   * was selected when it was started, or the one it created or selected
+   * since. Undefined when the conversation has none, or its project is gone;
+   * the run then works on the project that is selected in Studio.
+   */
+  static async resolveConversationProject(
+    conversationId: number,
+  ): Promise<Project | undefined> {
+    try {
+      const conversation =
+        await MainDatabaseService.getConversationScope(conversationId);
+      if (
+        conversation?.projectId === null ||
+        conversation?.projectId === undefined
+      ) {
+        return undefined;
+      }
+      const projects = await ProjectsService.loadProjects();
+      return projects.find(
+        (project) => Number(project.id) === conversation.projectId,
+      );
+    } catch (error) {
+      console.warn(
+        '[AgentService] Could not resolve the project of the conversation:',
+        error,
+      );
+      return undefined;
+    }
+  }
+
+  /** Whether Autopilot is on for a conversation (saved with it). */
+  static async getAutopilot(conversationId: number): Promise<boolean> {
+    const rows = await MainDatabaseService.getSessionMetadata(
+      conversationId,
+      AUTOPILOT_METADATA_KEY,
+    );
+    return rows[0]?.value === 'true';
+  }
+
+  /**
+   * Switches Autopilot of a conversation on or off and saves the choice
+   * with it. Switching it on also allows what is waiting for an answer in
+   * that conversation right now.
+   */
+  static async setAutopilot(
+    conversationId: number,
+    enabled: boolean,
+  ): Promise<{ success: boolean; enabled: boolean }> {
+    if (enabled) {
+      await MainDatabaseService.setSessionMetadata(
+        conversationId,
+        AUTOPILOT_METADATA_KEY,
+        'true',
+      );
+    } else {
+      await MainDatabaseService.deleteSessionMetadata(
+        conversationId,
+        AUTOPILOT_METADATA_KEY,
+      );
+    }
+    TerminalConfirmGate.setAutopilot(conversationId, enabled);
+    return { success: true, enabled };
   }
 
   static async resolveEnrichedConnectionMeta(
@@ -971,13 +1061,25 @@ COMBINED SUMMARY:`,
       imageAttachmentIds = [],
     } = request;
 
+    // From here to the saved answer is what "Worked for ..." shows.
+    const runStartedAt = Date.now();
+
     // Resolve projectPath and connectionId from selected project if not provided.
-    // The full-window chat (`studio`) works on the selected project too.
+    // The full-window chat (`studio`) works on the project its conversation
+    // belongs to, and on the selected project when it has none.
     let { projectPath, connectionId } = request;
     const scope = request.scope ?? 'project';
     const isStudioChat = scope === STUDIO_CHAT_SCOPE;
+    // The record of the project the run works on, when it was looked up.
     let selectedProjectRecord: Project | undefined;
-    if (
+    const conversationProject = isStudioChat
+      ? await AgentService.resolveConversationProject(conversationId)
+      : undefined;
+    if (conversationProject) {
+      selectedProjectRecord = conversationProject;
+      projectPath = conversationProject.path;
+      connectionId = connectionId ?? conversationProject.connectionId;
+    } else if (
       (scope === 'project' || isStudioChat) &&
       (!projectPath || !connectionId)
     ) {
@@ -987,6 +1089,13 @@ COMBINED SUMMARY:`,
     }
 
     try {
+      // Autopilot is saved with the conversation: the gate has to know it
+      // before the first tool of this run asks.
+      TerminalConfirmGate.setAutopilot(
+        conversationId,
+        await AgentService.getAutopilot(conversationId).catch(() => false),
+      );
+
       // Register per-conversation context (fixes race condition on concurrent runs)
       agentContexts.set(conversationId, {
         event,
@@ -1006,7 +1115,10 @@ COMBINED SUMMARY:`,
       const aiSettings = await loadAISettings();
 
       // 2. Resolve model and enforce single-message limits before DB write.
-      const model = await getVercelModel(requestedModel);
+      const model = await getVercelModel(requestedModel, {
+        providerId: request.providerId,
+        effort: request.effort,
+      });
       // Extract modelId safely — prefer the SDK's own property, fall back to
       // the requested model string, then 'default'. Never silently use 32K.
       const modelId: string =
@@ -1076,6 +1188,7 @@ COMBINED SUMMARY:`,
         event,
         fixedOverheadTokens,
         modelProvider,
+        request.providerId,
       );
 
       // 4. Filter tools by enabled settings
@@ -1101,6 +1214,8 @@ COMBINED SUMMARY:`,
 
       const base = await buildBaseAgentConfig({
         requestedModel,
+        providerId: request.providerId,
+        effort: request.effort,
         conversationId,
         aiSettings,
         scope: request.scope ?? 'project',
@@ -1242,6 +1357,12 @@ COMBINED SUMMARY:`,
           : undefined;
         const known = (value?: string) =>
           value && value !== 'unknown' ? value : undefined;
+        // A conversation keeps its project while another one is selected
+        // in Studio's screens: the model is told, because the project list
+        // marks the selected one.
+        const selectedInStudio = conversationProject
+          ? await ProjectsService.getSelectedProject().catch(() => undefined)
+          : undefined;
         agent = await createStudioAgent(base, {
           conversationId,
           toolMode: request.toolMode || 'agent',
@@ -1257,6 +1378,9 @@ COMBINED SUMMARY:`,
                   selectedProjectRecord?.path === projectPath
                     ? projectTypeOf(selectedProjectRecord).id
                     : undefined,
+                otherProjectSelected:
+                  !!conversationProject &&
+                  selectedInStudio?.id !== conversationProject.id,
               }
             : undefined,
           connection: connectionId
@@ -1638,6 +1762,8 @@ COMBINED SUMMARY:`,
               : {}),
             orderedParts:
               collectedParts.length > 0 ? collectedParts : undefined,
+            // How long the run took, for "Worked for ..." under the answer.
+            durationMs: Date.now() - runStartedAt,
           },
         },
         undefined,

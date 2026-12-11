@@ -264,6 +264,69 @@ describe('project tools of the full-window chat', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
+  describe('telling the caller which project a call selected', () => {
+    // The AI workspace moves the conversation to the project it selects.
+    it('tells it the selected project, before the window is told', async () => {
+      const order: string[] = [];
+      const onSelected = jest.fn(async () => {
+        order.push('selected');
+      });
+      onChanged.mockImplementationOnce(() => order.push('changed'));
+      const select = createStudioProjectsTools({ onChanged, onSelected })
+        .studio_projects_select.execute;
+
+      const result = await select({ projectId: '2' });
+
+      expect(result.ok).toBe(true);
+      expect(onSelected).toHaveBeenCalledTimes(1);
+      expect(onSelected).toHaveBeenCalledWith(legacy);
+      expect(order).toEqual(['selected', 'changed']);
+    });
+
+    it('tells it a created project that became the selected one, and not one that did not', async () => {
+      const onSelected = jest.fn();
+      const create = createStudioProjectsTools({ onChanged, onSelected })
+        .studio_projects_create.execute;
+
+      await create({ name: 'scratch', select: false });
+      expect(onSelected).not.toHaveBeenCalled();
+
+      await create({ name: 'sales_2026' });
+      expect(onSelected).toHaveBeenCalledTimes(1);
+      expect(onSelected).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '9', name: 'sales_2026' }),
+      );
+    });
+
+    it('tells it nothing when nothing was selected', async () => {
+      const onSelected = jest.fn();
+      const all = createStudioProjectsTools({ onChanged, onSelected });
+
+      await all.studio_projects_list.execute({});
+      await all.studio_projects_select.execute({ projectId: '404' });
+      await all.studio_projects_create.execute({ name: 'ab' });
+
+      expect(onSelected).not.toHaveBeenCalled();
+    });
+
+    it('still selects the project when the caller fails at its own bookkeeping', async () => {
+      const onSelected = jest.fn(async () => {
+        throw new Error('database is locked');
+      });
+      const select = createStudioProjectsTools({ onChanged, onSelected })
+        .studio_projects_select.execute;
+
+      const result = await select({ projectId: '2' });
+
+      expect(result.ok).toBe(true);
+      expect(result.data.project).toMatchObject({ id: '2', selected: true });
+      expect(ProjectsService.selectProject).toHaveBeenCalledWith({
+        projectId: '2',
+      });
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('reports what the service says went wrong', async () => {
     (ProjectsService.addProject as jest.Mock).mockRejectedValueOnce(
       new Error('The projects folder is read-only'),
