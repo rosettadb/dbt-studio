@@ -652,6 +652,13 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   const canvasView = (
     <Canvas
       onHistoryChange={setCanvasHistory}
+      onQueriesAdded={(names) => {
+        names.forEach((name) => {
+          handleRunSingleQuery(name).catch(() => undefined);
+        });
+      }}
+      schemaTables={schemaData?.tables}
+      queryRows={queryCache}
       markdown={markdownContent}
       onMarkdownChange={handleMarkdownChange}
       readOnly={Boolean(example) || !editing}

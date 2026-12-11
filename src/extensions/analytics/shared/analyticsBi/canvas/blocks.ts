@@ -153,12 +153,34 @@ export function propValueFor(
     const n = Number(text);
     return Number.isFinite(n) ? { kind: 'expr', source: String(n) } : undefined;
   }
-  if (
-    spec?.type === 'data' ||
-    spec?.type === 'column' ||
-    spec?.type === 'columns'
-  ) {
-    return { kind: 'expr', source: text };
+  if (spec?.type === 'data') {
+    // data={orders}: accept the name with or without braces.
+    return { kind: 'expr', source: text.replace(/^\{\s*|\s*\}$/g, '') };
+  }
+  if (spec?.type === 'array' || spec?.type === 'object') {
+    // Lists and objects are expressions: {["#236aa4","#45a1bf"]}, not a string.
+    const inner = text.replace(/^\{(?=\s*[[{])|(?<=[\]}]\s*)\}$/g, '').trim();
+    if (inner.startsWith('[') || inner.startsWith('{')) {
+      return { kind: 'expr', source: inner };
+    }
+    return spec.type === 'array'
+      ? {
+          kind: 'expr',
+          source: JSON.stringify(
+            text
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean),
+          ),
+        }
+      : { kind: 'string', value: text };
+  }
+  if (spec?.type === 'column' || spec?.type === 'columns') {
+    // A list stays an expression; a single name is a string, so names with
+    // spaces or dashes work.
+    return text.startsWith('[')
+      ? { kind: 'expr', source: text }
+      : { kind: 'string', value: text };
   }
   return { kind: 'string', value: text };
 }
@@ -195,6 +217,47 @@ export function setComponentProp(
     ? `<${tag}${attrs} />`
     : `<${tag}${attrs}>`;
   return markdown.slice(0, tagOpen) + replacement + markdown.slice(scan.end);
+}
+
+/** Range of the text between a component's opening and closing tags. */
+function bodyRange(
+  markdown: string,
+  line: number,
+): { start: number; end: number } | null {
+  const lines = markdown.split('\n');
+  const lineIndex = line - 1;
+  if (lineIndex < 0 || lineIndex >= lines.length) return null;
+  const lineStart = lines
+    .slice(0, lineIndex)
+    .reduce((n, l) => n + l.length + 1, 0);
+  const tagMatch = /<([A-Za-z_][\w.]*)/.exec(lines[lineIndex]);
+  if (!tagMatch) return null;
+  const tag = tagMatch[1];
+  const scan = scanTagAttributes(
+    markdown,
+    lineStart + tagMatch.index + 1 + tag.length,
+  );
+  if (!scan || scan.selfClosing) return null;
+  const close = markdown.indexOf(`</${tag}>`, scan.end);
+  return close < 0 ? null : { start: scan.end, end: close };
+}
+
+/** The text inside a block such as `<Markdown>…</Markdown>`, or null. */
+export function getBlockText(markdown: string, line: number): string | null {
+  const r = bodyRange(markdown, line);
+  return r ? markdown.slice(r.start, r.end).replace(/^\n|\n$/g, '') : null;
+}
+
+/** Replaces the text inside a block such as `<Markdown>…</Markdown>`. */
+export function setBlockText(
+  markdown: string,
+  line: number,
+  text: string,
+): string {
+  const r = bodyRange(markdown, line);
+  if (!r) return markdown;
+  const body = text.includes('\n') ? `\n${text}\n` : text;
+  return markdown.slice(0, r.start) + body + markdown.slice(r.end);
 }
 
 /** Appends a block at the end of the page, separated by a blank line. */

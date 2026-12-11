@@ -39,6 +39,8 @@ import {
   setComponentProp,
   sqlBlock,
   topLevelBlocks,
+  getBlockText,
+  setBlockText,
 } from '../../../shared/analyticsBi/canvas/blocks';
 import { parsePage } from '../../../shared/analyticsBi/parser';
 import type {
@@ -47,7 +49,12 @@ import type {
   RawProp,
 } from '../../../shared/analyticsBi/types';
 import { getComponentSpec } from '../../../shared/analyticsBi/specs';
-import { PropEditorDialog, type PropDraft } from './PropEditorDialog';
+import {
+  PropEditorDialog,
+  type NewQuery,
+  type PropDraft,
+  type SchemaTableInfo,
+} from './PropEditorDialog';
 import { CanvasEditContext } from './CanvasEditContext';
 import { PaletteThumbnail } from './PaletteThumbnail';
 
@@ -68,6 +75,12 @@ export interface CanvasProps {
   readOnly?: boolean;
   /** Called whenever undo or redo availability changes. */
   onHistoryChange?: (state: CanvasHistoryState) => void;
+  /** Tables of the connection's schema, for the edit dialog's dropdowns. */
+  schemaTables?: SchemaTableInfo[];
+  /** Rows of each query's last run, so column dropdowns match the results. */
+  queryRows?: Record<string, unknown>;
+  /** Called with the names of SQL blocks the canvas has just added, so the page can run them. */
+  onQueriesAdded?: (names: string[]) => void;
 }
 
 type PaletteTab = 'charts' | 'layout';
@@ -287,6 +300,31 @@ const PALETTE_ITEMS: PaletteItem[] = [
 
 const PALETTE_MIME = 'application/x-rosetta-bi-element';
 const DEFAULT_DATA_QUERY = 'SELECT 1 AS value';
+
+/**
+ * Removes the placeholder `data` query a new chart starts with once nothing
+ * on the page refers to it any more (for example after the chart was pointed
+ * at a real query), so it does not pile up as a stray "1 query".
+ */
+export function dropUnusedPlaceholderQuery(text: string): string {
+  const blocks = topLevelBlocks(text);
+  const { nodes } = parsePage(text);
+  const idx = blocks.findIndex((b) => {
+    if (b.kind !== 'sql') return false;
+    const n = nodes.find((x) => x.type === 'sql' && x.lineStart === b.line);
+    return (
+      !!n &&
+      n.type === 'sql' &&
+      n.name === 'data' &&
+      n.sql.trim() === DEFAULT_DATA_QUERY
+    );
+  });
+  if (idx < 0) return text;
+  const without = removeBlock(text, idx);
+  const used =
+    /\bdata\s*=\s*(\{\s*data\s*\}|"data")|\{[^}]*\bdata\b[^}]*\}/.test(without);
+  return used ? text : without;
+}
 const HISTORY_LIMIT = 100;
 
 interface History {
@@ -302,10 +340,20 @@ export const Canvas: React.FC<CanvasProps> = ({
   renderBlock,
   readOnly = false,
   onHistoryChange,
+  schemaTables,
+  queryRows,
+  onQueriesAdded,
 }) => {
   const lines = useMemo(() => markdown.split('\n'), [markdown]);
   const blocks = useMemo(() => topLevelBlocks(markdown), [markdown]);
   const parsed = useMemo(() => parsePage(markdown), [markdown]);
+  const pageQueries = useMemo(
+    () =>
+      parsed.nodes.flatMap((n) =>
+        n.type === 'sql' ? [{ name: n.name, sql: n.sql }] : [],
+      ),
+    [parsed],
+  );
 
   // Every SQL block stays in scope, so charts on any block can read its data.
   const sqlText = useMemo(
@@ -420,6 +468,13 @@ export const Canvas: React.FC<CanvasProps> = ({
     });
   }, [canUndo, canRedo, onHistoryChange]);
 
+  /** Tells the page about new queries once the new Markdown has been rendered. */
+  const announceQueries = (names: string[]) => {
+    if (names.length > 0 && onQueriesAdded) {
+      window.setTimeout(() => onQueriesAdded(names), 100);
+    }
+  };
+
   const dragging = paletteDrag !== null || moveFrom !== null;
 
   const firstDataName = (): { name: string; text: string } => {
@@ -435,7 +490,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     const node = findComponentAt(parsePage(after).nodes, line);
     if (!node || NO_EDITOR_AFTER_DROP.has(node.tag)) return;
     const spec = getComponentSpec(node.tag);
-    if (!spec || spec.props.length === 0) return;
+    if (!spec || (spec.props.length === 0 && node.tag !== 'Markdown')) return;
     setEditing({ line, tag: node.tag, props: node.props });
   };
 
@@ -447,6 +502,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     const snippet = item.snippet(data?.name ?? '');
     next = insertBlock(next, index, snippet);
     commit(next);
+    if (data?.text) announceQueries([data.name]);
     openEditorForNew(markdown, next, snippet);
   };
 
@@ -463,6 +519,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     const snippet = item.snippet(data?.name ?? '');
     next = insertInside(next, parentLine, parentTag, beforeLine, snippet);
     commit(next);
+    if (data?.text) announceQueries([data.name]);
     openEditorForNew(markdown, next, snippet);
   };
 
@@ -471,12 +528,25 @@ export const Canvas: React.FC<CanvasProps> = ({
     line: number,
     tag: string,
     changes: Record<string, PropDraft>,
+    newQueries: NewQuery[],
+    body?: string,
   ) => {
-    const next = Object.entries(changes).reduce((text, [name, raw]) => {
+    const withProps = Object.entries(changes).reduce((text, [name, raw]) => {
       const value = raw === '' ? undefined : propValueFor(tag, name, raw);
       return setComponentProp(text, line, name, value);
     }, markdown);
+    // The text inside the tag goes in before the queries, for the same reason.
+    const edited =
+      body === undefined ? withProps : setBlockText(withProps, line, body);
+    // Queries go in last, so the line numbers used above stay valid.
+    const withQueries = newQueries.reduce(
+      (text, q) => appendBlock(text, sqlBlock(q.name, q.sql)),
+      edited,
+    );
+    const next =
+      'data' in changes ? dropUnusedPlaceholderQuery(withQueries) : withQueries;
     commit(next);
+    announceQueries(newQueries.map((q) => q.name));
   };
 
   const endDrag = () => {
@@ -919,9 +989,17 @@ export const Canvas: React.FC<CanvasProps> = ({
           open
           tag={editing.tag}
           props={editing.props}
+          queries={pageQueries}
+          queryRows={queryRows}
+          tables={schemaTables}
           onClose={() => setEditing(null)}
-          onSave={(changes) => {
-            applyChanges(editing.line, editing.tag, changes);
+          bodyText={
+            editing.tag === 'Markdown'
+              ? (getBlockText(markdown, editing.line) ?? '')
+              : undefined
+          }
+          onSave={(changes, newQueries, body) => {
+            applyChanges(editing.line, editing.tag, changes, newQueries, body);
             setEditing(null);
           }}
         />
