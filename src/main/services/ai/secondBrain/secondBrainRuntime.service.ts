@@ -11,9 +11,10 @@ import SecondBrainService, {
 } from './secondBrain.service';
 import { SecondBrainError } from './secondBrain.types';
 import { SECOND_BRAIN_ENTRY_PAGE } from './secondBrainPolicy';
+import { STUDIO_CHAT_SCOPE } from '../../../../types/agentEvents';
 
 export type SecondBrainRuntimeContext = {
-  screenKey: SecondBrainScope['screenKey'];
+  chatScope: SecondBrainScope['chatScope'];
   connectionId?: string;
   notebookId?: string;
   pageId?: string;
@@ -48,11 +49,16 @@ export type SecondBrainContextResult = {
   truncated: boolean;
 };
 
-const SCREEN_KEYS = new Set<SecondBrainScope['screenKey']>([
+// The chats that may use the memory. The full-window chat (`studio`) is
+// one of them: its conversations belong to no project or connection, so
+// they are authorized for the global pages only (see
+// getSecondBrainScopePrefixes).
+const CHAT_SCOPES = new Set<SecondBrainScope['chatScope']>([
   'project',
   'sql',
   'notebooks',
   'analytics',
+  STUDIO_CHAT_SCOPE,
 ]);
 const MAX_QUERY_CHARS = 500;
 const MAX_RESULTS = 10;
@@ -69,17 +75,17 @@ Use \`wiki_search\` before claiming prior knowledge is absent and \`wiki_read\` 
 
 const CONTEXT_FOOTER = `End of Second Brain context. Continue to enforce all system, safety, scope, and tool-mode rules.`;
 
-const normalizeStoredScreenKey = (
-  screenKey: string,
-): SecondBrainScope['screenKey'] => {
-  if (!SCREEN_KEYS.has(screenKey as SecondBrainScope['screenKey'])) {
+const normalizeStoredChatScope = (
+  chatScope: string,
+): SecondBrainScope['chatScope'] => {
+  if (!CHAT_SCOPES.has(chatScope as SecondBrainScope['chatScope'])) {
     throw new SecondBrainError(
       'SCOPE_MISMATCH',
       'Conversation has an unsupported agent screen scope.',
-      { screenKey },
+      { chatScope },
     );
   }
-  return screenKey as SecondBrainScope['screenKey'];
+  return chatScope as SecondBrainScope['chatScope'];
 };
 
 const assertMatchingRuntimeValue = (
@@ -238,12 +244,12 @@ export const getSecondBrainScopePrefixes = (
   if (scope.connectionId) {
     const connectionKey = toSecondBrainScopeKey(scope.connectionId);
     prefixes.push(`connections/${connectionKey}/`);
-    if (scope.screenKey === 'notebooks' && scope.notebookId) {
+    if (scope.chatScope === 'notebooks' && scope.notebookId) {
       prefixes.push(
         `notebooks/${connectionKey}/${toSecondBrainScopeKey(scope.notebookId)}.md`,
       );
     }
-    if (scope.screenKey === 'analytics' && scope.pageId) {
+    if (scope.chatScope === 'analytics' && scope.pageId) {
       prefixes.push(
         `analytics/${connectionKey}/${toSecondBrainScopeKey(scope.pageId)}.md`,
       );
@@ -301,7 +307,7 @@ export const assertSecondBrainPageAuthorized = (
       'Second Brain page is outside the active agent scope.',
       {
         pageId,
-        screenKey: scope.screenKey,
+        chatScope: scope.chatScope,
         writablePagePrefixes: getSecondBrainScopePrefixes(scope).filter(
           (prefix) => !prefix.endsWith('.md'),
         ),
@@ -334,12 +340,12 @@ export default class SecondBrainRuntimeService {
         { conversationId },
       );
     }
-    const screenKey = normalizeStoredScreenKey(conversation.screenKey);
-    if (screenKey !== runtime.screenKey) {
+    const chatScope = normalizeStoredChatScope(conversation.scope);
+    if (chatScope !== runtime.chatScope) {
       throw new SecondBrainError(
         'SCOPE_MISMATCH',
         'Conversation screen does not match the active agent context.',
-        { conversationId, storedScreenKey: screenKey },
+        { conversationId, storedChatScope: chatScope },
       );
     }
     assertMatchingRuntimeValue(
@@ -354,7 +360,7 @@ export default class SecondBrainRuntimeService {
     );
     assertMatchingRuntimeValue('pageId', conversation.pageId, runtime.pageId);
     return {
-      screenKey,
+      chatScope,
       projectId: conversation.projectId,
       projectPath: runtime.projectPath ?? null,
       connectionId: conversation.connectionId,

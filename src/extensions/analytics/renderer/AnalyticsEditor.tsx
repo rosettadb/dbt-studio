@@ -67,6 +67,7 @@ import {
   AnalyticsEditorResultsSummary,
   registerAnalyticsEditorBridge,
 } from './analyticsEditorBridge.service';
+import { summarizePageResults } from '../shared/pageBridge';
 import {
   getAllComponentDefinitions,
   getComponentDefinition,
@@ -109,7 +110,6 @@ const VerticalSash = (_: number, active: boolean) => (
 // Re-uses the same singleton pattern as NotebookEditor.
 let analyticsCompletionProvider: monaco.IDisposable | null = null;
 const analyticsCompletionsRef = { current: [] as any[] };
-const ANALYTICS_BRIDGE_MAX_PREVIEW_ROWS = 5;
 
 const ANALYTICS_STARTER_TEMPLATE = `---
 title: My Analytics Page
@@ -326,52 +326,33 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     [runtime.runQuery],
   );
 
-  const getBridgeResults = useCallback((): AnalyticsEditorResultsSummary => {
-    const current = runtime.snapshot();
-    const results = Object.fromEntries(
-      Object.entries(current.results).map(([queryName, rows]) => {
-        const safeRows = Array.isArray(rows) ? rows : [];
-        const firstRow = safeRows[0];
-        const columns =
-          firstRow && typeof firstRow === 'object' ? Object.keys(firstRow) : [];
-
-        return [
-          queryName,
-          {
-            rowCount: safeRows.length,
-            columns,
-            rowsPreview: safeRows.slice(0, ANALYTICS_BRIDGE_MAX_PREVIEW_ROWS),
-          },
-        ];
-      }),
-    );
-
-    return {
-      statuses: current.statuses,
-      errors: current.errors,
-      durations: current.durations,
-      results,
-    };
-  }, [runtime.snapshot]);
+  const getBridgeResults = useCallback(
+    (): AnalyticsEditorResultsSummary =>
+      summarizePageResults(runtime.snapshot()),
+    [runtime.snapshot],
+  );
 
   useEffect(() => {
     runAllQueriesRef.current = handleRunAllQueries;
   }, [handleRunAllQueries]);
 
   useEffect(() => {
-    return registerAnalyticsEditorBridge({
-      getContent: () => markdownContentRef.current,
-      setContent: (content) => {
-        if (example) {
-          throw new Error(
-            `"${example.title}" is a read-only example. Ask the user to click "Duplicate to my pages" and open the copy first.`,
-          );
-        }
-        handleMarkdownChange(content);
+    return registerAnalyticsEditorBridge(
+      { connectionId, pageId },
+      {
+        getContent: () => markdownContentRef.current,
+        setContent: (content) => {
+          if (example) {
+            throw new Error(
+              `"${example.title}" is a read-only example. Ask the user to click "Duplicate to my pages" and open the copy first.`,
+            );
+          }
+          handleMarkdownChange(content);
+        },
+        runQueries: () => runAllQueriesRef.current(),
+        getResults: getBridgeResults,
       },
-      runQueries: () => runAllQueriesRef.current(),
-      getResults: getBridgeResults,
-    });
+    );
   }, [connectionId, pageId, handleMarkdownChange, getBridgeResults, example]);
 
   // ── Examples: copy into the user's pages ─────────────────────────────

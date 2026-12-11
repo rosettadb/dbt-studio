@@ -18,7 +18,7 @@ describe('Second Brain runtime scope resolution', () => {
     (MainDatabaseService.getConversationScope as jest.Mock).mockResolvedValue({
       id: 7,
       projectId: 42,
-      screenKey: 'notebooks',
+      scope: 'notebooks',
       connectionId: 'warehouse-dev',
       notebookId: 'revenue-notebook',
       pageId: null,
@@ -28,14 +28,14 @@ describe('Second Brain runtime scope resolution', () => {
 
   it('uses persisted identifiers and runtime-only project path', async () => {
     const scope = await runtime.resolveScope(7, {
-      screenKey: 'notebooks',
+      chatScope: 'notebooks',
       connectionId: 'warehouse-dev',
       notebookId: 'revenue-notebook',
       projectPath: '/safe/project',
     });
 
     expect(scope).toEqual({
-      screenKey: 'notebooks',
+      chatScope: 'notebooks',
       projectId: 42,
       projectPath: '/safe/project',
       connectionId: 'warehouse-dev',
@@ -47,11 +47,42 @@ describe('Second Brain runtime scope resolution', () => {
   it('rejects a runtime scope that conflicts with the conversation', async () => {
     await expect(
       runtime.resolveScope(7, {
-        screenKey: 'notebooks',
+        chatScope: 'notebooks',
         connectionId: 'another-warehouse',
         notebookId: 'revenue-notebook',
       }),
     ).rejects.toMatchObject({ code: 'SCOPE_MISMATCH' });
+  });
+
+  it('gives the full-window chat the global pages only', async () => {
+    (MainDatabaseService.getConversationScope as jest.Mock).mockResolvedValue({
+      id: 9,
+      projectId: null,
+      scope: 'studio',
+      connectionId: null,
+      notebookId: null,
+      pageId: null,
+    });
+
+    const scope = await runtime.resolveScope(9, {
+      chatScope: 'studio',
+      projectPath: '/safe/project',
+    });
+
+    expect(scope.chatScope).toBe('studio');
+    expect(getSecondBrainInitialPageIds(scope)).toEqual(['MEMORY.md']);
+    expect(
+      isSecondBrainPageAuthorized(
+        `projects/${toSecondBrainScopeKey(42)}/index.md`,
+        scope,
+      ),
+    ).toBe(false);
+    expect(
+      isSecondBrainPageAuthorized(
+        `connections/${toSecondBrainScopeKey('warehouse-dev')}/index.md`,
+        scope,
+      ),
+    ).toBe(false);
   });
 
   it('creates stable collision-resistant filesystem keys', () => {
@@ -72,18 +103,18 @@ describe('Second Brain runtime scope resolution', () => {
     const analyticsKey = toSecondBrainScopeKey('revenue-page');
     const projectKey = toSecondBrainScopeKey(42);
     const scopes = {
-      project: { screenKey: 'project' as const, projectId: 42 },
+      project: { chatScope: 'project' as const, projectId: 42 },
       sql: {
-        screenKey: 'sql' as const,
+        chatScope: 'sql' as const,
         connectionId: 'warehouse-dev',
       },
       notebooks: {
-        screenKey: 'notebooks' as const,
+        chatScope: 'notebooks' as const,
         connectionId: 'warehouse-dev',
         notebookId: 'revenue-notebook',
       },
       analytics: {
-        screenKey: 'analytics' as const,
+        chatScope: 'analytics' as const,
         connectionId: 'warehouse-dev',
         pageId: 'revenue-page',
       },

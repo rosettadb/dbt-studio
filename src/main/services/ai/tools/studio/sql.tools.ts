@@ -3,17 +3,40 @@ import { z } from 'zod';
 
 import AgentService from '../../../agent.service';
 import ConnectorsService from '../../../connectors.service';
-import { AgentEditorBridgeService } from '../../agentEditorBridge.service';
+import { AgentQueryRunsService } from '../../agentQueryRuns.service';
 import { truncateToolResult } from '../../tokenEstimator';
 import { TerminalConfirmGate } from '../terminalConfirmGate';
 import { isToolEnabled } from '../toolRegistry';
-import type { QueryResultSnapshot } from '../../../../../types/backend';
+import { getSqlEditorLink } from './sqlEditorLink';
+import type {
+  QueryResponseType,
+  QueryResultSnapshot,
+} from '../../../../../types/backend';
 
 const STUDIO_SQL_SCHEMA_EXTRACT_FLAG = 'studio.sql.schema_extract';
 const STUDIO_SQL_QUERY_FLAG = 'studio.sql.query';
 const STUDIO_SQL_GET_RESULTS_FLAG = 'studio.sql.get_query_results';
 const STUDIO_SQL_GET_AGENT_RUN_RESULT_FLAG = 'studio.sql.get_agent_run_result';
 const DEFAULT_MAX_OUTPUT_TOKENS = 3_000;
+/** Rows of a statement the tool ran itself that go back to the model. */
+const OWN_RUN_MAX_ROWS = 20;
+
+const NO_CONNECTION_ERROR =
+  'No SQL connection: this chat is not attached to one. Pass connectionId (studio_connections_list shows the ids).';
+
+/**
+ * The connection a SQL tool works on: the one it was called with, or the
+ * one the chat is attached to.
+ */
+export function resolveSqlConnectionId(
+  conversationId: number,
+  explicitConnectionId?: string,
+): string | undefined {
+  const explicit = explicitConnectionId?.trim();
+  if (explicit) return explicit;
+  const fromChat = AgentService.getAgentContext(conversationId)?.connectionId;
+  return fromChat ? fromChat.toString() : undefined;
+}
 
 function normalizeFilter(value?: string): string | undefined {
   const trimmed = value?.trim();
@@ -232,6 +255,140 @@ function formatQueryResultSummary(snapshot: QueryResultSnapshot): string {
   }
 }
 
+/** What a connection (or a DuckLake instance) answers a statement with. */
+export type OwnRunResponse = Omit<QueryResponseType, 'data'> & {
+  data?: Record<string, any>[];
+};
+
+/**
+ * What a statement the tool ran itself came back with, in the shape the SQL
+ * Editor reports its runs in.
+ */
+export function snapshotOfQueryResponse(
+  response: OwnRunResponse,
+  sql: string,
+  maxRows: number = OWN_RUN_MAX_ROWS,
+): QueryResultSnapshot {
+  if (response.error || response.success === false) {
+    return {
+      status: 'error',
+      columns: [],
+      rows: [],
+      totalRowCount: 0,
+      error: response.error ?? 'Query failed',
+      duration: response.duration,
+      sql,
+    };
+  }
+  if (response.isCommand || isMutationSql(sql)) {
+    return {
+      status: 'command',
+      columns: [],
+      rows: [],
+      totalRowCount: response.rowCount ?? 0,
+      duration: response.duration,
+      commandType: response.commandType,
+      rowsAffected: response.rowCount,
+      sql,
+    };
+  }
+  const rows = response.data ?? [];
+  const columns =
+    response.fields?.map((field) => field.name) ??
+    (rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]) : []);
+  const totalRowCount = Math.max(response.rowCount ?? 0, rows.length);
+  const shownRows = rows.slice(0, maxRows);
+  return {
+    status: rows.length > 0 ? 'success' : 'empty',
+    columns,
+    rows: shownRows,
+    totalRowCount,
+    truncated: totalRowCount > shownRows.length,
+    duration: response.duration,
+    sql,
+  };
+}
+
+/**
+ * Keeps what a statement the tool ran itself came back with, so
+ * studio_sql_get_agent_run_result answers with it too, and gives the tool's
+ * own answer.
+ */
+export function ownRunToolResult(
+  conversationId: number,
+  snapshot: QueryResultSnapshot,
+  startedAt: number,
+  meta: Record<string, unknown> = {},
+) {
+  AgentQueryRunsService.storeRunResultOf(conversationId.toString(), snapshot);
+  if (snapshot.status === 'error') {
+    return {
+      ok: false,
+      error: formatQueryResultSummary(snapshot),
+      meta: { ...meta, duration: Date.now() - startedAt, status: 'error' },
+    };
+  }
+  return {
+    ok: true,
+    output:
+      `${formatQueryResultSummary(snapshot)}\n\n` +
+      'This is the result of the statement: there is no need to call studio_sql_get_agent_run_result.',
+    meta: {
+      ...meta,
+      duration: Date.now() - startedAt,
+      status: snapshot.status,
+      totalRowCount: snapshot.totalRowCount,
+      truncated: !!snapshot.truncated,
+    },
+  };
+}
+
+/**
+ * Appends the statement to the SQL Editor that is open for the connection,
+ * so the user sees what runs. False when there is no such editor.
+ */
+export async function showInSqlEditor(
+  conversationId: number,
+  connectionId: string,
+  sql: string,
+): Promise<boolean> {
+  const editor = getSqlEditorLink();
+  if (!editor) return false;
+  try {
+    return await editor.show({ conversationId, connectionId, sql });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[SqlTools] Could not show the query in the SQL Editor:',
+      error,
+    );
+    return false;
+  }
+}
+
+/**
+ * Runs the statement in that editor, like pressing Run. False when there is
+ * no such editor: the tool then runs the statement itself.
+ */
+export async function runInSqlEditor(
+  conversationId: number,
+  connectionId: string,
+  sql: string,
+): Promise<boolean> {
+  const editor = getSqlEditorLink();
+  if (!editor) return false;
+  try {
+    return await editor.run({ conversationId, connectionId, sql });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[SqlTools] Could not run the query in the SQL Editor:',
+      error,
+    );
+    return false;
+  }
+}
+
 /**
  * Shared factory for the studio_sql_get_query_results tool.
  * Extracted so both createStudioSqlTools and createSqlResultInspectorTools use
@@ -244,7 +401,8 @@ function buildGetQueryResultsTool(conversationId: number) {
       'Use this AFTER running a query (via studio_sql_query or studio_ducklake_query) ' +
       'to inspect the output. Returns a compact summary: columns, first N rows ' +
       '(max 50), total row count, execution duration, and any error message. ' +
-      'Does NOT re-execute the query.',
+      'Does NOT re-execute the query. When the SQL Editor is not open, it ' +
+      'returns the result of the last statement run in this chat.',
     inputSchema: z.object({
       tabId: z
         .string()
@@ -265,18 +423,27 @@ function buildGetQueryResultsTool(conversationId: number) {
     execute: async ({ tabId, maxRows }) => {
       const startedAt = Date.now();
       try {
-        const context = AgentService.getAgentContext(conversationId);
-        if (!context?.event) {
-          return {
-            ok: false,
-            error: 'No agent context available — cannot reach the SQL Editor.',
-            meta: { duration: Date.now() - startedAt },
-          };
-        }
-        const snapshot = await AgentEditorBridgeService.getQueryResults(
-          context.event,
-          { tabId, maxRows: maxRows ?? 20 },
-        );
+        // The result pane of the SQL Editor when it is open; otherwise what
+        // the last statement of this chat came back with.
+        const rowLimit = maxRows ?? 20;
+        const fromEditor = await getSqlEditorLink()
+          ?.results({ conversationId, tabId, maxRows: rowLimit })
+          .catch(() => undefined);
+        const lastRun = fromEditor
+          ? null
+          : AgentQueryRunsService.lastRunResultOf(
+              conversationId.toString(),
+              tabId,
+            );
+        const snapshot: QueryResultSnapshot =
+          fromEditor ??
+          (lastRun
+            ? {
+                ...lastRun,
+                rows: lastRun.rows.slice(0, rowLimit),
+                truncated: lastRun.truncated || lastRun.rows.length > rowLimit,
+              }
+            : { status: 'pending', columns: [], rows: [], totalRowCount: 0 });
         return {
           ok: true,
           output: formatQueryResultSummary(snapshot),
@@ -321,7 +488,7 @@ export function createStudioSqlTools(
   if (schemaExtractEnabled) {
     tools.studio_sql_schema_extract = tool({
       description:
-        'Extract schema (tables and columns) for the active SQL connection in DBT Studio. Optionally filter by table/schema name substring.',
+        'Extract schema (tables and columns) for a SQL connection in DBT Studio: the one this chat is attached to, or the one given as connectionId. Optionally filter by table/schema name substring.',
       inputSchema: z.object({
         tableFilter: z
           .string()
@@ -329,26 +496,33 @@ export function createStudioSqlTools(
           .describe(
             'Optional case-insensitive table/schema substring filter (e.g. "orders", "public.orders")',
           ),
+        connectionId: z
+          .string()
+          .optional()
+          .describe(
+            'Optional connection ID. Omit to use the connection this chat is attached to.',
+          ),
       }),
-      execute: async ({ tableFilter }) => {
+      execute: async ({ tableFilter, connectionId: explicitConnectionId }) => {
         const startedAt = Date.now();
 
         try {
-          const context = AgentService.getAgentContext(conversationId);
-          if (!context?.connectionId) {
+          const connectionId = resolveSqlConnectionId(
+            conversationId,
+            explicitConnectionId,
+          );
+          if (!connectionId) {
             return {
               ok: false,
-              error:
-                'No active SQL connection found in agent context. Please open SQL chat from a selected connection.',
+              error: NO_CONNECTION_ERROR,
               meta: {
                 duration: Date.now() - startedAt,
               },
             };
           }
 
-          const schema = await ConnectorsService.extractSchemaFromConnection(
-            context.connectionId.toString(),
-          );
+          const schema =
+            await ConnectorsService.extractSchemaFromConnection(connectionId);
 
           if ((schema as any)?.error) {
             return {
@@ -356,7 +530,7 @@ export function createStudioSqlTools(
               error: `Failed to extract schema: ${(schema as any).error}`,
               meta: {
                 duration: Date.now() - startedAt,
-                connectionId: context.connectionId,
+                connectionId,
               },
             };
           }
@@ -367,7 +541,7 @@ export function createStudioSqlTools(
           );
 
           const payload = {
-            connectionId: context.connectionId,
+            connectionId,
             tables: filteredTables,
             tableCount: filteredTables.length,
           };
@@ -407,61 +581,66 @@ export function createStudioSqlTools(
   if (queryEnabled) {
     tools.studio_sql_query = tool({
       description:
-        'Execute SQL against the active DBT Studio SQL connection. DML/DDL statements require explicit user approval.',
+        'Execute SQL against a DBT Studio SQL connection: the one this chat is attached to, or the one given as connectionId. ' +
+        'When the SQL Editor is open for that connection, the statement is appended to the editor and runs there. ' +
+        'Otherwise it runs directly and this tool returns the result. DML/DDL statements require explicit user approval.',
       inputSchema: z.object({
         sql: z
           .string()
           .min(1)
-          .describe('The SQL statement to execute on the active connection'),
+          .describe('The SQL statement to execute on the connection'),
+        connectionId: z
+          .string()
+          .optional()
+          .describe(
+            'Optional connection ID. Omit to use the connection this chat is attached to.',
+          ),
       }),
-      execute: async ({ sql }) => {
+      execute: async ({ sql, connectionId: explicitConnectionId }) => {
         const startedAt = Date.now();
 
         try {
           const context = AgentService.getAgentContext(conversationId);
-          if (!context?.connectionId) {
+          const connectionId = resolveSqlConnectionId(
+            conversationId,
+            explicitConnectionId,
+          );
+          if (!connectionId) {
             return {
               ok: false,
-              error:
-                'No active SQL connection found in agent context. Please open SQL chat from a selected connection.',
+              error: NO_CONNECTION_ERROR,
               meta: {
                 duration: Date.now() - startedAt,
               },
             };
           }
 
-          // Step 1 — Append the SQL to the Monaco editor so the user can see it
-          try {
-            const readRes =
-              await AgentService.requestSqlEditorRead(conversationId);
-            const currentContent = readRes.content || '';
-            const trimmedContent = currentContent.replace(/;\s*$/, '').trim();
-            const normalizedSql = sql.trim().replace(/;\s*$/, '');
-            if (!currentContent.includes(normalizedSql)) {
-              const newContent = trimmedContent
-                ? `${trimmedContent};\n\n${normalizedSql}`
-                : normalizedSql;
-              await AgentService.requestSqlEditorUpdate(
-                conversationId,
-                newContent,
-              );
-            }
-          } catch (e) {
-            // eslint-disable-next-line no-console
-            console.warn(
-              '[AgentService][SqlQuery] Failed to write query to Monaco editor:',
-              e,
-            );
-          }
+          // Step 1 — Append the SQL to the open SQL Editor of the connection,
+          // so the user can see it
+          const inEditor = await showInSqlEditor(
+            conversationId,
+            connectionId,
+            sql,
+          );
 
           // Step 2 — For destructive/mutating statements, ask the user before executing
           if (isMutationSql(sql)) {
+            if (!context) {
+              return {
+                ok: false,
+                error:
+                  'Agent context lost — cannot request approval for a mutating query.',
+                meta: {
+                  duration: Date.now() - startedAt,
+                },
+              };
+            }
             const allowed = await TerminalConfirmGate.request({
               event: context.event,
               conversationId,
               toolName: 'studio_sql_query',
               command: `⚠️ This is a DML/DDL operation that will modify your database.\n\n${sql}`,
-              cwd: `connection:${context.connectionId}`,
+              cwd: `connection:${connectionId}`,
             });
 
             if (!allowed) {
@@ -476,22 +655,38 @@ export function createStudioSqlTools(
             }
           }
 
-          // Step 3 — Delegate actual execution to the frontend SQL Editor.
-          // recordQueryFired() must be called BEFORE requestSqlEditorRun so the
-          // push timestamp from the renderer is guaranteed to be > lastQueryFiredAt.
-          AgentEditorBridgeService.recordQueryFired(conversationId.toString());
-          AgentService.requestSqlEditorRun(conversationId, sql);
+          // Step 3 — Run it. recordQueryFired() must be called BEFORE the
+          // statement runs, so the result that comes back is newer than it.
+          AgentQueryRunsService.recordQueryFired(conversationId.toString());
 
-          return {
-            ok: true,
-            output:
-              'Query submitted to the SQL Editor for execution. ' +
-              'Now call studio_sql_get_agent_run_result to read the outcome (rows returned, rows affected, or error).',
-            meta: {
-              duration: Date.now() - startedAt,
-              truncated: false,
-            },
-          };
+          // With the editor open, it runs there, like the user pressing Run.
+          if (
+            inEditor &&
+            (await runInSqlEditor(conversationId, connectionId, sql))
+          ) {
+            return {
+              ok: true,
+              output:
+                'Query submitted to the SQL Editor for execution. ' +
+                'Now call studio_sql_get_agent_run_result to read the outcome (rows returned, rows affected, or error).',
+              meta: {
+                duration: Date.now() - startedAt,
+                truncated: false,
+              },
+            };
+          }
+
+          // Without one, the tool runs it on the connection itself.
+          const response = await ConnectorsService.executeQueryForConnection({
+            connectionId,
+            query: sql,
+          });
+          return ownRunToolResult(
+            conversationId,
+            snapshotOfQueryResponse(response as OwnRunResponse, sql),
+            startedAt,
+            { connectionId },
+          );
         } catch (error) {
           return {
             ok: false,
@@ -517,11 +712,13 @@ export function createStudioSqlTools(
 }
 
 /**
- * Creates only the `studio_sql_get_query_results` result-inspector tool.
+ * Creates the result-inspector tools: `studio_sql_get_query_results` and
+ * `studio_sql_get_agent_run_result`.
  *
  * This is exported separately so it can be included in BOTH the standard SQL
- * and DuckLake agent toolsets. The tool is connection-type agnostic — it reads
- * from QueryResultStore which is populated for all query types.
+ * and DuckLake agent toolsets. The tools are connection-type agnostic: they
+ * read what the SQL Editor shows, or what the last statement of the chat
+ * came back with.
  *
  * Called from sqlAgent.ts outside the isDuckLake conditional.
  */
@@ -541,9 +738,8 @@ export function createSqlResultInspectorTools(
       description:
         'Reads the result of the most recent SQL query triggered by the AI Agent ' +
         '(via studio_sql_query or studio_ducklake_query). ' +
-        'The renderer pushes the outcome to the main process the moment execution ' +
-        'completes, so this tool always returns the definitive success, error, or ' +
-        'command result — without any race condition. ' +
+        'It waits for the statement to finish, so it always returns the definitive ' +
+        'success, error, or command result — without any race condition. ' +
         'Call this immediately after studio_sql_query / studio_ducklake_query.',
       inputSchema: z.object({
         tabId: z
@@ -557,7 +753,7 @@ export function createSqlResultInspectorTools(
         const startedAt = Date.now();
         // Wait for a fresh result — one whose push arrived after the query was fired.
         // Per-conversation keying prevents cross-tab races.
-        const snapshot = await AgentEditorBridgeService.waitForRunResult(
+        const snapshot = await AgentQueryRunsService.waitForRunResult(
           conversationId.toString(),
           tabId,
         );

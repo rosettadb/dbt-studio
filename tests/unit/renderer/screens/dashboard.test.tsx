@@ -45,10 +45,12 @@ jest.mock(
   () => ({ CloudLocalEnvironmentSwitch: () => null }),
 );
 
+const mockSetIsAiWorkspace = jest.fn();
 jest.mock('../../../../src/renderer/hooks', () => ({
   useAppContext: () => ({
     setIsSidebarOpen: jest.fn(),
     selectedProject: undefined,
+    setIsAiWorkspace: mockSetIsAiWorkspace,
   }),
 }));
 
@@ -93,6 +95,14 @@ describe('Dashboard Recent Projects', () => {
     (useSelectProject as jest.Mock).mockReturnValue({
       mutateAsync: selectProject,
     });
+  });
+
+  it('opens the AI workspace from its header, which Home has no top bar for', () => {
+    renderDashboard([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI workspace' }));
+
+    expect(mockSetIsAiWorkspace).toHaveBeenCalledWith(true);
   });
 
   it('shows the database logo for a project with a connection', () => {

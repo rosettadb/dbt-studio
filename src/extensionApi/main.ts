@@ -22,9 +22,24 @@ import type {
 } from '../connections/core/Connection.main';
 import type { ConnectionDefinition } from '../connections/core/connectorRegistry.main';
 import type {
+  AiToolContext,
+  AiToolInfo,
+  AiToolset,
+} from '../main/services/ai/agents/aiToolsets';
+import type {
   ProjectAgentToolset,
   ProjectToolInfo,
 } from '../main/services/ai/agents/projectToolsets';
+import type {
+  AiProviderContext,
+  AiProviderDefinition,
+  AiProviderEffort,
+  AiProviderModel,
+  AiProviderSdkModel,
+  AiProviderSpeech,
+  AiProviderTestPlan,
+} from '../main/services/ai/providers/aiProviders';
+import type { AiSpeechAudio } from '../types/aiSpeech';
 import type {
   FactoryResetTarget,
   FactoryResetTargetProvider,
@@ -36,12 +51,49 @@ import type {
   ScaffoldInput,
 } from '../types/projectTypes';
 import type { SelectedFileEnhancer } from '../main/services/selectedFileEnhancers';
+import type { AiSkill } from '../main/services/ai/skills/skillsRegistry';
+import type {
+  AiCommand,
+  AiCommandContext,
+} from '../main/services/ai/commands/aiCommands';
+import type {
+  AiAttachmentContent,
+  AiAttachmentContext,
+  AiAttachmentFile,
+  AiAttachmentHandler,
+} from '../main/services/ai/attachments/attachmentHandlers';
+import type { MCPServerFileEntry } from '../types/backend';
 import type {
   ScreenAgentContext,
   ScreenAgentFactory,
   ScreenAgentOptions,
   ScreenAgentToolCall,
 } from '../main/services/ai/agents/screenAgents';
+
+export type { AiToolContext, AiToolInfo, AiToolset };
+
+export type {
+  AiProviderContext,
+  AiProviderDefinition,
+  AiProviderEffort,
+  AiProviderModel,
+  AiProviderSdkModel,
+  AiProviderSpeech,
+  AiProviderTestPlan,
+  AiSpeechAudio,
+};
+
+export type { AiSkill, AiCommand, AiCommandContext };
+
+export type {
+  AiAttachmentContent,
+  AiAttachmentContext,
+  AiAttachmentFile,
+  AiAttachmentHandler,
+};
+
+/** An MCP server an extension adds (`api.ai.mcp.addServer`). */
+export type AiMcpServer = MCPServerFileEntry;
 
 export type { ProjectAgentProfile, ProjectAgentToolset, ProjectToolInfo };
 
@@ -145,43 +197,116 @@ export interface ExtensionMainApi {
   readonly startup: {
     addTask: (task: StartupTask) => Disposable;
   };
-  readonly agents: {
-    /**
-     * Adds the AI agent of a screen. The assistant opened on a screen whose
-     * chat uses this `screenKey` runs the agent `factory` builds: it gets
-     * Studio's base (model, MCP tools, skills, step limits) and the context
-     * of the run (connection, open notebook or page, Ask or Code mode). One
-     * agent per screen key; `project` is Studio's own.
-     */
-    add: (
-      screenKey: string,
-      factory: ScreenAgentFactory,
-      options?: ScreenAgentOptions,
-    ) => Disposable;
-    /**
-     * Adds what this extension knows about the file the user has open, when
-     * that file goes to an assistant as context: its kind, a summary, what
-     * it depends on. The first enhancer that returns something is used.
-     */
-    addFileContextEnhancer: (enhancer: SelectedFileEnhancer) => Disposable;
-  };
-  readonly projectAgent: {
-    /**
-     * Gives the project agent (the assistant of the project screen) a set
-     * of tools, with the text that tells it about them, a context block for
-     * its instructions, and optionally a rule about which project files may
-     * only be written with these tools.
-     */
-    addTools: (toolset: ProjectAgentToolset) => Disposable;
-    /**
-     * Says how the project agent works in one kind of project: the tools
-     * it gets there and the instructions it runs with. One profile per
-     * project type; a type without one gets Studio's general instructions.
-     */
-    setProfile: (
-      projectType: string,
-      profile: ProjectAgentProfile,
-    ) => Disposable;
+  /** Everything about the AI assistant. */
+  readonly ai: {
+    readonly providers: {
+      /**
+       * Adds a kind of AI provider: how the providers of one `type` are
+       * run, listed and tested. The UI half adds the same type with
+       * `api.ai.providers.add` for the Add AI Provider dialog. A type that
+       * is already there is refused. A saved provider whose type nobody
+       * added cannot be used until its extension is back.
+       */
+      add: (definition: AiProviderDefinition) => Disposable;
+    };
+    readonly agents: {
+      /**
+       * Adds the AI agent of a chat scope. The assistant a screen opens with
+       * this `scope` runs the agent `factory` builds: it gets Studio's base
+       * (model, MCP tools, skills, step limits) and the context of the run
+       * (connection, open notebook or page, Ask or Code mode). One agent per
+       * scope; `project` is Studio's own.
+       */
+      add: (
+        scope: string,
+        factory: ScreenAgentFactory,
+        options?: ScreenAgentOptions,
+      ) => Disposable;
+      /**
+       * Adds what this extension knows about the file the user has open,
+       * when that file goes to an assistant as context: its kind, a summary,
+       * what it depends on. The first enhancer that returns something is
+       * used.
+       */
+      addFileContextEnhancer: (enhancer: SelectedFileEnhancer) => Disposable;
+    };
+    readonly tools: {
+      /**
+       * Makes a set of the extension's tools known to Studio: their names,
+       * which of them only read, and how they are built for a run. The
+       * extension gives them to its own agent from the same toolset; any
+       * other agent of Studio can be given them too. An id or a tool name
+       * that is already taken is refused.
+       */
+      add: (toolset: AiToolset) => Disposable;
+    };
+    readonly projectAgent: {
+      /**
+       * Gives the project agent (the assistant of the project screen) a set
+       * of tools, with the text that tells it about them, a context block
+       * for its instructions, and optionally a rule about which project
+       * files may only be written with these tools.
+       */
+      addTools: (toolset: ProjectAgentToolset) => Disposable;
+      /**
+       * Says how the project agent works in one kind of project: the tools
+       * it gets there and the instructions it runs with. One profile per
+       * project type; a type without one gets Studio's general
+       * instructions.
+       */
+      setProfile: (
+        projectType: string,
+        profile: ProjectAgentProfile,
+      ) => Disposable;
+    };
+    readonly skills: {
+      /**
+       * Adds a skill: instructions the assistant loads only when a request
+       * calls for them. It is offered in every chat, or with `scopes` only
+       * in those chats, and the user can call it as `/name`. A skill of the
+       * user with the same name is used in its place. A name that another
+       * extension took is refused.
+       */
+      add: (skill: AiSkill) => Disposable;
+    };
+    readonly commands: {
+      /**
+       * Adds a slash command of the chat that sends a prompt: typing
+       * `/name some text` sends what `prompt('some text', context)`
+       * returns. Commands that act in the window are added from the UI half
+       * (`api.ai.chat.commands.add`). A name that is taken is refused.
+       */
+      add: (command: AiCommand) => Disposable;
+    };
+    readonly attachments: {
+      /**
+       * Lets the user attach a kind of file to a chat message ("+" >
+       * "Attach file"): `read` turns a picked file into text. The message
+       * carries the start of the text; the assistant reads the rest in
+       * parts with the `readAttachment` tool. The first handler registered
+       * for a file extension reads those files. An id that is taken is
+       * refused.
+       */
+      add: (handler: AiAttachmentHandler) => Disposable;
+    };
+    readonly mcp: {
+      /**
+       * Adds an MCP server to the ones Studio lists under Settings > AI >
+       * MCP Servers, while the extension is on. The user can switch it off
+       * there but not edit or remove it. An id that is taken is refused.
+       */
+      addServer: (serverId: string, server: AiMcpServer) => Disposable;
+      /**
+       * Says which program a local (stdio) MCP server is started with, in
+       * place of the command in the server's saved entry. `resolve` runs
+       * each time the server is started; undefined leaves the saved
+       * command.
+       */
+      setServerCommand: (
+        serverId: string,
+        resolve: () => Promise<string | undefined> | string | undefined,
+      ) => Disposable;
+    };
   };
   readonly connections: {
     /**
@@ -213,17 +338,6 @@ export interface ExtensionMainApi {
     register: (
       definition: ProjectTypeDefinition,
       main: ProjectTypeMain,
-    ) => Disposable;
-  };
-  readonly mcp: {
-    /**
-     * Says which program a local (stdio) MCP server is started with, in
-     * place of the command in the server's saved entry. `resolve` runs each
-     * time the server is started; undefined leaves the saved command.
-     */
-    setServerCommand: (
-      serverId: string,
-      resolve: () => Promise<string | undefined> | string | undefined,
     ) => Disposable;
   };
   readonly factoryReset: {

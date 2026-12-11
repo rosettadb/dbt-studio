@@ -20,8 +20,6 @@ import {
   PromptTemplate,
 } from '../schemas/mainDatabase.schema';
 import ProviderManager from '../services/ai/providerManager.service';
-import ChatGptAuthService from '../services/ai/chatgpt/chatgptAuth.service';
-import type { StartChatGptAuthRequest } from '../../types/ipc';
 import {
   CompletionResponse,
   TypedCompletionRequest,
@@ -35,10 +33,6 @@ const aiHandlerChannels: string[] = [
   'ai:provider:update',
   'ai:provider:delete',
   'ai:provider:get-credential',
-  'ai:chatgpt-auth:start',
-  'ai:chatgpt-auth:cancel',
-  'ai:chatgpt-auth:discard-pending',
-  'ai:chatgpt-auth:sign-out',
   'ai:provider:get-active',
   'ai:provider:set-active',
   'ai:provider:deactivate-all',
@@ -73,6 +67,8 @@ const aiHandlerChannels: string[] = [
   'agent:cancel',
   'agent:tools:list',
   'agent:terminal-resolve',
+  'agent:autopilot:get',
+  'agent:autopilot:set',
   'chat:context:add-items',
   'chat:context:get-items',
   'chat:context:resolve-file',
@@ -146,27 +142,9 @@ const registerAIHandlers = () => {
     ): Promise<string | null> => {
       return SecureStorageService.getAIProviderCredential(
         providerId,
-        providerType as any,
+        providerType,
       );
     },
-  );
-
-  // ChatGPT subscription sign-in (Plan 71). Tokens never cross IPC.
-  ipcMain.handle(
-    'ai:chatgpt-auth:start',
-    (event, request: StartChatGptAuthRequest) =>
-      ChatGptAuthService.startLogin(request, (payload) =>
-        event.sender.send('ai:chatgpt-auth:event', payload),
-      ),
-  );
-  ipcMain.handle('ai:chatgpt-auth:cancel', (_, correlationId: string) =>
-    ChatGptAuthService.cancelLogin(correlationId),
-  );
-  ipcMain.handle('ai:chatgpt-auth:discard-pending', (_, loginId: string) =>
-    ChatGptAuthService.discardPendingLogin(loginId),
-  );
-  ipcMain.handle('ai:chatgpt-auth:sign-out', (_, providerId: number) =>
-    ChatGptAuthService.signOut(providerId),
   );
 
   ipcMain.handle(
@@ -194,7 +172,7 @@ const registerAIHandlers = () => {
       _,
       filter?: {
         projectId?: number;
-        screenKey?: any;
+        scope?: any;
         connectionId?: string | null;
         notebookId?: string | null;
         pageId?: string | null;
@@ -216,7 +194,7 @@ const registerAIHandlers = () => {
         title,
         projectId,
         providerId,
-        screenKey,
+        scope,
         connectionId,
         notebookId,
         pageId,
@@ -224,7 +202,7 @@ const registerAIHandlers = () => {
         title: string;
         projectId?: number;
         providerId?: number;
-        screenKey?: any;
+        scope?: any;
         connectionId?: string;
         notebookId?: string;
         pageId?: string;
@@ -234,7 +212,7 @@ const registerAIHandlers = () => {
         title,
         projectId,
         providerId,
-        screenKey,
+        scope,
         connectionId,
         notebookId,
         pageId,

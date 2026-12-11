@@ -1,11 +1,8 @@
-export type AIProviderType =
-  | 'openai'
-  | 'ollama'
-  | 'gemini'
-  | 'anthropic'
-  | 'openai-compatible'
-  | 'lmstudio'
-  | 'openai-codex';
+/**
+ * The `type` of an AI provider row. Open: the kinds of providers are added
+ * by extensions (`api.ai.providers.add`).
+ */
+export type AIProviderType = string;
 
 export interface ProviderCapabilities {
   streaming: boolean;

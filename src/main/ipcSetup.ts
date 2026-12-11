@@ -16,6 +16,9 @@ import {
   registerAgentHandlers,
   registerMCPHandlers,
   registerSkillsHandlers,
+  registerAiCommandsHandlers,
+  registerAiAttachmentsHandlers,
+  registerAiSpeechHandlers,
   registerFlowfileHandlers,
   registerTaskManagerHandlers,
   registerSecondBrainHandlers,
@@ -45,6 +48,9 @@ const registerHandlers = (mainWindow: BrowserWindow) => {
   registerAgentHandlers();
   registerMCPHandlers();
   registerSkillsHandlers();
+  registerAiCommandsHandlers();
+  registerAiAttachmentsHandlers();
+  registerAiSpeechHandlers();
   registerFlowfileHandlers();
   registerTaskManagerHandlers(mainWindow);
   registerSecondBrainHandlers();

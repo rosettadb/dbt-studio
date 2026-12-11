@@ -9,6 +9,8 @@
 
 // Mock electron BEFORE imports
 import { AIProviderManager } from '../../../src/main/services/ai/providerManager.service';
+import { registerAiProvider } from '../../../src/main/services/ai/providers/aiProviders';
+import { builtinAiProviders } from '../../../src/extensions/ai-providers/main';
 
 jest.mock('electron', () => {
   // eslint-disable-next-line global-require
@@ -56,6 +58,13 @@ jest.mock('../../../src/main/services/secureStorage.service', () => ({
 }));
 
 describe('AI Provider — testTemporaryProvider (no DB required)', () => {
+  // The kinds of provider are added by the AI Providers extension.
+  let unregister: Array<() => void>;
+  beforeAll(() => {
+    unregister = builtinAiProviders.map(registerAiProvider);
+  });
+  afterAll(() => unregister.forEach((remove) => remove()));
+
   it('tests openai successfully', async () => {
     const { generateText } = await import('ai');
 

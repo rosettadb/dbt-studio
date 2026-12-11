@@ -1169,8 +1169,8 @@ const Notebooks = () => {
   const contributedAssistant = activeContributedTab?.assistant?.(
     contributedTabState[activeContributedTab.id] ?? null,
   );
-  const assistantScreenKey = (contributedAssistant?.screenKey ??
-    'notebooks') as ChatWindowProps['screenKey'];
+  const assistantScope = (contributedAssistant?.scope ??
+    'notebooks') as ChatWindowProps['scope'];
   const assistantTargetKey = contributedAssistant
     ? (contributedAssistant.pageId ?? 'none')
     : (notebookTabManager.activeTabId ?? 'none');
@@ -1547,8 +1547,8 @@ const Notebooks = () => {
           >
             {isChatOpen && !isNarrow && (
               <ChatWindow
-                key={`${assistantScreenKey}-${activeConnectionId}-${assistantTargetKey}`}
-                screenKey={assistantScreenKey}
+                key={`${assistantScope}-${activeConnectionId}-${assistantTargetKey}`}
+                scope={assistantScope}
                 connectionId={activeConnectionId ?? undefined}
                 notebookId={
                   contributedAssistant
@@ -1581,8 +1581,8 @@ const Notebooks = () => {
             }}
           >
             <ChatWindow
-              key={`${assistantScreenKey}-mobile-${activeConnectionId}-${assistantTargetKey}`}
-              screenKey={assistantScreenKey}
+              key={`${assistantScope}-mobile-${activeConnectionId}-${assistantTargetKey}`}
+              scope={assistantScope}
               connectionId={activeConnectionId ?? undefined}
               notebookId={
                 contributedAssistant

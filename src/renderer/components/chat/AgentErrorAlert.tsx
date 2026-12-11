@@ -2,7 +2,10 @@ import React from 'react';
 import { Alert, AlertTitle, Button, Box, Typography } from '@mui/material';
 import type { ParsedAgentError } from '../../utils/agentErrorParser';
 import { ToggleSection } from './ToggleSection';
-import { ChatGptFallbackAction } from './ChatGptFallbackAction';
+import {
+  findAiProviderError,
+  useAiProviderUis,
+} from '../ai/providers/aiProviderUi';
 
 interface AgentErrorAlertProps {
   error: ParsedAgentError;
@@ -17,6 +20,9 @@ export const AgentErrorAlert: React.FC<AgentErrorAlertProps> = ({
 }) => {
   let severity: 'error' | 'warning' | 'info' = 'error';
   let actionButton = null;
+  // An error its provider words itself (a ChatGPT plan limit), with the
+  // button the provider gave it.
+  const providerError = findAiProviderError(useAiProviderUis(), error.type);
 
   if (error.type === 'auth') {
     actionButton = onNavigate ? (
@@ -39,13 +45,11 @@ export const AgentErrorAlert: React.FC<AgentErrorAlertProps> = ({
         Change Provider
       </Button>
     ) : undefined;
-  } else if (
-    error.type === 'chatgptUsageLimit' ||
-    error.type === 'chatgptSignedOut'
-  ) {
-    // Plan 71, D7: offer another provider; never retry automatically.
-    severity = 'warning';
-    actionButton = <ChatGptFallbackAction onSwitched={onDismiss} />;
+  } else if (providerError) {
+    severity = providerError.severity ?? 'error';
+    actionButton = providerError.Action ? (
+      <providerError.Action onDone={onDismiss} />
+    ) : undefined;
   } else if (error.type === 'toolUnsupported') {
     severity = 'info';
     actionButton = onNavigate ? (

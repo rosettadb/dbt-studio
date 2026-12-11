@@ -7,6 +7,7 @@ import { useGetSettings } from '../../../extensionApi/studio/controllers';
 import { registerPythonCompletionContributor } from '../../../extensionApi/studio/pythonCompletions';
 import { dbtStatusBarItem } from './DbtStatusBarItem';
 import { dbtProjectTypeUi } from './dbtProjectTypeUi';
+import { dbtToolCalls } from './dbtToolCalls';
 import { dbtProjectType } from '../shared/dbtProjectType';
 import { registerJinjaSqlCompletions } from './languageIntelligence/jinjaSqlCompletions';
 import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtCompletions';
@@ -76,6 +77,11 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
     resolve: (typed, { project, settings }) =>
       `cd "${project.path}" && ${typed.replace('dbt', `"${settings?.dbtPath}"`)}`,
   });
+
+  // How the chat shows the calls of the dbt tools of the project agent.
+  dbtToolCalls.forEach((renderer) =>
+    api.ai.chat.renderers.addToolCall(renderer),
+  );
 
   // What other extensions ask the dbt extension (src/extensionApi/dbt.ts).
   return { apiVersion: 1, useRuntime, isDbtSqlFile };

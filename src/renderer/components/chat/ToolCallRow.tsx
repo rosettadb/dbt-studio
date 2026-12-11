@@ -1,18 +1,10 @@
 import React from 'react';
 import { Box, Typography, Collapse, CircularProgress } from '@mui/material';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import DescriptionIcon from '@mui/icons-material/Description';
-import TerminalIcon from '@mui/icons-material/Terminal';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import SyncAltIcon from '@mui/icons-material/SyncAlt';
-import ExtensionIcon from '@mui/icons-material/Extension';
-import CloudIcon from '@mui/icons-material/Cloud';
-import SettingsEthernetIcon from '@mui/icons-material/SettingsEthernet';
-import SearchIcon from '@mui/icons-material/Search';
 import HandymanIcon from '@mui/icons-material/Handyman';
 import { useTheme } from '@mui/material/styles';
 
@@ -20,11 +12,14 @@ import {
   getToolResultError,
   isToolResultFailure,
 } from '../../../shared/toolResult';
-import { FileTypeBadge } from '../../utils/fileTypeIcon';
-import { path } from '../../lib/path';
 import type { ToolCallState } from '../../hooks/useAgentStream';
 import { renderArguments, renderResult } from './ToolCallFormatters';
-import { isPipelineTool } from './pipelineToolResults';
+import { ChatToolWidgetSlot } from './ChatToolWidgetSlot';
+import { useChatLook } from './chatLook';
+import {
+  findToolCallRenderer,
+  useChatToolCallRenderers,
+} from './contributions';
 
 interface ToolCallRowProps {
   toolCall: ToolCallState;
@@ -36,339 +31,19 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
   isExpanded = false,
 }) => {
   const theme = useTheme();
+  const isWorkspaceLook = useChatLook() === 'workspace';
   const [expanded, setExpanded] = React.useState(isExpanded);
   const [showDetails, setShowDetails] = React.useState(false);
 
-  // Extract label and icon logic
-  const getToolDisplayInfo = () => {
-    let icon: React.ReactNode = null;
-    let label = '';
-    let category: 'read' | 'write' | 'run' | 'other' = 'other';
-    let suffix: React.ReactNode = null;
-
-    const { toolName, args, result, status } = toolCall;
-    const isDone = status === 'done';
-    const isError = status === 'error';
-    const labelForStatus = ({
-      done,
-      error,
-      running,
-    }: {
-      done: string;
-      error: string;
-      running: string;
-    }) => {
-      if (isError) return error;
-      if (isDone) return done;
-      return running;
-    };
-
-    switch (toolName) {
-      case 'studio_pipeline_list':
-      case 'studio_pipeline_read': {
-        icon = (
-          <FolderOpenIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done:
-            toolName === 'studio_pipeline_list'
-              ? 'Listed pipelines'
-              : 'Read pipeline',
-          error:
-            toolName === 'studio_pipeline_list'
-              ? 'Failed listing pipelines'
-              : 'Failed reading pipeline',
-          running:
-            toolName === 'studio_pipeline_list'
-              ? 'Listing pipelines'
-              : 'Reading pipeline',
-        });
-        category = 'read';
-        break;
-      }
-      case 'studio_pipeline_generate':
-      case 'studio_pipeline_update': {
-        const resultPath = (result as any)?.path;
-        const requestedPath = typeof args?.path === 'string' ? args.path : '';
-        const filename =
-          path.basename(String(resultPath || requestedPath)) || 'pipeline';
-        icon = <FileTypeBadge filename={filename} />;
-        label = labelForStatus({
-          done: `${toolName === 'studio_pipeline_generate' ? 'Created' : 'Updated'} ${filename}`,
-          error: `Failed ${toolName === 'studio_pipeline_generate' ? 'creating' : 'updating'} ${filename}`,
-          running: `${toolName === 'studio_pipeline_generate' ? 'Creating' : 'Updating'} ${filename}`,
-        });
-        category = 'write';
-        break;
-      }
-      case 'readDbtModel':
-      case 'readFile': {
-        const filePath = (args.filePath || args.path || '') as string;
-        const filename = path.basename(filePath) || 'file';
-        icon = <FileTypeBadge filename={filename} />;
-        label = `Analyzed ${filename}`;
-        category = 'read';
-        break;
-      }
-      case 'listDirectory': {
-        const dir = (args.directory || args.path || '') as string;
-        icon = (
-          <FolderOpenIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = `Listed ${dir}`;
-        category = 'read';
-        break;
-      }
-      case 'listDbtModels': {
-        icon = (
-          <FolderOpenIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = `Listed models`;
-        category = 'read';
-        break;
-      }
-      case 'getDbtLogs': {
-        icon = (
-          <DescriptionIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = `Read dbt logs`;
-        category = 'read';
-        break;
-      }
-      case 'studio_ducklake_schema_extract':
-      case 'studio_sql_schema_extract': {
-        icon = (
-          <DescriptionIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Analyzed database schema`,
-          error: `Failed database schema analysis`,
-          running: `Analyzing database schema`,
-        });
-        category = 'read';
-        break;
-      }
-      case 'studio_monaco_update': {
-        icon = (
-          <SyncAltIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Updated SQL editor`,
-          error: `Failed SQL editor update`,
-          running: `Updating SQL editor`,
-        });
-        category = 'write';
-        break;
-      }
-      case 'studio_ducklake_query':
-      case 'studio_sql_query': {
-        icon = (
-          <TerminalIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Executed SQL query`,
-          error: `Failed SQL query`,
-          running: `Executing SQL query`,
-        });
-        category = 'run';
-        break;
-      }
-      case 'writeDbtModel':
-      case 'writeFile': {
-        const filePath = (args.filePath || args.path || '') as string;
-        const filename = path.basename(filePath) || 'file';
-        icon = <FileTypeBadge filename={filename} />;
-        label = `Edited ${filename}`;
-        category = 'write';
-        // Check for diff stats in result
-        if (isDone && result && typeof result === 'object') {
-          const r = result as any;
-          if (r.linesAdded !== undefined && r.linesRemoved !== undefined) {
-            suffix = (
-              <Box
-                sx={{
-                  display: 'inline-flex',
-                  gap: 0.5,
-                  ml: 0.5,
-                  fontSize: '0.75rem',
-                }}
-              >
-                {r.linesAdded > 0 && (
-                  <Box sx={{ color: theme.palette.success.main }}>
-                    +{r.linesAdded}
-                  </Box>
-                )}
-                {r.linesRemoved > 0 && (
-                  <Box sx={{ color: theme.palette.error.main }}>
-                    -{r.linesRemoved}
-                  </Box>
-                )}
-              </Box>
-            );
-          }
-        } else if (status === 'running') {
-          suffix = (
-            <Box
-              sx={{
-                display: 'inline-flex',
-                gap: 0.5,
-                ml: 0.5,
-                fontSize: '0.75rem',
-                opacity: 0.5,
-              }}
-            >
-              <Box sx={{ color: theme.palette.success.main }}>+?</Box>
-              <Box sx={{ color: theme.palette.error.main }}>-?</Box>
-            </Box>
-          );
-        }
-        break;
-      }
-      case 'studio_cli_run_dbt':
-      case 'runDbtCommand': {
-        const cmd = (args.command || args.cliCommand || '') as string;
-        const select = args.select ? ` --select ${args.select}` : '';
-        const fullCmd = `dbt ${cmd}${select}`;
-
-        icon = (
-          <TerminalIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        const truncatedCommand =
-          fullCmd.substring(0, 50) + (fullCmd.length > 50 ? '...' : '');
-        label = labelForStatus({
-          done: `Ran ${truncatedCommand}`,
-          error: `Failed ${truncatedCommand}`,
-          running: `Running ${truncatedCommand}`,
-        });
-        category = 'run';
-        break;
-      }
-      case 'loadSkill': {
-        icon = (
-          <ExtensionIcon
-            sx={{ fontSize: '0.9rem', color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Loaded skill: ${args.name}`,
-          error: `Failed loading skill: ${args.name}`,
-          running: `Loading skill: ${args.name}`,
-        });
-        category = 'read';
-        break;
-      }
-      case 'pathExists': {
-        icon = (
-          <SearchIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = `Checked path`;
-        category = 'read';
-        break;
-      }
-      case 'studio_connections_list': {
-        icon = (
-          <SettingsEthernetIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Listed connections`,
-          error: `Failed listing connections`,
-          running: `Listing connections`,
-        });
-        category = 'read';
-        break;
-      }
-      case 'studio_connections_test':
-      case 'studio_cloud_connection_test': {
-        icon = (
-          <SettingsEthernetIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Tested connection`,
-          error: `Failed connection test`,
-          running: `Testing connection`,
-        });
-        category = 'run';
-        break;
-      }
-      case 'studio_cloud_list_objects': {
-        icon = (
-          <CloudIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Listed cloud objects`,
-          error: `Failed listing cloud objects`,
-          running: `Listing cloud objects`,
-        });
-        category = 'read';
-        break;
-      }
-      case 'studio_cloud_preview_data': {
-        icon = (
-          <CloudIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = labelForStatus({
-          done: `Previewed cloud data`,
-          error: `Failed cloud data preview`,
-          running: `Previewing cloud data`,
-        });
-        category = 'read';
-        break;
-      }
-      default:
-        icon = (
-          <HandymanIcon
-            fontSize="small"
-            sx={{ color: theme.palette.text.secondary }}
-          />
-        );
-        label = `Used ${toolName}`;
-        category = 'other';
-        break;
-    }
-
-    return { icon, label, category, suffix };
+  // The line of the call: from the renderer registered for the tool, or
+  // the general one.
+  const renderers = useChatToolCallRenderers();
+  const renderer = findToolCallRenderer(renderers, toolCall.toolName);
+  const { icon, label, suffix } = renderer?.summary?.(toolCall) ?? {
+    icon: undefined,
+    label: `Used ${toolCall.toolName}`,
+    suffix: undefined,
   };
-
-  const { icon, label, suffix } = getToolDisplayInfo();
   const hasError =
     toolCall.status === 'error' || isToolResultFailure(toolCall.result);
   const resultError = toolCall.error ?? getToolResultError(toolCall.result);
@@ -415,9 +90,9 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
           fontSize: '0.8rem',
           cursor: 'pointer',
           background: hasError ? 'rgba(211, 47, 47, 0.05)' : 'transparent',
-          borderRadius: 0.5,
-          px: 0.5,
-          py: 0.25,
+          borderRadius: isWorkspaceLook ? 2 : 0.5,
+          px: isWorkspaceLook ? 1 : 0.5,
+          py: isWorkspaceLook ? 0.5 : 0.25,
           '&:hover': {
             background: hasError ? 'rgba(211, 47, 47, 0.1)' : 'action.hover',
           },
@@ -449,7 +124,12 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
               sx={{ color: theme.palette.error.main }}
             />
           ) : (
-            icon
+            (icon ?? (
+              <HandymanIcon
+                fontSize="small"
+                sx={{ color: theme.palette.text.secondary }}
+              />
+            ))
           )}
         </Box>
         <Typography
@@ -487,6 +167,11 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
           />
         )}
       </Box>
+      {/* What the call produced, as a component, when someone registered
+          one for this tool and this chat. */}
+      {toolCall.status === 'done' && !hasError && (
+        <ChatToolWidgetSlot call={toolCall} />
+      )}
       <Collapse in={expanded}>
         <Box
           sx={{
@@ -496,7 +181,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
             fontSize: '0.75rem',
             fontFamily: 'monospace',
             bgcolor: 'background.paper',
-            borderRadius: 1,
+            borderRadius: isWorkspaceLook ? 2 : 1,
             mt: 0.5,
             mb: 1,
             borderLeft: `2px solid ${theme.palette.divider}`,
@@ -517,7 +202,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
               mb: toolCall.result ? 1.5 : 0,
             }}
           >
-            {renderArguments(toolCall.toolName, toolCall.args)}
+            {renderArguments(toolCall, renderer)}
           </Box>
 
           {toolCall.result != null && (
@@ -560,13 +245,13 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
                   />
                 )}
                 <Box sx={{ minWidth: 0 }}>
-                  {renderResult(toolCall.toolName, toolCall.result as any)}
+                  {renderResult(toolCall, renderer)}
                 </Box>
               </Box>
             </>
           )}
 
-          {!isPipelineTool(toolCall.toolName) && (
+          {!renderer?.hideRawResult && (
             <Collapse in={showDetails}>
               <Box
                 component="pre"

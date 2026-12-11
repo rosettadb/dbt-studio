@@ -26,9 +26,13 @@ export interface AgentRunRequest {
   imageAttachmentIds?: string[];
   contextItems?: ContextItem[];
   requestedModel?: string;
+  /** The saved AI provider the run uses; the active one without it. */
+  providerId?: number;
+  /** How hard the model thinks, for a model that can be told. */
+  effort?: string;
   projectPath?: string;
   toolMode?: 'chat' | 'agent';
-  screenKey?: 'project' | 'sql' | 'notebooks' | 'analytics';
+  scope?: string;
   connectionId?: string;
   notebookId?: string;
   pageId?: string;
@@ -53,7 +57,10 @@ export interface AgentContextOverhead {
 export interface AgentTool {
   name: string;
   description: string;
+  /** Where it is from: `files`, `project`, or the id of a toolset. */
   category: string;
+  /** A tool that only reads. */
+  readOnly: boolean;
 }
 
 /**
@@ -239,6 +246,26 @@ export const onContextUsage = (
     if (typeof unsub === 'function') unsub();
   };
 };
+
+/**
+ * Autopilot of a conversation: while it is on, everything the agent would
+ * ask permission for is allowed without a prompt.
+ */
+export const getAutopilot = async (conversationId: number): Promise<boolean> =>
+  window.electron.ipcRenderer.invoke('agent:autopilot:get', { conversationId });
+
+/**
+ * Switches Autopilot of a conversation on or off. Switching it on also
+ * allows what is waiting for an answer in that conversation.
+ */
+export const setAutopilot = async (
+  conversationId: number,
+  enabled: boolean,
+): Promise<void> =>
+  window.electron.ipcRenderer.invoke('agent:autopilot:set', {
+    conversationId,
+    enabled,
+  });
 
 /** `remember`: "Allow for this chat" (only for requests with an allowScope). */
 export const resolveTerminalConfirm = async (

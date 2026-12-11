@@ -5,14 +5,22 @@ import { isDuckLakeConnection } from '../../../../../connections/ducklake/duckla
 import AgentService from '../../../agent.service';
 import ConnectorsService from '../../../connectors.service';
 import DuckLakeService from '../../../duckLake.service';
-import { AgentEditorBridgeService } from '../../agentEditorBridge.service';
+import { AgentQueryRunsService } from '../../agentQueryRuns.service';
 import { truncateToolResult } from '../../tokenEstimator';
 import { TerminalConfirmGate } from '../terminalConfirmGate';
 import { isToolEnabled } from '../toolRegistry';
+import {
+  ownRunToolResult,
+  runInSqlEditor,
+  showInSqlEditor,
+  snapshotOfQueryResponse,
+} from './sql.tools';
 
 const STUDIO_DUCKLAKE_SCHEMA_EXTRACT_FLAG = 'studio.ducklake.schema_extract';
 const STUDIO_DUCKLAKE_QUERY_FLAG = 'studio.ducklake.query';
 const DEFAULT_MAX_OUTPUT_TOKENS = 3_000;
+/** Rows a SELECT brings back when the tool runs it itself, like the SQL Editor. */
+const OWN_RUN_ROW_LIMIT = 10;
 
 async function resolveDuckLakeInstanceId(
   conversationId: number,
@@ -222,8 +230,9 @@ export function createStudioDuckLakeTools(conversationId: number) {
   if (queryEnabled) {
     tools.studio_ducklake_query = tool({
       description:
-        'Write a SQL query to the active DuckLake SQL editor and trigger execution (equivalent to pressing the Run button). ' +
-        'The query runs in the UI — results appear in the Query Result panel instantly. ' +
+        'Run a SQL statement on a DuckLake instance: the one this chat is attached to, or the one given as instanceId. ' +
+        'When the SQL Editor is open for that instance, the statement is written to the editor and runs there (equivalent to pressing the Run button), with the results in the Query Result panel. ' +
+        'Otherwise it runs directly and this tool returns the first rows. ' +
         'DML/DDL statements require explicit user approval before execution. ' +
         'Do NOT use this tool to fetch data into context — use studio_ducklake_schema_extract to inspect schema.',
       inputSchema: z.object({
@@ -250,30 +259,18 @@ export function createStudioDuckLakeTools(conversationId: number) {
 
           const context = AgentService.getAgentContext(conversationId);
 
-          // Step 1 — Write the SQL to the Monaco editor so the user can see it
-          try {
-            const readRes =
-              await AgentService.requestSqlEditorRead(conversationId);
-            const currentContent = readRes.content || '';
-            // Strip trailing semicolons to avoid chaining errors
-            const trimmedContent = currentContent.replace(/;\s*$/, '').trim();
-            const normalizedSql = sql.trim().replace(/;\s*$/, '');
-            if (!currentContent.includes(normalizedSql)) {
-              const newContent = trimmedContent
-                ? `${trimmedContent};\n\n${normalizedSql}`
-                : normalizedSql;
-              await AgentService.requestSqlEditorUpdate(
-                conversationId,
-                newContent,
-              );
-            }
-          } catch (e) {
-            // eslint-disable-next-line no-console
-            console.warn(
-              '[AgentService][DuckLakeQuery] Failed to write query to Monaco Editor:',
-              e,
-            );
-          }
+          // Step 1 — Write the SQL to the open SQL Editor of the instance, so
+          // the user can see it
+          // (its tab is the one of the chat's connection, or of the instance)
+          const editorConnectionId =
+            !instanceId?.trim() && context?.connectionId
+              ? context.connectionId
+              : `ducklake-${resolvedInstanceId}`;
+          const inEditor = await showInSqlEditor(
+            conversationId,
+            editorConnectionId,
+            sql,
+          );
 
           // Step 2 — For destructive/mutating statements, ask the user before executing
           if (isMutationSql(sql)) {
@@ -308,23 +305,44 @@ export function createStudioDuckLakeTools(conversationId: number) {
             }
           }
 
-          // Step 3 — Delegate actual execution to the frontend SQL Editor.
-          // recordQueryFired() must be called BEFORE requestSqlEditorRun so the
-          // push timestamp from the renderer is guaranteed to be > lastQueryFiredAt.
-          AgentEditorBridgeService.recordQueryFired(conversationId.toString());
-          AgentService.requestSqlEditorRun(conversationId, sql);
+          // Step 3 — Run it. recordQueryFired() must be called BEFORE the
+          // statement runs, so the result that comes back is newer than it.
+          AgentQueryRunsService.recordQueryFired(conversationId.toString());
 
-          return {
-            ok: true,
-            message:
-              'Query written to the SQL editor and execution triggered. ' +
-              'Now call studio_sql_get_agent_run_result to read the outcome (rows returned, rows affected, or error).',
-            meta: {
-              duration: Date.now() - startedAt,
-              instanceId: resolvedInstanceId,
+          // With the editor open, it runs there, like the user pressing Run.
+          if (
+            inEditor &&
+            (await runInSqlEditor(conversationId, editorConnectionId, sql))
+          ) {
+            return {
+              ok: true,
+              message:
+                'Query written to the SQL editor and execution triggered. ' +
+                'Now call studio_sql_get_agent_run_result to read the outcome (rows returned, rows affected, or error).',
+              meta: {
+                duration: Date.now() - startedAt,
+                instanceId: resolvedInstanceId,
+                sql,
+              },
+            };
+          }
+
+          // Without one, the tool runs it on the instance itself.
+          const mutation = isMutationSql(sql);
+          const result = await DuckLakeService.executeQuery({
+            instanceId: resolvedInstanceId,
+            query: sql,
+            limit: mutation ? undefined : OWN_RUN_ROW_LIMIT,
+          });
+          return ownRunToolResult(
+            conversationId,
+            snapshotOfQueryResponse(
+              { ...result, isCommand: result.isCommand || mutation },
               sql,
-            },
-          };
+            ),
+            startedAt,
+            { instanceId: resolvedInstanceId, sql },
+          );
         } catch (error) {
           return {
             ok: false,

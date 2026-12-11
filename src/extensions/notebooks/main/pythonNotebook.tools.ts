@@ -1,15 +1,21 @@
 /**
  * Python notebook agent tools
  *
- * The Notebooks agent's tools for Python notebooks. The open editor owns the
- * cells, so reads, edits and runs go through the editor bridge; variables and
- * packages go to the kernel and env services. Dependencies are injected
- * (`createPythonNotebookToolDeps` builds the real ones) so tests pass fakes.
+ * The Notebooks agent's tools for Python notebooks. Each works on the
+ * notebook its call names, else on the one the tools were built for, else on
+ * the one the chat has open. Reads, edits and runs go to the editor while
+ * the notebook is open in the chat's window (it owns the cells) and to the
+ * stored notebook otherwise; variables and packages go to the kernel and env
+ * services. Dependencies are injected (`createPythonNotebookToolDeps` builds
+ * the real ones) so tests pass fakes.
  *
  * Approval (classifyAgentRun): read-only SQL runs without asking; SQL that
- * changes data and Python with detected shell commands ask every time; other
- * Python asks once per chat ("Allow for this chat"), and that grant covers any
- * Python. Package installs always ask.
+ * changes data, Python with detected shell commands, other Python and
+ * package installs ask. Every prompt offers "Allow for this chat": for
+ * plain Python that grant covers any Python in the chat; for SQL that
+ * changes data, for shell commands and for installs it covers the same kind
+ * of run in the same notebook. Nothing asks while Autopilot is on in the
+ * chat (TerminalConfirmGate).
  */
 
 import { tool } from 'ai';
@@ -21,6 +27,14 @@ import NotebookKernelService from './notebookKernel.service';
 import { truncateToolResult } from '../../../extensionApi/studioMain/tokenEstimator';
 import { TerminalConfirmGate } from '../../../extensionApi/studioMain/terminalConfirmGate';
 import { isReadOnlySql } from '../../../extensionApi/studioMain/sqlTools';
+import {
+  NO_NOTEBOOK,
+  notebookIdInputs,
+  requireNotebookTarget,
+  resolveNotebookIds,
+  type NotebookIds,
+  type NotebookTarget,
+} from './notebookTarget';
 import type {
   AgentCellSource,
   PythonCellType,
@@ -48,8 +62,12 @@ const QUEUE_TIMEOUT_MESSAGE =
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export interface PythonNotebookToolDeps {
-  /** One op on the open editor of this chat's notebook. */
+  /**
+   * One op on a notebook: on its editor when it is open in the chat's
+   * window, on the stored notebook otherwise.
+   */
   request<K extends PythonNotebookAgentOp>(
+    target: NotebookTarget,
     op: K,
     args: PythonNotebookAgentArgs<K>,
     timeoutMs?: number,
@@ -61,8 +79,11 @@ export interface PythonNotebookToolDeps {
     cwd: string;
     allowScope?: string;
   }): Promise<boolean>;
-  /** This chat's notebook id, from the agent context. */
-  notebookId(): string | null;
+  /**
+   * The notebook a call works on: the ids it names, else the ones the tools
+   * were built for, else what the chat has open.
+   */
+  ids(input: NotebookIds): NotebookIds;
   kernel: Pick<
     typeof NotebookKernelService,
     'inspect' | 'getStatus' | 'interrupt'
@@ -72,15 +93,18 @@ export interface PythonNotebookToolDeps {
 
 export function createPythonNotebookToolDeps(
   conversationId: number,
+  defaults: NotebookIds = {},
 ): PythonNotebookToolDeps {
   return {
     request<K extends PythonNotebookAgentOp>(
+      target: NotebookTarget,
       op: K,
       args: PythonNotebookAgentArgs<K>,
       timeoutMs?: number,
     ) {
       return NotebookAgentBridge.requestPythonNotebook(
         conversationId,
+        target,
         op,
         args,
         timeoutMs,
@@ -98,8 +122,7 @@ export function createPythonNotebookToolDeps(
         allowScope,
       });
     },
-    notebookId: () =>
-      AgentService.getAgentContext(conversationId)?.notebookId ?? null,
+    ids: (input) => resolveNotebookIds(conversationId, defaults, input),
     kernel: NotebookKernelService,
     env: NotebookEnvService,
   };
@@ -176,6 +199,10 @@ export function classifyAgentRun(cell: {
 /** Says what "Allow for this chat" covers. */
 export const PYTHON_GRANT_NOTE =
   'Allow for this chat lets the agent run any Python in this chat without asking, including code that reads and writes files.';
+export const SHELL_GRANT_NOTE =
+  'Allow for this chat lets the agent run cells with shell commands in this notebook without asking, for the rest of this chat.';
+export const SQL_GRANT_NOTE =
+  'Allow for this chat lets the agent run SQL that changes data from this notebook without asking, for the rest of this chat.';
 
 function sourcePreview(source: string): string {
   const lines = source.split('\n');
@@ -191,10 +218,10 @@ function approvalCommand(
   const where = `cell ${cell.index} in "${cell.notebookName}"`;
   const preview = sourcePreview(cell.source);
   if (approval.reason === 'mutation-sql') {
-    return `⚠️ Run SQL ${where}. It modifies your database:\n\n${preview}`;
+    return `⚠️ Run SQL ${where}. It modifies your database:\n\n${preview}\n\n${SQL_GRANT_NOTE}`;
   }
   if (approval.reason === 'shell') {
-    return `Run Python ${where}. It runs shell commands or other programs:\n${approval.shellLines.join('\n')}\n\nCell source:\n${preview}`;
+    return `Run Python ${where}. It runs shell commands or other programs:\n${approval.shellLines.join('\n')}\n\nCell source:\n${preview}\n\n${SHELL_GRANT_NOTE}`;
   }
   return `Run Python ${where}:\n\n${preview}\n\n${PYTHON_GRANT_NOTE}`;
 }
@@ -303,19 +330,30 @@ function waitForEmptyQueue(
   });
 }
 
-const NO_NOTEBOOK = 'No notebook is open in this chat.';
-
 /* ------------------------------------------------------------------ */
 /* Tools                                                                */
 /* ------------------------------------------------------------------ */
 
 export function createPythonNotebookTools(
   conversationId: number,
-  deps: PythonNotebookToolDeps = createPythonNotebookToolDeps(conversationId),
+  defaults: NotebookIds = {},
+  deps: PythonNotebookToolDeps = createPythonNotebookToolDeps(
+    conversationId,
+    defaults,
+  ),
 ) {
-  const notebookName = async (): Promise<string> => {
+  /** Both ids of the notebook a call works on; throws when one is missing. */
+  const targetOf = (input: NotebookIds): NotebookTarget =>
+    requireNotebookTarget(deps.ids(input));
+
+  const notebookName = async (input: NotebookIds): Promise<string> => {
     try {
-      const state = await deps.request('state', {}, NAME_LOOKUP_TIMEOUT_MS);
+      const state = await deps.request(
+        targetOf(input),
+        'state',
+        {},
+        NAME_LOOKUP_TIMEOUT_MS,
+      );
       return state.name;
     } catch {
       return 'this notebook';
@@ -325,12 +363,12 @@ export function createPythonNotebookTools(
   return {
     notebooks_get_state: tool({
       description:
-        'Get the live state of the open Python notebook: name, Python version, environment and kernel status, and every cell with its id, 1-based position, type (code, sql, markdown), SQL result variable, first line, run status and a one-line output label. Call this first; the other notebook tools take cell ids from it.',
-      inputSchema: z.object({}),
-      execute: async () => {
+        'Get the live state of the Python notebook: name, Python version, environment and kernel status, and every cell with its id, 1-based position, type (code, sql, markdown), SQL result variable, first line, run status and a one-line output label. Call this first; the other notebook tools take cell ids from it.',
+      inputSchema: z.object({ ...notebookIdInputs }),
+      execute: async (ids) => {
         const startedAt = Date.now();
         try {
-          return ok(await deps.request('state', {}), startedAt);
+          return ok(await deps.request(targetOf(ids), 'state', {}), startedAt);
         } catch (error) {
           return fail(error, startedAt, 'Failed to get notebook state');
         }
@@ -342,11 +380,15 @@ export function createPythonNotebookTools(
         "Read one cell's full source by cell id, with its type, position and, for SQL cells, the DataFrame variable that receives the result.",
       inputSchema: z.object({
         cellId: z.string().describe('Cell id from notebooks_get_state'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId }) => {
+      execute: async ({ cellId, ...ids }) => {
         const startedAt = Date.now();
         try {
-          return ok(await deps.request('cell-read', { cellId }), startedAt);
+          return ok(
+            await deps.request(targetOf(ids), 'cell-read', { cellId }),
+            startedAt,
+          );
         } catch (error) {
           return fail(error, startedAt, 'Failed to read cell');
         }
@@ -358,12 +400,13 @@ export function createPythonNotebookTools(
         "Get a cell's run status and outputs: stdout and stderr, errors with traceback, DataFrame previews (columns, dtypes, first 10 rows and total size) and text results. Images are reported but not included. Use it to check a cell that notebooks_cell_run reported as finished: false.",
       inputSchema: z.object({
         cellId: z.string().describe('Cell id from notebooks_get_state'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId }) => {
+      execute: async ({ cellId, ...ids }) => {
         const startedAt = Date.now();
         try {
           return ok(
-            await deps.request('cell-result', { cellId }),
+            await deps.request(targetOf(ids), 'cell-result', { cellId }),
             startedAt,
             RESULT_MAX_OUTPUT_TOKENS,
           );
@@ -382,10 +425,11 @@ export function createPythonNotebookTools(
           .regex(IDENTIFIER, 'Must be a Python identifier')
           .optional()
           .describe('Variable to describe, e.g. "df". Omit to list all.'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ name }) => {
+      execute: async ({ name, ...ids }) => {
         const startedAt = Date.now();
-        const notebookId = deps.notebookId();
+        const { notebookId } = deps.ids(ids);
         if (!notebookId) return fail(NO_NOTEBOOK, startedAt, NO_NOTEBOOK);
         try {
           const result = await deps.kernel.inspect(notebookId, name);
@@ -414,10 +458,10 @@ export function createPythonNotebookTools(
     notebooks_packages_list: tool({
       description:
         "List the packages installed in the notebook's Python environment (pip list), as name==version.",
-      inputSchema: z.object({}),
-      execute: async () => {
+      inputSchema: z.object({ ...notebookIdInputs }),
+      execute: async (ids) => {
         const startedAt = Date.now();
-        const notebookId = deps.notebookId();
+        const { notebookId } = deps.ids(ids);
         if (!notebookId) return fail(NO_NOTEBOOK, startedAt, NO_NOTEBOOK);
         try {
           const packages = await deps.env.listPackages(notebookId);
@@ -449,11 +493,19 @@ export function createPythonNotebookTools(
           .regex(IDENTIFIER, 'Must be a Python identifier')
           .optional()
           .describe('SQL cells only: the DataFrame variable for the result'),
+        ...notebookIdInputs,
       }),
-      execute: async (input) => {
+      execute: async ({ connectionId, notebookId, ...cell }) => {
         const startedAt = Date.now();
         try {
-          return ok(await deps.request('cell-add', input), startedAt);
+          return ok(
+            await deps.request(
+              targetOf({ connectionId, notebookId }),
+              'cell-add',
+              cell,
+            ),
+            startedAt,
+          );
         } catch (error) {
           return fail(error, startedAt, 'Failed to add cell');
         }
@@ -472,19 +524,27 @@ export function createPythonNotebookTools(
           .regex(IDENTIFIER, 'Must be a Python identifier')
           .optional()
           .describe('SQL cells only: the DataFrame variable for the result'),
+        ...notebookIdInputs,
       }),
-      execute: async (input) => {
+      execute: async ({ connectionId, notebookId, ...change }) => {
         const startedAt = Date.now();
         if (
-          input.source === undefined &&
-          input.cellType === undefined &&
-          input.variable === undefined
+          change.source === undefined &&
+          change.cellType === undefined &&
+          change.variable === undefined
         ) {
           const message = 'Pass at least one of source, cellType or variable.';
           return fail(message, startedAt, message);
         }
         try {
-          return ok(await deps.request('cell-update', input), startedAt);
+          return ok(
+            await deps.request(
+              targetOf({ connectionId, notebookId }),
+              'cell-update',
+              change,
+            ),
+            startedAt,
+          );
         } catch (error) {
           return fail(error, startedAt, 'Failed to update cell');
         }
@@ -493,7 +553,7 @@ export function createPythonNotebookTools(
 
     notebooks_cell_run: tool({
       description:
-        "Run a cell in the notebook's kernel and wait up to waitSeconds (default 120) for it to finish. Returns the status and outputs like notebooks_cell_result, with finished: false when the cell is still running. Waits for other running cells to finish before starting. Read-only SQL runs right away; SQL that changes data, shell commands and the first Python run in this chat ask the user first.",
+        "Run a cell in the notebook's kernel and wait up to waitSeconds (default 120) for it to finish. Returns the status and outputs like notebooks_cell_result, with finished: false when the cell is still running. Waits for other running cells to finish before starting. Read-only SQL runs right away; SQL that changes data, shell commands and the first Python run in this chat ask the user first, unless the user allowed them for this chat or switched Autopilot on.",
       inputSchema: z.object({
         cellId: z.string().describe('Cell id from notebooks_get_state'),
         waitSeconds: z
@@ -505,14 +565,16 @@ export function createPythonNotebookTools(
           .describe(
             `Seconds to wait for the run (1-${MAX_WAIT_SECONDS}, default ${DEFAULT_WAIT_SECONDS})`,
           ),
+        ...notebookIdInputs,
       }),
-      execute: async ({ cellId, waitSeconds }, options) => {
+      execute: async ({ cellId, waitSeconds, ...ids }, options) => {
         const startedAt = Date.now();
         // Read now: stopping the chat deletes the agent context before the
         // abort handler below runs.
-        const notebookId = deps.notebookId();
+        const { notebookId } = deps.ids(ids);
         try {
-          const cell = await deps.request('cell-read', { cellId });
+          const target = targetOf(ids);
+          const cell = await deps.request(target, 'cell-read', { cellId });
           const approval = classifyAgentRun(cell);
           if (approval.reason === 'markdown') {
             return ok(
@@ -536,10 +598,13 @@ export function createPythonNotebookTools(
               toolName: 'notebooks_cell_run',
               command: approvalCommand(cell, approval),
               cwd: `notebook:${cell.notebookName}`,
+              // "Allow for this chat": any plain Python in the chat, but
+              // shell commands and SQL that changes data only of this
+              // notebook, each on its own.
               allowScope:
                 approval.ask === 'once-per-chat'
                   ? PYTHON_RUN_ALLOW_SCOPE
-                  : undefined,
+                  : `notebook-${approval.reason}:${cell.notebookName}`,
             });
             if (!allowed) {
               return fail(
@@ -589,6 +654,7 @@ export function createPythonNotebookTools(
           }
 
           const run = deps.request(
+            target,
             'cell-run',
             {
               cellId,
@@ -639,23 +705,24 @@ export function createPythonNotebookTools(
 
     notebooks_packages_install: tool({
       description:
-        "pip install packages into the notebook's Python environment. Always asks the user first. Takes pip specs such as 'pandas' or 'plotly>=5'. New packages import without a kernel restart; upgrading an already imported package needs a restart, which only the user can do.",
+        "pip install packages into the notebook's Python environment. Asks the user first, unless they allowed installs for this chat or switched Autopilot on. Takes pip specs such as 'pandas' or 'plotly>=5'. New packages import without a kernel restart; upgrading an already imported package needs a restart, which only the user can do.",
       inputSchema: z.object({
         packages: z
           .array(z.string().min(1).max(200))
           .min(1)
           .max(20)
           .describe('pip requirement specs, e.g. ["pandas", "plotly>=5"]'),
+        ...notebookIdInputs,
       }),
-      execute: async ({ packages }) => {
+      execute: async ({ packages, ...ids }) => {
         const startedAt = Date.now();
-        const notebookId = deps.notebookId();
+        const { notebookId } = deps.ids(ids);
         if (!notebookId) return fail(NO_NOTEBOOK, startedAt, NO_NOTEBOOK);
         try {
           const allowed = await deps.confirm({
             toolName: 'notebooks_packages_install',
             command: `pip install ${packages.join(' ')}`,
-            cwd: `notebook env: ${await notebookName()}`,
+            cwd: `notebook env: ${await notebookName(ids)}`,
           });
           if (!allowed) {
             return fail(

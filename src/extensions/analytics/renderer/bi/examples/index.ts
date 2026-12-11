@@ -18,11 +18,10 @@ export const EXAMPLE_PAGES: ExamplePage[] = [
   productAnalytics,
 ];
 
-export const EXAMPLE_ID_PREFIX = 'example:';
-
-export function isExamplePageId(pageId: string | null | undefined): boolean {
-  return Boolean(pageId && pageId.startsWith(EXAMPLE_ID_PREFIX));
-}
+export {
+  EXAMPLE_ID_PREFIX,
+  isExamplePageId,
+} from '../../../shared/examplePages';
 
 export function getExamplePage(
   pageId: string | null | undefined,

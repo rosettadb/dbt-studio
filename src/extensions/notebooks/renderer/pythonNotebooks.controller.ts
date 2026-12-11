@@ -82,7 +82,34 @@ export function usePythonRuntimeInstallEvents(
 /* Notebooks                                                             */
 /* ------------------------------------------------------------------ */
 
+// The lists that changed outside this window's own actions (the AI assistant
+// created a notebook). A list nobody shows at that moment is read again when
+// it is shown next, where its cached copy would still count as fresh.
+const changedLists = new Set<string>();
+const listChangeListeners = new Set<(connectionId: string) => void>();
+
+/** Called by the extension for every `pythonNotebooks:list:changed`. */
+export function notePythonNotebookListChanged(connectionId: string): void {
+  changedLists.add(connectionId);
+  listChangeListeners.forEach((listener) => listener(connectionId));
+}
+
 export function usePythonNotebooks(connectionId: string) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!connectionId) return undefined;
+    const refresh = (changed: string) => {
+      if (changed !== connectionId) return;
+      changedLists.delete(connectionId);
+      queryClient.invalidateQueries(pythonNotebooksKeys.list(connectionId));
+    };
+    if (changedLists.has(connectionId)) refresh(connectionId);
+    listChangeListeners.add(refresh);
+    return () => {
+      listChangeListeners.delete(refresh);
+    };
+  }, [connectionId, queryClient]);
+
   return useQuery<PythonNotebook[]>({
     queryKey: pythonNotebooksKeys.list(connectionId),
     queryFn: () => pythonNotebooksService.list(connectionId),

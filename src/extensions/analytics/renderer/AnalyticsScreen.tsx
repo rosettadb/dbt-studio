@@ -287,7 +287,7 @@ const AnalyticsScreen: React.FC = () => {
               {isChatOpen && !isNarrow && (
                 <ChatWindow
                   key={`analytics-${chatKey}`}
-                  screenKey="analytics"
+                  scope="analytics"
                   connectionId={connectionId ?? undefined}
                   pageId={activePageId ?? undefined}
                   projectId={projectId}
@@ -311,7 +311,7 @@ const AnalyticsScreen: React.FC = () => {
           >
             <ChatWindow
               key={`analytics-mobile-${chatKey}`}
-              screenKey="analytics"
+              scope="analytics"
               connectionId={connectionId ?? undefined}
               pageId={activePageId ?? undefined}
               projectId={projectId}

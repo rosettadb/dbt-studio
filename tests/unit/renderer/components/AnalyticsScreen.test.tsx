@@ -68,9 +68,9 @@ jest.mock('../../../../src/extensionApi/studio/context', () => ({
   }),
 }));
 jest.mock('../../../../src/extensionApi/studio/chat', () => ({
-  ChatWindow: ({ screenKey, connectionId, pageId, projectId }: any) => (
+  ChatWindow: ({ scope, connectionId, pageId, projectId }: any) => (
     <span>
-      assistant {screenKey} {String(connectionId)} {String(pageId)}{' '}
+      assistant {scope} {String(connectionId)} {String(pageId)}{' '}
       {String(projectId)}
     </span>
   ),

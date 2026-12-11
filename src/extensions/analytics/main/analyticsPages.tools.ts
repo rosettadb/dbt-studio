@@ -1,68 +1,59 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import AgentService from '../../../extensionApi/studioMain/agentService';
-import { AnalyticsAgentBridge } from './analyticsAgentBridge';
+import { TerminalConfirmGate } from '../../../extensionApi/studioMain/terminalConfirmGate';
+import {
+  askOpenAnalyticsPage,
+  notifyAnalyticsPagesChanged,
+} from './analyticsAgentBridge';
+import { getStoredPageRun, runStoredPage } from './analyticsPageRun';
 import { AnalyticsPagesService } from './analyticsPages.service';
 import { formatWarnings, validatePage } from '../shared/analyticsBi';
+import { isExamplePageId } from '../shared/examplePages';
+import type { AnalyticsPageResultsSummary } from '../shared/pageBridge';
 
-function getAnalyticsContextResult(conversationId: number):
-  | {
-      ok: true;
-      context: NonNullable<ReturnType<typeof AgentService.getAgentContext>>;
-    }
-  | { ok: false; error: string } {
-  const context = AgentService.getAgentContext(conversationId);
-  if (!context) {
-    return {
-      ok: false,
-      error: `No active context for conversation ${conversationId}`,
-    };
-  }
-  if (context.screenKey !== 'analytics') {
-    return {
-      ok: false,
-      error: `Analytics page tools require the Analytics screen (current: ${context.screenKey})`,
-    };
-  }
-  if (!context.connectionId) {
-    return {
-      ok: false,
-      error:
-        'Analytics page tools require an active connectionId. Select an Analytics page from a database connection and try again.',
-    };
-  }
-  if (!context.pageId) {
-    return {
-      ok: false,
-      error:
-        'Analytics page tools require an active pageId. Select an Analytics page and try again.',
-    };
-  }
-  return { ok: true, context };
+/** The connection and page a chat is attached to, when it is. */
+export interface AnalyticsToolDefaults {
+  connectionId?: string;
+  pageId?: string;
 }
 
-function resolveConnectionIdResult(
-  conversationId: number,
-  requestedConnectionId?: string,
-): { ok: true; connectionId: string } | { ok: false; error: string } {
-  const contextResult = getAnalyticsContextResult(conversationId);
-  if (!contextResult.ok) return contextResult;
+type Failure = { ok: false; error: string };
 
-  const activeConnectionId = contextResult.context.connectionId;
-  if (!activeConnectionId) {
-    return {
-      ok: false,
-      error: 'Analytics page tools require an active connectionId',
-    };
-  }
-  if (requestedConnectionId && requestedConnectionId !== activeConnectionId) {
-    return {
-      ok: false,
-      error: `Requested connectionId does not match the active Analytics connection (${activeConnectionId})`,
-    };
-  }
-  return { ok: true, connectionId: activeConnectionId };
-}
+const NO_CONNECTION: Failure = {
+  ok: false,
+  error:
+    'connectionId is required: this chat is not attached to a connection. Pass the connectionId of the Analytics pages (studio_connections_list lists the connections).',
+};
+const NO_PAGE: Failure = {
+  ok: false,
+  error:
+    'pageId is required: this chat is not attached to an Analytics page. Pass the pageId (analytics_pages_list lists the pages of a connection).',
+};
+// The example dashboards are part of the Analytics screen, not stored pages.
+const EXAMPLE_NOT_OPEN: Failure = {
+  ok: false,
+  error:
+    'This is a bundled example page. It is only available while it is open in Analytics.',
+};
+const EXAMPLE_READ_ONLY: Failure = {
+  ok: false,
+  error:
+    'Example pages are read-only. Ask the user to click "Duplicate to my pages" and open the copy first.',
+};
+
+const CONNECTION_ID_INPUT = z
+  .string()
+  .optional()
+  .describe(
+    'The connection of the page. Omit to use the connection this chat is attached to.',
+  );
+const PAGE_ID_INPUT = z
+  .string()
+  .optional()
+  .describe(
+    'The Analytics page. Omit to use the page this chat is attached to.',
+  );
 
 function extractSqlBlockNames(markdownContent: string): string[] {
   const names = new Set<string>();
@@ -86,35 +77,113 @@ function extractComponentNames(markdownContent: string): string[] {
   return [...names];
 }
 
-export function createStudioAnalyticsPagesTools(conversationId: number) {
+const NOT_RUN_YET: AnalyticsPageResultsSummary = {
+  statuses: {},
+  errors: {},
+  durations: {},
+  results: {},
+};
+
+/**
+ * The agent's tools for the Analytics pages. A page is named by its ids:
+ * the ones the tool is called with, else `defaults` (the page the chat was
+ * opened on), else the ones of the running chat. A page that is open in the
+ * window of the chat is worked on in its editor; any other page in the store.
+ */
+export function createStudioAnalyticsPagesTools(
+  conversationId: number,
+  defaults: AnalyticsToolDefaults = {},
+) {
+  const resolveConnectionId = (requested?: string): string | undefined =>
+    requested ||
+    defaults.connectionId ||
+    AgentService.getAgentContext(conversationId)?.connectionId ||
+    undefined;
+
+  const resolvePage = (requested: {
+    connectionId?: string;
+    pageId?: string;
+  }): { ok: true; connectionId: string; pageId: string } | Failure => {
+    const connectionId = resolveConnectionId(requested.connectionId);
+    if (!connectionId) return NO_CONNECTION;
+    const pageId =
+      requested.pageId ||
+      defaults.pageId ||
+      AgentService.getAgentContext(conversationId)?.pageId;
+    if (!pageId) return NO_PAGE;
+    return { ok: true, connectionId, pageId };
+  };
+
   return {
     analytics_active_page_read: tool({
       description:
-        'Read the live Monaco Markdown content for the active Analytics page. Use this for the currently open page, including unsaved editor changes. Does not require connectionId or pageId.',
-      inputSchema: z.object({}),
-      execute: async () => {
-        const contextResult = getAnalyticsContextResult(conversationId);
-        if (!contextResult.ok) return contextResult;
-        return AnalyticsAgentBridge.requestAnalyticsEditorRead(conversationId);
+        'Read the Markdown of an Analytics page: the live editor content, including unsaved changes, when the page is open in Analytics, otherwise the stored page. Omit connectionId and pageId to read the page this chat is attached to.',
+      inputSchema: z.object({
+        connectionId: CONNECTION_ID_INPUT,
+        pageId: PAGE_ID_INPUT,
+      }),
+      execute: async (input) => {
+        const page = resolvePage(input);
+        if (!page.ok) return page;
+        const { connectionId, pageId } = page;
+
+        const answer = await askOpenAnalyticsPage<{ markdownContent: string }>(
+          conversationId,
+          { connectionId, pageId },
+          'read',
+        );
+        if (answer.open) {
+          return {
+            success: true,
+            source: 'editor',
+            markdownContent: answer.data.markdownContent,
+          };
+        }
+        if (isExamplePageId(pageId)) return EXAMPLE_NOT_OPEN;
+        const stored = await AnalyticsPagesService.get(connectionId, pageId);
+        return {
+          success: true,
+          source: 'stored',
+          markdownContent: stored.markdownContent,
+        };
       },
     }),
 
     analytics_active_page_write: tool({
       description:
-        'Overwrite the live Monaco Markdown content for the active Analytics page. Use only after analytics_active_page_read.',
-      inputSchema: z.object({ markdownContent: z.string() }),
-      execute: async ({ markdownContent }) => {
-        const contextResult = getAnalyticsContextResult(conversationId);
-        if (!contextResult.ok) return contextResult;
-        const result = await AnalyticsAgentBridge.requestAnalyticsEditorUpdate(
+        'Overwrite the Markdown of an Analytics page: in the editor when the page is open in Analytics, otherwise the stored page. Use only after analytics_active_page_read. Omit connectionId and pageId to write the page this chat is attached to.',
+      inputSchema: z.object({
+        markdownContent: z.string(),
+        connectionId: CONNECTION_ID_INPUT,
+        pageId: PAGE_ID_INPUT,
+      }),
+      execute: async ({ markdownContent, ...ids }) => {
+        const page = resolvePage(ids);
+        if (!page.ok) return page;
+        const { connectionId, pageId } = page;
+
+        const answer = await askOpenAnalyticsPage<{ applied: boolean }>(
           conversationId,
-          markdownContent,
+          { connectionId, pageId },
+          'write',
+          { markdownContent },
         );
+        let source: 'editor' | 'stored' = 'editor';
+        if (!answer.open) {
+          if (isExamplePageId(pageId)) return EXAMPLE_READ_ONLY;
+          await AnalyticsPagesService.update(connectionId, pageId, {
+            markdownContent,
+          });
+          notifyAnalyticsPagesChanged(connectionId, pageId);
+          source = 'stored';
+        }
+        const result = { success: true, applied: true, source };
+
         // Report page problems so the agent can fix them on its next turn.
         const warnings = validatePage(markdownContent);
         if (warnings.length === 0) return result;
         return {
-          ...(result && typeof result === 'object' ? result : { result }),
+          ...result,
           pageWarnings: formatWarnings(warnings),
           hint: 'Fix these page warnings and write the page again.',
         };
@@ -123,43 +192,89 @@ export function createStudioAnalyticsPagesTools(conversationId: number) {
 
     analytics_active_page_run: tool({
       description:
-        'Run all SQL blocks in the active Analytics page UI and wait for the UI run request to complete.',
-      inputSchema: z.object({}),
-      execute: async () => {
-        const contextResult = getAnalyticsContextResult(conversationId);
-        if (!contextResult.ok) return contextResult;
-        return AnalyticsAgentBridge.requestAnalyticsEditorRun(conversationId);
+        'Run all SQL blocks of an Analytics page and wait for them to finish: in the Analytics UI when the page is open there, otherwise in the background on the stored page, with the default values of its inputs (a block that is not a plain read then asks the user first). Omit connectionId and pageId to run the page this chat is attached to.',
+      inputSchema: z.object({
+        connectionId: CONNECTION_ID_INPUT,
+        pageId: PAGE_ID_INPUT,
+      }),
+      execute: async (input) => {
+        const page = resolvePage(input);
+        if (!page.ok) return page;
+        const { connectionId, pageId } = page;
+
+        const answer = await askOpenAnalyticsPage(
+          conversationId,
+          { connectionId, pageId },
+          'run',
+        );
+        if (answer.open) return { success: true, source: 'editor' };
+        if (isExamplePageId(pageId)) return EXAMPLE_NOT_OPEN;
+        const stored = await AnalyticsPagesService.get(connectionId, pageId);
+        // The page is not on screen, so a block that is not a plain read
+        // asks the user before it runs.
+        const context = AgentService.getAgentContext(conversationId);
+        await runStoredPage(
+          connectionId,
+          pageId,
+          stored.markdownContent ?? '',
+          async (blockName, sql) =>
+            !!context &&
+            TerminalConfirmGate.request({
+              event: context.event,
+              conversationId,
+              toolName: 'analytics_active_page_run',
+              command: `⚠️ The block "${blockName}" of the Analytics page "${stored.title}" is not a plain read and may modify your database.\n\n${sql}`,
+              cwd: `connection:${connectionId}`,
+            }),
+        );
+        return { success: true, source: 'stored' };
       },
     }),
 
     analytics_active_page_get_results: tool({
       description:
-        'Read active Analytics preview/query statuses, errors, durations, row counts, columns, and compact row previews. Does not re-run queries.',
-      inputSchema: z.object({}),
-      execute: async () => {
-        const contextResult = getAnalyticsContextResult(conversationId);
-        if (!contextResult.ok) return contextResult;
-        return AnalyticsAgentBridge.requestAnalyticsEditorResults(
+        'Read the query statuses, errors, durations, row counts, columns, and compact row previews of an Analytics page: what its preview shows when the page is open in Analytics, otherwise the outcome of the last analytics_active_page_run of the stored page. Does not re-run queries. Omit connectionId and pageId to read the page this chat is attached to.',
+      inputSchema: z.object({
+        connectionId: CONNECTION_ID_INPUT,
+        pageId: PAGE_ID_INPUT,
+      }),
+      execute: async (input) => {
+        const page = resolvePage(input);
+        if (!page.ok) return page;
+        const { connectionId, pageId } = page;
+
+        const answer = await askOpenAnalyticsPage<AnalyticsPageResultsSummary>(
           conversationId,
+          { connectionId, pageId },
+          'results',
         );
+        if (answer.open) {
+          return { success: true, source: 'editor', ...answer.data };
+        }
+        if (isExamplePageId(pageId)) return EXAMPLE_NOT_OPEN;
+        const lastRun = getStoredPageRun(connectionId, pageId);
+        if (!lastRun) {
+          return {
+            success: true,
+            source: 'stored',
+            ...NOT_RUN_YET,
+            note: 'The queries of this page have not been run yet. Run them with analytics_active_page_run.',
+          };
+        }
+        return { success: true, source: 'stored', ...lastRun };
       },
     }),
 
     analytics_pages_list: tool({
       description:
-        'List stored Analytics pages for the active database connection. Returns metadata and detected SQL/component names, not full markdown.',
+        'List the stored Analytics pages of a database connection. Returns metadata and detected SQL/component names, not full markdown. Omit connectionId to list the pages of the connection this chat is attached to.',
       inputSchema: z.object({
-        connectionId: z.string().optional(),
+        connectionId: CONNECTION_ID_INPUT,
       }),
-      execute: async ({ connectionId }) => {
-        const connectionResult = resolveConnectionIdResult(
-          conversationId,
-          connectionId,
-        );
-        if (!connectionResult.ok) return connectionResult;
-        const pages = await AnalyticsPagesService.list(
-          connectionResult.connectionId,
-        );
+      execute: async ({ connectionId: requested }) => {
+        const connectionId = resolveConnectionId(requested);
+        if (!connectionId) return NO_CONNECTION;
+        const pages = await AnalyticsPagesService.list(connectionId);
         return pages.map((page) => ({
           id: page.id,
           title: page.title,
@@ -175,32 +290,34 @@ export function createStudioAnalyticsPagesTools(conversationId: number) {
 
     analytics_page_db_read: tool({
       description:
-        'Read a stored Analytics page by pageId for the active connection. Use for non-active pages as reference context. For the active page, prefer analytics_active_page_read.',
+        'Read a stored Analytics page by pageId. Use for pages that are not open, as reference context. For a page that is open in Analytics, use analytics_active_page_read, which reads its live content.',
       inputSchema: z.object({
         pageId: z.string(),
-        connectionId: z.string().optional(),
+        connectionId: CONNECTION_ID_INPUT,
       }),
-      execute: async ({ pageId, connectionId }) => {
-        const contextResult = getAnalyticsContextResult(conversationId);
-        if (!contextResult.ok) return contextResult;
-        const connectionResult = resolveConnectionIdResult(
-          conversationId,
-          connectionId,
-        );
-        if (!connectionResult.ok) return connectionResult;
+      execute: async ({ pageId, connectionId: requested }) => {
+        const connectionId = resolveConnectionId(requested);
+        if (!connectionId) return NO_CONNECTION;
 
-        if (pageId === contextResult.context.pageId) {
+        // The stored copy of an open page lags behind its editor. When the
+        // window cannot be asked, the stored copy is all there is.
+        const open = await askOpenAnalyticsPage(
+          conversationId,
+          { connectionId, pageId },
+          'read',
+        ).then(
+          (answer) => answer.open,
+          () => false,
+        );
+        if (open) {
           return {
             warning:
-              'Requested pageId is the active page. Use analytics_active_page_read for live Monaco content, including unsaved changes.',
+              'Requested pageId is open in Analytics. Use analytics_active_page_read for live Monaco content, including unsaved changes.',
             activePage: true,
           };
         }
 
-        const page = await AnalyticsPagesService.get(
-          connectionResult.connectionId,
-          pageId,
-        );
+        const page = await AnalyticsPagesService.get(connectionId, pageId);
         return {
           id: page.id,
           title: page.title,

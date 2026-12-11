@@ -1,12 +1,13 @@
 import { MCPClientManager } from './mcpClientManager';
 
 /**
- * Builds a merged AI SDK toolset from one or more connected MCP servers.
- * Skips servers that are not currently connected (no error thrown).
+ * The AI SDK tools of the connected MCP servers, by server. Skips servers
+ * that are not currently connected, and those whose tools cannot be listed
+ * (no error thrown).
  */
-export async function buildMCPToolset(
+export async function buildMCPToolsetsByServer(
   serverIds?: string[],
-): Promise<Record<string, any>> {
+): Promise<Record<string, Record<string, any>>> {
   const connectedIds = serverIds
     ? serverIds.filter((id) => MCPClientManager.isConnected(id))
     : MCPClientManager.listConnected();
@@ -15,10 +16,10 @@ export async function buildMCPToolset(
     connectedIds.map((id) => MCPClientManager.getTools(id)),
   );
 
-  const merged: Record<string, any> = {};
+  const byServer: Record<string, Record<string, any>> = {};
   toolsets.forEach((result, i) => {
     if (result.status === 'fulfilled') {
-      Object.assign(merged, result.value);
+      byServer[connectedIds[i]] = result.value;
     } else {
       // eslint-disable-next-line no-console
       console.warn(
@@ -28,5 +29,20 @@ export async function buildMCPToolset(
     }
   });
 
-  return merged;
+  return byServer;
+}
+
+/** The tools of several servers as one set; a later server's name wins. */
+export const mergeMCPToolsets = (
+  byServer: Record<string, Record<string, any>>,
+): Record<string, any> => Object.assign({}, ...Object.values(byServer));
+
+/**
+ * Builds a merged AI SDK toolset from one or more connected MCP servers.
+ * Skips servers that are not currently connected (no error thrown).
+ */
+export async function buildMCPToolset(
+  serverIds?: string[],
+): Promise<Record<string, any>> {
+  return mergeMCPToolsets(await buildMCPToolsetsByServer(serverIds));
 }

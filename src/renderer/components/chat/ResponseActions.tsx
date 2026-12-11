@@ -2,6 +2,12 @@ import React from 'react';
 import { Box, Tooltip, IconButton, Typography } from '@mui/material';
 import { ContentCopy, DeleteOutline, Check } from '@mui/icons-material';
 import { FeedbackButtons } from './FeedbackButtons';
+import { formatRunDuration } from './RunDuration';
+import {
+  useChatContext,
+  useChatMessageActions,
+  visibleIn,
+} from './contributions';
 
 interface TokenUsage {
   promptTokens: number;
@@ -17,6 +23,8 @@ interface ResponseActionsProps {
   onDelete?: () => void;
   tokenUsage?: TokenUsage | null;
   showTokenCount?: boolean;
+  /** How long the run behind the answer took; shown as "Worked for ...". */
+  runDurationMs?: number;
 }
 
 export const ResponseActions: React.FC<ResponseActionsProps> = ({
@@ -27,8 +35,11 @@ export const ResponseActions: React.FC<ResponseActionsProps> = ({
   onDelete,
   tokenUsage,
   showTokenCount,
+  runDurationMs,
 }) => {
   const [copied, setCopied] = React.useState(false);
+  const chatContext = useChatContext();
+  const messageActions = useChatMessageActions();
 
   const handleCopy = () => {
     navigator.clipboard.writeText(content);
@@ -37,6 +48,15 @@ export const ResponseActions: React.FC<ResponseActionsProps> = ({
   };
 
   if (isStreaming) return null;
+
+  const workedFor =
+    typeof runDurationMs === 'number'
+      ? `Worked for ${formatRunDuration(runDurationMs)}`
+      : '';
+  const tokenText =
+    showTokenCount && tokenUsage
+      ? `${tokenUsage.totalTokens} tokens (${tokenUsage.promptTokens} in / ${tokenUsage.completionTokens} out)`
+      : '';
 
   return (
     <Box
@@ -51,14 +71,16 @@ export const ResponseActions: React.FC<ResponseActionsProps> = ({
         '&:hover': { opacity: 1 },
       }}
     >
-      {/* Token usage — left side, on all assistant messages when available */}
-      {role === 'assistant' && showTokenCount && tokenUsage ? (
+      {/* Left side, on assistant messages: how long the run took, and the
+          token usage when it is switched on and known */}
+      {role === 'assistant' && (workedFor || tokenText) ? (
         <Typography
           variant="caption"
           sx={{ fontSize: '11px', color: 'text.disabled' }}
         >
-          {tokenUsage.totalTokens} tokens ({tokenUsage.promptTokens} in /{' '}
-          {tokenUsage.completionTokens} out)
+          {workedFor}
+          {workedFor && tokenText ? ' · ' : ''}
+          {tokenText}
         </Typography>
       ) : (
         <Box />
@@ -80,6 +102,17 @@ export const ResponseActions: React.FC<ResponseActionsProps> = ({
           </IconButton>
         </Tooltip>
         <FeedbackButtons messageId={messageId} />
+        {/* What Studio and extensions add under an assistant message */}
+        {role === 'assistant' &&
+          visibleIn(messageActions, chatContext).map((action) => (
+            <action.Component
+              key={action.id}
+              // eslint-disable-next-line react/jsx-props-no-spreading
+              {...chatContext}
+              messageId={messageId}
+              content={content}
+            />
+          ))}
         {onDelete && (
           <Tooltip title="Delete">
             <IconButton

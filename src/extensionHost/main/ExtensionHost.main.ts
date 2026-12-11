@@ -40,12 +40,19 @@ import {
 } from '../../connections/core/connectorRegistry.main';
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
 import { ConnectionDbt } from '../../connections/core/ConnectionDbt.main';
+import { registerAiToolset } from '../../main/services/ai/agents/aiToolsets';
+import { registerAiProvider } from '../../main/services/ai/providers/aiProviders';
 import { registerScreenAgent } from '../../main/services/ai/agents/screenAgents';
 import { registerProjectToolset } from '../../main/services/ai/agents/projectToolsets';
 import { registerProjectAgentProfile } from '../../main/services/ai/agents/projectAgentProfiles';
 import { onWillDeleteConnection } from '../../main/services/connectionEvents';
 import { registerFactoryResetTargets } from '../../main/services/factoryResetTargets';
 import { registerMcpServerCommand } from '../../main/services/ai/mcp/mcpServerCommands';
+import { registerMcpServer } from '../../main/services/ai/mcp/mcpServerRegistry';
+import { MCPConfigService } from '../../main/services/ai/mcp/mcpConfig.service';
+import { registerAiSkill } from '../../main/services/ai/skills/skillsRegistry';
+import { registerAiCommand } from '../../main/services/ai/commands/aiCommands';
+import { registerAiAttachmentHandler } from '../../main/services/ai/attachments/attachmentHandlers';
 import { registerSelectedFileEnhancer } from '../../main/services/selectedFileEnhancers';
 import { registerProjectTypeMain } from '../../main/services/projectTypeMains';
 import { registerProjectType } from '../../shared/projectTypes';
@@ -99,6 +106,7 @@ interface Entry {
 }
 
 interface PendingBridgeRequest {
+  extensionId: string;
   resolve: (value: any) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -385,6 +393,19 @@ export class ExtensionHostMain {
     return resolved;
   }
 
+  /**
+   * Fails every `bridge.request` that still waits for a window: the ones of
+   * one extension (it was switched off), or all of them (factory reset).
+   */
+  failPendingBridgeRequests(error: Error, extensionId?: string): void {
+    Array.from(this.pendingBridge.entries()).forEach(([requestId, pending]) => {
+      if (extensionId && pending.extensionId !== extensionId) return;
+      this.pendingBridge.delete(requestId);
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    });
+  }
+
   /** The UI answered a `bridge.request`. */
   resolveBridgeResponse(response: ExtensionBridgeResponse): void {
     const pending = this.pendingBridge.get(response.requestId);
@@ -585,6 +606,11 @@ export class ExtensionHostMain {
       // eslint-disable-next-line no-console
       console.error(`[extensions] ${description.id} clean-up failed:`, error),
     );
+    // Nothing of it is left to take the answer of a window.
+    this.failPendingBridgeRequests(
+      new Error(`The extension ${description.id} was switched off`),
+      description.id,
+    );
     entry.module = undefined;
     entry.exports = undefined;
     description.state = idleStateOf(entry);
@@ -638,19 +664,48 @@ export class ExtensionHostMain {
           );
         },
       },
-      agents: {
-        add: (screenKey, factory, options) =>
-          track(toDisposable(registerScreenAgent(screenKey, factory, options))),
-        addFileContextEnhancer: (enhancer) =>
-          track(toDisposable(registerSelectedFileEnhancer(enhancer))),
-      },
-      projectAgent: {
-        addTools: (toolset) =>
-          track(toDisposable(registerProjectToolset(toolset))),
-        setProfile: (projectType, profile) =>
-          track(
-            toDisposable(registerProjectAgentProfile(projectType, profile)),
-          ),
+      ai: {
+        providers: {
+          add: (definition) =>
+            track(toDisposable(registerAiProvider(definition))),
+        },
+        agents: {
+          add: (scope, factory, options) =>
+            track(toDisposable(registerScreenAgent(scope, factory, options))),
+          addFileContextEnhancer: (enhancer) =>
+            track(toDisposable(registerSelectedFileEnhancer(enhancer))),
+        },
+        tools: {
+          add: (toolset) => track(toDisposable(registerAiToolset(toolset))),
+        },
+        projectAgent: {
+          addTools: (toolset) =>
+            track(toDisposable(registerProjectToolset(toolset))),
+          setProfile: (projectType, profile) =>
+            track(
+              toDisposable(registerProjectAgentProfile(projectType, profile)),
+            ),
+        },
+        skills: {
+          add: (skill) => track(toDisposable(registerAiSkill(skill))),
+        },
+        commands: {
+          add: (command) => track(toDisposable(registerAiCommand(command))),
+        },
+        attachments: {
+          add: (handler) =>
+            track(toDisposable(registerAiAttachmentHandler(handler))),
+        },
+        mcp: {
+          addServer: (serverId, server) => {
+            if (MCPConfigService.isBuiltIn(serverId)) {
+              throw new Error(`There already is an MCP server "${serverId}"`);
+            }
+            return track(toDisposable(registerMcpServer(serverId, server)));
+          },
+          setServerCommand: (serverId, resolve) =>
+            track(toDisposable(registerMcpServerCommand(serverId, resolve))),
+        },
       },
       connections: {
         onWillDelete: (listener) =>
@@ -698,10 +753,6 @@ export class ExtensionHostMain {
             throw error;
           }
         },
-      },
-      mcp: {
-        setServerCommand: (serverId, resolve) =>
-          track(toDisposable(registerMcpServerCommand(serverId, resolve))),
       },
       factoryReset: {
         addTargets: (provider) =>
@@ -757,7 +808,12 @@ export class ExtensionHostMain {
           ),
         );
       }, options.timeoutMs ?? DEFAULT_BRIDGE_TIMEOUT_MS);
-      this.pendingBridge.set(requestId, { resolve, reject, timer });
+      this.pendingBridge.set(requestId, {
+        extensionId,
+        resolve,
+        reject,
+        timer,
+      });
       targets.forEach((webContents) =>
         webContents.send(BRIDGE_REQUEST_CHANNEL, request),
       );

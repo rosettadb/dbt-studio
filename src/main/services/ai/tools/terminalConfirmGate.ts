@@ -4,11 +4,19 @@ import type { IpcMainInvokeEvent, WebContents } from 'electron';
 interface PendingConfirm {
   resolve: (allow: boolean) => void;
   conversationId: number;
-  allowScope?: string;
+  allowScope: string;
 }
 
 const grantKey = (conversationId: number, scope: string) =>
   `${conversationId}:${scope}`;
+
+/**
+ * What "Allow for this chat" covers for a request that names no scope of
+ * its own: the same tool on the same target (a connection, a project, a
+ * notebook) for the rest of the chat.
+ */
+export const defaultAllowScope = (toolName: string, cwd: string): string =>
+  `${toolName}:${cwd}`;
 
 export class TerminalConfirmGate {
   // Map from requestId → { resolve, conversationId, allowScope }
@@ -21,9 +29,19 @@ export class TerminalConfirmGate {
   private static grants = new Set<string>();
 
   /**
-   * Ask the user to allow a command. With `allowScope`, the banner also offers
-   * "Allow for this chat"; once granted, later requests with the same scope in
-   * the same conversation resolve `true` without a prompt.
+   * The conversations with Autopilot on: nothing they request is asked
+   * about. Whoever starts a run says whether it is on (the choice itself is
+   * saved with the conversation).
+   */
+  private static autopilot = new Set<number>();
+
+  /**
+   * Ask the user to allow a command. The banner offers Deny, Allow (once)
+   * and "Allow for this chat"; once that is granted, later requests with the
+   * same scope in the same conversation resolve `true` without a prompt.
+   * `allowScope` says what such a grant covers; without it, it is the same
+   * tool on the same `cwd`. With Autopilot on in the conversation nothing is
+   * asked: the request resolves `true` right away.
    */
   static async request(opts: {
     event: IpcMainInvokeEvent | WebContents;
@@ -33,10 +51,10 @@ export class TerminalConfirmGate {
     cwd: string;
     allowScope?: string;
   }): Promise<boolean> {
-    if (
-      opts.allowScope &&
-      this.grants.has(grantKey(opts.conversationId, opts.allowScope))
-    ) {
+    if (this.autopilot.has(opts.conversationId)) return true;
+    const allowScope =
+      opts.allowScope || defaultAllowScope(opts.toolName, opts.cwd);
+    if (this.grants.has(grantKey(opts.conversationId, allowScope))) {
       return true;
     }
     const requestId = uuidv4();
@@ -44,7 +62,7 @@ export class TerminalConfirmGate {
       this.pending.set(requestId, {
         resolve,
         conversationId: opts.conversationId,
-        allowScope: opts.allowScope,
+        allowScope,
       });
       const sender = 'sender' in opts.event ? opts.event.sender : opts.event;
       sender.send('agent:terminal-confirm', {
@@ -53,20 +71,20 @@ export class TerminalConfirmGate {
         toolName: opts.toolName,
         command: opts.command,
         cwd: opts.cwd,
-        ...(opts.allowScope ? { allowScope: opts.allowScope } : {}),
+        allowScope,
       });
     });
   }
 
   /**
    * Answer a pending request. `remember` records an "Allow for this chat"
-   * grant, only for requests that offered a scope; requests with the same
-   * scope already waiting in that conversation are allowed too.
+   * grant; requests with the same scope already waiting in that
+   * conversation are allowed too.
    */
   static resolve(requestId: string, allow: boolean, remember = false): void {
     const entry = this.pending.get(requestId);
     if (entry) {
-      if (allow && remember && entry.allowScope) {
+      if (allow && remember) {
         this.grants.add(grantKey(entry.conversationId, entry.allowScope));
         Array.from(this.pending.entries()).forEach(([id, other]) => {
           if (
@@ -82,6 +100,28 @@ export class TerminalConfirmGate {
       entry.resolve(allow);
       this.pending.delete(requestId);
     }
+  }
+
+  /**
+   * Switches Autopilot of a conversation on or off. Switching it on allows
+   * everything that is waiting for an answer in that conversation.
+   */
+  static setAutopilot(conversationId: number, enabled: boolean): void {
+    if (!enabled) {
+      this.autopilot.delete(conversationId);
+      return;
+    }
+    this.autopilot.add(conversationId);
+    Array.from(this.pending.entries()).forEach(([requestId, entry]) => {
+      if (entry.conversationId === conversationId) {
+        this.pending.delete(requestId);
+        entry.resolve(true);
+      }
+    });
+  }
+
+  static isAutopilot(conversationId: number): boolean {
+    return this.autopilot.has(conversationId);
   }
 
   /** Drop the grants of one conversation, or all of them. */
@@ -117,5 +157,6 @@ export class TerminalConfirmGate {
     this.pending.forEach((entry) => entry.resolve(false));
     this.pending.clear();
     this.grants.clear();
+    this.autopilot.clear();
   }
 }

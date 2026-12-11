@@ -9,6 +9,7 @@ import {
   settingsPages,
   slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import { chatToolCallRenderers } from '../../../src/renderer/components/chat/contributions/registry';
 import { listFileViews } from '../../../src/renderer/components/fileViews/registry';
 import { listTerminalPanels } from '../../../src/renderer/components/terminal/panels/registry';
 import { runCommand } from '../../../src/renderer/components/commandPalette/commands';
@@ -46,6 +47,10 @@ const contributed = () => ({
   projectOverlays: ids(slotRegistry(STUDIO_SLOTS.projectOverlays).list()),
   homeOverlays: ids(slotRegistry(STUDIO_SLOTS.homeOverlays).list()),
   card: dashboardCards.list().find((card) => card.id === 'pipeline')?.order,
+  // How the chat shows the calls of the pipeline tools
+  toolCalls: ids(chatToolCallRenderers.list()).filter((id) =>
+    id.startsWith('pipeline.'),
+  ),
 });
 
 const description = (state: 'active' | 'disabled') => {
@@ -86,6 +91,7 @@ describe('Pipelines extension', () => {
       homeOverlays: ['pipeline.project-choice'],
       // Between Object Explorer (600) and ETL (800)
       card: 700,
+      toolCalls: ['pipeline.read', 'pipeline.write'],
     });
     expect(host.getSnapshot()).toMatchObject([{ uiActive: true }]);
 
@@ -116,6 +122,7 @@ describe('Pipelines extension', () => {
       projectOverlays: [],
       homeOverlays: [],
       card: undefined,
+      toolCalls: [],
     });
     expect(runCommand('pipeline.create')).toBe(false);
     expect(pipelineRunStore.getState().isCreateOpen).toBe(false);

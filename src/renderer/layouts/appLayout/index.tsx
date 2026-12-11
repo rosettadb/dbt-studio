@@ -4,8 +4,6 @@ import { Sidebar, StatusBar, Menu } from '../../components';
 import { Content, Main, Root, ContentColumn } from './styles';
 import { useAppLayoutContext } from './context';
 
-export { AppShell } from './AppShell';
-
 type Props = {
   children: React.ReactNode;
   sidebarContent?: React.ReactNode;

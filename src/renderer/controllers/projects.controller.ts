@@ -1,3 +1,4 @@
+import React from 'react';
 import {
   useMutation,
   UseMutationOptions,
@@ -37,6 +38,23 @@ export const useGetSelectedProject = (
     },
     ...customOptions,
   });
+};
+
+/**
+ * Reads the projects and the selected one again when the main process
+ * says they changed (the assistant created or selected a project), the
+ * way `useSelectProject` does after the window selected one.
+ */
+export const useRefreshOnProjectsChanged = (): void => {
+  const queryClient = useQueryClient();
+  React.useEffect(
+    () =>
+      projectsServices.onProjectsChanged(() => {
+        queryClient.invalidateQueries([QUERY_KEYS.GET_SELECTED_PROJECT]);
+        queryClient.invalidateQueries([QUERY_KEYS.GET_PROJECTS]);
+      }),
+    [queryClient],
+  );
 };
 
 export const useSelectProject = (

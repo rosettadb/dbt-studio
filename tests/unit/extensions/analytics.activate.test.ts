@@ -8,12 +8,17 @@ import {
   screens,
   workspaceTabRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import { chatScopes } from '../../../src/renderer/components/chat/contributions/registry';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { analyticsManifest } from '../../../src/extensions/analytics/manifest.shared';
 import { analyticsRenderer } from '../../../src/extensions/analytics/renderer';
 import { analyticsMain } from '../../../src/extensions/analytics/main';
+import { registerAnalyticsEditorBridge } from '../../../src/extensions/analytics/renderer/analyticsEditorBridge.service';
+import { clearStoredPageRuns } from '../../../src/extensions/analytics/main/analyticsPageRun';
+import AgentService from '../../../src/main/services/agent.service';
 import { createAnalyticsAgent } from '../../../src/extensions/analytics/main/analyticsAgent';
 import { getScreenAgent } from '../../../src/main/services/ai/agents/screenAgents';
+import { listAiToolsets } from '../../../src/main/services/ai/agents/aiToolsets';
 
 // ESM-only packages somewhere below the Analytics components; not under test.
 jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
@@ -50,6 +55,12 @@ jest.mock(
     AnalyticsPagesService: {},
   }),
 );
+// Running the queries of a stored page has its own tests.
+jest.mock('../../../src/extensions/analytics/main/analyticsPageRun', () => ({
+  runStoredPage: jest.fn(),
+  getStoredPageRun: jest.fn(),
+  clearStoredPageRuns: jest.fn(),
+}));
 // The static site export has its own tests; here only its channels matter.
 jest.mock('../../../src/extensions/analytics/main/staticSite.service', () => ({
   StaticSiteService: {},
@@ -103,6 +114,29 @@ describe('Analytics extension', () => {
       order: 400,
     });
 
+    // How its assistant presents itself: it works on an open page of a
+    // picked connection, under Studio's own empty-chat text.
+    const chat = { scope: 'analytics', toolMode: 'agent', isStreaming: false };
+    const scope = chatScopes.get('analytics');
+    expect(scope?.badge).toMatchObject({ label: 'ANALYTICS' });
+    expect(scope?.badge?.tooltip({ ...chat } as never)).toBe(
+      'Analytics — page + connection tools (no dbt project linked)',
+    );
+    expect(scope?.emptyState).toBeUndefined();
+    expect(scope?.disabledReason?.({ ...chat } as never)).toBe(
+      'Select a connection to start AI Agent',
+    );
+    expect(
+      scope?.disabledReason?.({ ...chat, connectionId: 'c1' } as never),
+    ).toBe('Select an analytics page to start AI Agent');
+    expect(
+      scope?.disabledReason?.({
+        ...chat,
+        connectionId: 'c1',
+        pageId: 'p1',
+      } as never),
+    ).toBeNull();
+
     // Its own code reaches the main process through `api.ipc`, bound when
     // the extension is activated.
     const invoke = jest
@@ -117,6 +151,70 @@ describe('Analytics extension', () => {
     expect(navigationItems.get('analytics')).toBeUndefined();
     expect(screens.get('analytics')).toBeUndefined();
     expect(dashboardCards.get('analytics')).toBeUndefined();
+    expect(chatScopes.get('analytics')).toBeUndefined();
+  });
+
+  it('answers the agent about the Analytics pages that are open in the window', async () => {
+    const ipcRenderer = window.electron.ipcRenderer as unknown as {
+      on: jest.Mock;
+      invoke: jest.Mock;
+    };
+    ipcRenderer.on.mockClear();
+    ipcRenderer.invoke.mockReset();
+    ipcRenderer.invoke.mockResolvedValue([description('active')]);
+    const host = new ExtensionHostRenderer();
+    host.registerBuiltin(analyticsManifest, analyticsRenderer);
+    await host.start();
+    // What the main half asks over `api.bridge` arrives here.
+    const onBridgeRequest = ipcRenderer.on.mock.calls.find(
+      ([channel]) => channel === 'extensions:bridge:request',
+    )[1];
+    const ask = async (requestId: string, pageId: string) => {
+      ipcRenderer.invoke.mockClear();
+      await onBridgeRequest({
+        requestId,
+        extensionId: 'rosetta.analytics',
+        operation: 'page',
+        payload: { connectionId: 'c1', pageId, op: 'read' },
+      });
+      await Promise.resolve();
+      return ipcRenderer.invoke.mock.calls;
+    };
+
+    // No page is open: it says so at once, so the agent's tools work on the
+    // stored page instead of waiting.
+    expect(await ask('r1', 'p1')).toEqual([
+      [
+        'extensions:bridge:response',
+        { requestId: 'r1', success: true, data: { open: false } },
+      ],
+    ]);
+
+    // The editor of a page that is open answers for that page.
+    const unregister = registerAnalyticsEditorBridge(
+      { connectionId: 'c1', pageId: 'p1' },
+      {
+        getContent: () => '# Live',
+        setContent: jest.fn(),
+        runQueries: jest.fn(),
+        getResults: jest.fn(),
+      },
+    );
+    expect(await ask('r2', 'p1')).toEqual([
+      [
+        'extensions:bridge:response',
+        {
+          requestId: 'r2',
+          success: true,
+          data: { open: true, data: { markdownContent: '# Live' } },
+        },
+      ],
+    ]);
+    unregister();
+
+    // Switched off, the window has nothing to answer with.
+    await host.apply([description('disabled')]);
+    expect(await ask('r3', 'p1')).toEqual([]);
   });
 
   it('opens the Analytics screen from the Home card', async () => {
@@ -162,11 +260,7 @@ describe('Analytics extension', () => {
       'analytics:static-site:get-default-path',
       'analytics:static-site:folder-exists',
       'analytics:static-site:delete-build',
-      // What the Analytics editor answers the agent with
-      'agent:analytics:read-response',
-      'agent:analytics:update-response',
-      'agent:analytics:run-response',
-      'agent:analytics:query-results-response',
+      // Nothing for the agent: it reaches an open page through `api.bridge`
     ]);
 
     // The AI agent of the Analytics screen
@@ -195,7 +289,33 @@ describe('Analytics extension', () => {
       toolMode: 'agent',
     });
 
+    // Its tools for the Analytics pages, which any agent of Studio can be
+    // given.
+    const [toolset] = listAiToolsets();
+    expect(toolset.id).toBe('analytics.pages');
+    expect(
+      toolset.tools.filter((info) => info.readOnly).map((info) => info.name),
+    ).toEqual([
+      'analytics_active_page_read',
+      'analytics_active_page_get_results',
+      'analytics_pages_list',
+      'analytics_page_db_read',
+    ]);
+    // Every tool it names is one it builds, and the other way round.
+    expect(
+      Object.keys(await toolset.createTools({ conversationId: 3 })).sort(),
+    ).toEqual(toolset.tools.map((info) => info.name).sort());
+
+    // What it ran on stored pages for the agent is forgotten on a factory
+    // reset, and when the extension is switched off.
+    expect(AgentService.onFactoryReset).toHaveBeenCalledWith(
+      clearStoredPageRuns,
+    );
+    expect(clearStoredPageRuns).not.toHaveBeenCalled();
+
     await host.deactivateAll();
+    expect(clearStoredPageRuns).toHaveBeenCalledTimes(1);
     expect(getScreenAgent('analytics')).toBeUndefined();
+    expect(listAiToolsets()).toEqual([]);
   });
 });

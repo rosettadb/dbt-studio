@@ -6,12 +6,22 @@ import {
   parseFrontmatter,
 } from '../services/ai/skills/skillsDiscovery';
 import { ensureSkillsDirectory } from '../services/ai/skills/skillsStorage';
+import { listRegisteredSkills } from '../services/ai/skills/skillsRegistry';
 
 export function registerSkillsHandlers() {
   // Return the list of skills to populate the UI (names and descriptions)
   ipcMain.handle('skills:list', async () => {
     return discoverSkills();
   });
+
+  // The skills extensions added, for the read-only list under the user's
+  ipcMain.handle('skills:list-extension', async () =>
+    listRegisteredSkills().map(({ name, description, scopes }) => ({
+      name,
+      description,
+      ...(scopes ? { scopes: [...scopes] } : {}),
+    })),
+  );
 
   // Let the frontend know where the directory is (e.g. for "Open in Finder" buttons)
   ipcMain.handle('skills:get-directory', async () => {

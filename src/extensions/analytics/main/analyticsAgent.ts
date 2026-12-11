@@ -1,11 +1,11 @@
-import { ToolLoopAgent, stepCountIs, tool } from 'ai';
-import { z } from 'zod';
+import { ToolLoopAgent, stepCountIs } from 'ai';
 import type { BaseAgentConfig } from '../../../extensionApi/studioMain/agentBase';
 import { createStudioConnectionsTools } from '../../../extensionApi/studioMain/connectionsTools';
 import { createStudioDuckLakeTools } from '../../../extensionApi/studioMain/duckLakeTools';
 import { agentHintFor } from '../../../extensionApi/studioMain/connectionsRegistry';
 import { isDuckLakeConnection } from '../../../extensionApi/studioMain/ducklakeShared';
-import { createStudioAnalyticsPagesTools } from './analyticsPages.tools';
+import { readOnlyToolNames } from '../../../extensionApi/studioMain/aiToolsets';
+import { analyticsPagesToolset } from './analyticsToolset';
 import {
   createStudioSqlTools,
   createSqlResultInspectorTools,
@@ -175,7 +175,11 @@ ${mcpToolsList}`;
       ? createStudioDuckLakeTools(options.conversationId)
       : createStudioSqlTools(options.conversationId)),
     ...createSqlResultInspectorTools(options.conversationId),
-    ...createStudioAnalyticsPagesTools(options.conversationId),
+    ...(await analyticsPagesToolset.createTools({
+      conversationId: options.conversationId,
+      connectionId: options.connectionId,
+      pageId: options.pageId,
+    })),
   };
 
   const READ_ONLY_TOOLS = [
@@ -184,10 +188,7 @@ ${mcpToolsList}`;
     'studio_connections_list',
     'studio_sql_get_query_results',
     'studio_sql_get_agent_run_result',
-    'analytics_active_page_read',
-    'analytics_active_page_get_results',
-    'analytics_pages_list',
-    'analytics_page_db_read',
+    ...readOnlyToolNames(analyticsPagesToolset),
     'readDbtModel',
     'listDbtModels',
     'getDbtLogs',
@@ -205,16 +206,6 @@ ${mcpToolsList}`;
       }
     : {};
 
-  const makeAskModeStub = (toolName: string): any => {
-    return tool({
-      description: `[ASK MODE] ${toolName} is not available. Inform the user to switch to Code mode.`,
-      inputSchema: z.object({}),
-      execute: async () => ({
-        error: `"${toolName}" is not available in Ask mode. To modify analytics pages or execute queries, please switch to Code mode using the mode selector at the bottom of the chat.`,
-      }),
-    } as any);
-  };
-
   const baseTools: Record<string, any> = {};
 
   // Combine native UI tools and project filesystem tools
@@ -230,17 +221,19 @@ ${mcpToolsList}`;
       isEnabledInRegistry &&
       ((isUI && enabledTools?.[name] !== false) || isAllowedProjectTool)
     ) {
-      if (isAskMode && !READ_ONLY_TOOLS.includes(name)) {
-        baseTools[name] = makeAskModeStub(name);
-      } else {
-        baseTools[name] = toolDef as any;
-      }
+      baseTools[name] = toolDef as any;
     }
   });
 
   // Analytics agent needs enough steps for read → schema/query → write → run → inspect/fix.
   const maxSteps = Math.max(base.maxSteps, 6);
-  const runtime = composeAgentRuntime(base, systemInstructions, baseTools);
+  // In Ask mode the tools that are not read-only are given as a stub that
+  // tells the model to ask for Code mode.
+  const runtime = composeAgentRuntime(base, systemInstructions, baseTools, {
+    toolMode: options.toolMode,
+    readOnlyTools: READ_ONLY_TOOLS,
+    codeModeFor: 'modify analytics pages or execute queries',
+  });
 
   return new ToolLoopAgent({
     model: base.model as any,

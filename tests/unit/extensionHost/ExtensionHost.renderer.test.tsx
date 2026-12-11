@@ -7,6 +7,18 @@ import {
   screens,
   slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
+import {
+  chatCodeBlockRenderers,
+  chatHeaderActions,
+  chatHeaderMenuItems,
+  chatInputActions,
+  chatCommands,
+  chatMessageActions,
+  chatScopes,
+  chatSidePanels,
+  chatToolCallRenderers,
+  chatToolWidgets,
+} from '../../../src/renderer/components/chat/contributions/registry';
 import { loadExtensionModule } from '../../../src/extensionHost/renderer/moduleLoader.renderer';
 import {
   registerSharedModule,
@@ -84,6 +96,40 @@ const contributeEverything = (api: ExtensionRendererApi) => {
     Component: Noop,
   });
   api.commands.add({ id: 'hello.say', label: 'Say hello', run: jest.fn() });
+  // The AI chat
+  api.ai.chat.addScope({ id: 'hello' });
+  api.ai.chat.header.addAction({ id: 'hello', Component: Noop });
+  api.ai.chat.header.addMenuItem({
+    id: 'hello',
+    label: 'Hello',
+    icon: Noop,
+    onSelect: jest.fn(),
+  });
+  api.ai.chat.input.addAction({ id: 'hello', Component: Noop });
+  api.ai.chat.commands.add({
+    id: 'hello',
+    name: 'hello',
+    description: 'Says hello',
+    run: jest.fn(),
+  });
+  api.ai.chat.message.addAction({ id: 'hello', Component: Noop });
+  api.ai.chat.renderers.addCodeBlock({
+    id: 'hello',
+    languages: ['hello'],
+    Component: Noop,
+  });
+  api.ai.chat.renderers.addToolCall({ id: 'hello', tools: ['say_hello'] });
+  api.ai.chat.widgets.add({
+    id: 'hello',
+    tools: ['say_hello'],
+    Component: Noop,
+  });
+  api.ai.chat.panels.add({
+    id: 'hello',
+    title: 'Hello',
+    icon: Noop,
+    Component: Noop,
+  });
 };
 
 const has = (list: ReadonlyArray<{ id: string }>, id: string) =>
@@ -98,6 +144,16 @@ const contributionsPresent = () => ({
   fileView: has(listFileViews(), 'hello'),
   panel: has(listTerminalPanels(), 'hello'),
   command: has(getCommands(), 'hello.say'),
+  chatScope: has(chatScopes.list(), 'hello'),
+  chatHeaderAction: has(chatHeaderActions.list(), 'hello'),
+  chatHeaderMenuItem: has(chatHeaderMenuItems.list(), 'hello'),
+  chatInputAction: has(chatInputActions.list(), 'hello'),
+  chatCommand: has(chatCommands.list(), 'hello'),
+  chatMessageAction: has(chatMessageActions.list(), 'hello'),
+  chatCodeBlock: has(chatCodeBlockRenderers.list(), 'hello'),
+  chatToolCall: has(chatToolCallRenderers.list(), 'hello'),
+  chatToolWidget: has(chatToolWidgets.list(), 'hello'),
+  chatSidePanel: has(chatSidePanels.list(), 'hello'),
 });
 
 const allPresent = {
@@ -109,6 +165,16 @@ const allPresent = {
   fileView: true,
   panel: true,
   command: true,
+  chatScope: true,
+  chatHeaderAction: true,
+  chatHeaderMenuItem: true,
+  chatInputAction: true,
+  chatCommand: true,
+  chatMessageAction: true,
+  chatCodeBlock: true,
+  chatToolCall: true,
+  chatToolWidget: true,
+  chatSidePanel: true,
 };
 const nonePresent = {
   navigation: false,
@@ -119,6 +185,16 @@ const nonePresent = {
   fileView: false,
   panel: false,
   command: false,
+  chatScope: false,
+  chatHeaderAction: false,
+  chatHeaderMenuItem: false,
+  chatInputAction: false,
+  chatCommand: false,
+  chatMessageAction: false,
+  chatCodeBlock: false,
+  chatToolCall: false,
+  chatToolWidget: false,
+  chatSidePanel: false,
 };
 
 beforeEach(() => {
@@ -163,6 +239,35 @@ describe('renderer extension host', () => {
     expect(host.getSnapshot()).toMatchObject([
       { id: 'acme.hello', uiActive: false },
     ]);
+  });
+
+  it('refuses a chat command with a name that cannot be typed', async () => {
+    const host = new ExtensionHostRenderer();
+    let refused = '';
+    host.registerBuiltin(
+      { publisher: 'acme', name: 'hello' },
+      {
+        activate: (api) => {
+          try {
+            api.ai.chat.commands.add({
+              id: 'hello.bad',
+              name: 'Two Words',
+              description: 'x',
+              run: jest.fn(),
+            });
+          } catch (error) {
+            refused = (error as Error).message;
+          }
+        },
+      },
+    );
+    ipc().invoke.mockResolvedValue([describeExtension('hello')]);
+
+    await host.start();
+
+    expect(refused).toContain('"Two Words" is not a command name');
+    expect(chatCommands.list()).toEqual([]);
+    await host.apply([describeExtension('hello', 'disabled')]);
   });
 
   it('does not activate an extension the main host did not start', async () => {

@@ -1,203 +1,106 @@
+import type { ExtensionMainApi } from '../../../extensionApi/main';
 import AgentService from '../../../extensionApi/studioMain/agentService';
 import type {
   PythonNotebookAgentArgs,
   PythonNotebookAgentOp,
   PythonNotebookAgentResult,
 } from '../../../extensionApi/studioMain/pythonNotebooksTypes';
+import {
+  PYTHON_NOTEBOOK_OPERATION,
+  SQL_NOTEBOOK_OPERATION,
+  type OpenNotebookAnswer,
+  type SqlNotebookAgentArgs,
+  type SqlNotebookAgentOp,
+  type SqlNotebookAgentResult,
+} from '../shared/notebookBridge';
+import { pythonNotebookStoreOps, sqlNotebookStoreOps } from './notebookStore';
+import type { NotebookTarget } from './notebookTarget';
 
 const NOTEBOOK_BRIDGE_TIMEOUT_MS = 15_000;
 
-const pendingNotebookBridgeRequests = new Map<
-  string,
-  {
-    resolve: (value: any) => void;
-    reject: (reason?: unknown) => void;
-    timeout: ReturnType<typeof setTimeout>;
-    type: string;
-  }
->();
+export const NOTEBOOK_TIMEOUT_MESSAGE =
+  "The open notebook didn't answer in time. Try again.";
 
-/** Fails everything that is waiting for a notebook to answer. */
-export const rejectPendingNotebookRequests = (error: Error): void => {
-  pendingNotebookBridgeRequests.forEach(({ reject, timeout }) => {
-    clearTimeout(timeout);
-    reject(error);
-  });
-  pendingNotebookBridgeRequests.clear();
+let bridge: ExtensionMainApi['bridge'] | null = null;
+
+/** Called once in `activate`. */
+export const bindNotebookBridge = (api: Pick<ExtensionMainApi, 'bridge'>) => {
+  bridge = api.bridge;
 };
 
 /**
- * The AI agent's way to the notebook that is open in the window: it asks
- * the Notebooks screen over IPC and waits for the answer.
+ * Asks the window of the chat for a notebook over `api.bridge`. The window
+ * answers `open: false` at once when the notebook is not open there. An
+ * error of the editor is thrown with its text.
+ */
+async function askOpenNotebook<T>(
+  conversationId: number,
+  operation: string,
+  request: { notebookId: string; op: string; args: unknown },
+  timeoutMs: number,
+): Promise<OpenNotebookAnswer<T>> {
+  if (!bridge) {
+    throw new Error('The Notebooks extension is not running');
+  }
+  // The window the chat is in; every window when the chat is not known.
+  const target = AgentService.getAgentContext(conversationId)?.event.sender;
+  // A window that is gone has nothing open.
+  if (target?.isDestroyed?.()) return { open: false };
+  try {
+    return await bridge.request<OpenNotebookAnswer<T>>(operation, request, {
+      target,
+      timeoutMs,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === 'No window is open') return { open: false };
+    // The editor has the notebook and is taking longer than it was given.
+    // The stored notebook is not the answer then: the editor owns the cells.
+    if (message.startsWith('No window answered')) {
+      throw new Error(NOTEBOOK_TIMEOUT_MESSAGE);
+    }
+    throw error;
+  }
+}
+
+/**
+ * The AI agent's way to a notebook: the editor when the notebook is open in
+ * the window of the chat (it owns the cells, with what is not saved yet),
+ * the stored notebook otherwise.
  */
 export class NotebookAgentBridge {
-  private static async requestNotebookBridge(
+  /** One op on a SQL notebook. */
+  public static async requestSqlNotebook<K extends SqlNotebookAgentOp>(
     conversationId: number,
-    type: string,
-    requestChannel: string,
-    responseChannel: string,
-    payload: object = {},
-    options: { timeoutMs?: number; timeoutMessage?: string } = {},
-  ): Promise<any> {
-    const context = AgentService.getAgentContext(conversationId);
-    if (!context) {
-      throw new Error(`No active context for conversation ${conversationId}`);
-    }
-
-    const requestId = `notebook-bridge-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
-
-    return new Promise<any>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        pendingNotebookBridgeRequests.delete(requestId);
-        reject(
-          new Error(
-            options.timeoutMessage ??
-              `Timed out waiting for ${type} response from renderer`,
-          ),
-        );
-      }, options.timeoutMs ?? NOTEBOOK_BRIDGE_TIMEOUT_MS);
-
-      pendingNotebookBridgeRequests.set(requestId, {
-        resolve,
-        reject,
-        timeout,
-        type,
-      });
-
-      context.event.sender.send(requestChannel, {
-        requestId,
-        conversationId,
-        ...payload,
-      });
-    });
+    target: NotebookTarget,
+    op: K,
+    args: SqlNotebookAgentArgs<K>,
+  ): Promise<SqlNotebookAgentResult<K>> {
+    const answer = await askOpenNotebook<SqlNotebookAgentResult<K>>(
+      conversationId,
+      SQL_NOTEBOOK_OPERATION,
+      { notebookId: target.notebookId, op, args },
+      NOTEBOOK_BRIDGE_TIMEOUT_MS,
+    );
+    if (answer.open) return answer.data;
+    return sqlNotebookStoreOps(target)[op](args);
   }
 
-  public static resolveNotebookBridgeResponse(payload: {
-    requestId: string;
-    success: boolean;
-    [key: string]: any;
-  }): void {
-    const request = pendingNotebookBridgeRequests.get(payload.requestId);
-    if (!request) return;
-
-    pendingNotebookBridgeRequests.delete(payload.requestId);
-    clearTimeout(request.timeout);
-
-    if (payload.success) {
-      request.resolve(payload);
-    } else {
-      request.reject(new Error(payload.error || 'Renderer request failed'));
-    }
-  }
-
-  /**
-   * Python notebook agent bridge: runs one typed op in the open
-   * PythonNotebookEditor. The notebook id comes from the agent context, never
-   * from tool input, and the editor answers only for its own notebook.
-   */
+  /** One typed op on a Python notebook. */
   public static async requestPythonNotebook<K extends PythonNotebookAgentOp>(
     conversationId: number,
+    target: NotebookTarget,
     op: K,
     args: PythonNotebookAgentArgs<K>,
     timeoutMs: number = NOTEBOOK_BRIDGE_TIMEOUT_MS,
   ): Promise<PythonNotebookAgentResult<K>> {
-    const context = AgentService.getAgentContext(conversationId);
-    if (!context?.notebookId) {
-      throw new Error('No notebook is open in this chat.');
-    }
-    const response = await this.requestNotebookBridge(
+    const answer = await askOpenNotebook<PythonNotebookAgentResult<K>>(
       conversationId,
-      op,
-      'agent:python-notebook:request',
-      'agent:python-notebook:response',
-      { notebookId: context.notebookId, op, args },
-      {
-        timeoutMs,
-        timeoutMessage:
-          "The notebook didn't answer. Make sure it's open in the Notebooks screen.",
-      },
+      PYTHON_NOTEBOOK_OPERATION,
+      { notebookId: target.notebookId, op, args },
+      timeoutMs,
     );
-    return response.data as PythonNotebookAgentResult<K>;
-  }
-
-  public static async requestNotebookState(conversationId: number) {
-    return this.requestNotebookBridge(
-      conversationId,
-      'state',
-      'agent:notebook:state-request',
-      'agent:notebook:state-response',
-    );
-  }
-
-  public static async requestNotebookCellRead(
-    conversationId: number,
-    cellId: string,
-  ) {
-    return this.requestNotebookBridge(
-      conversationId,
-      'cell-read',
-      'agent:notebook:cell-read-request',
-      'agent:notebook:cell-read-response',
-      { cellId },
-    );
-  }
-
-  public static async requestNotebookCellAdd(
-    conversationId: number,
-    content: string,
-  ): Promise<{ cellId: string }> {
-    return this.requestNotebookBridge(
-      conversationId,
-      `cell-add-${Date.now()}`,
-      'agent:notebook:cell-add-request',
-      'agent:notebook:cell-add-response',
-      { content },
-    );
-  }
-
-  public static async requestNotebookCellUpdate(
-    conversationId: number,
-    cellId: string,
-    content: string,
-  ) {
-    return this.requestNotebookBridge(
-      conversationId,
-      'cell-update',
-      'agent:notebook:cell-update-request',
-      'agent:notebook:cell-update-response',
-      { cellId, content },
-    );
-  }
-
-  public static async requestNotebookCellRun(
-    conversationId: number,
-    cellId: string,
-  ) {
-    const context = AgentService.getAgentContext(conversationId);
-    if (!context) {
-      throw new Error(`No active context for conversation ${conversationId}`);
-    }
-    return this.requestNotebookBridge(
-      conversationId,
-      `cell-run-${cellId}`,
-      'agent:notebook:cell-run-request',
-      'agent:notebook:cell-run-response',
-      { cellId },
-    );
-  }
-
-  public static async requestNotebookCellResult(
-    conversationId: number,
-    cellId: string,
-  ) {
-    return this.requestNotebookBridge(
-      conversationId,
-      'cell-result',
-      'agent:notebook:cell-result-request',
-      'agent:notebook:cell-result-response',
-      { cellId },
-    );
+    if (answer.open) return answer.data;
+    return pythonNotebookStoreOps(target)[op](args);
   }
 }

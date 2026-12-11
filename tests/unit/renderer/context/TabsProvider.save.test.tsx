@@ -8,6 +8,12 @@ import { projectsServices } from '../../../../src/renderer/services';
 
 const mockRefreshProjectFiles = jest.fn().mockResolvedValue(undefined);
 
+// ESM-only packages below how the chat shows Studio's own tools, which the
+// provider asks which file a tool call wrote; not under test.
+jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
+jest.mock('remark-gfm', () => () => undefined);
+jest.mock('rehype-highlight', () => () => undefined);
+
 jest.mock('../../../../src/renderer/controllers', () => ({
   useGetSelectedProject: () => ({
     data: { id: 'test-project', path: '/proj' },

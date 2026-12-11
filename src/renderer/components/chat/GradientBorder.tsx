@@ -5,7 +5,9 @@ import { useTheme } from '@mui/material/styles';
 export const GradientBorder: React.FC<{
   loading: boolean;
   children: React.ReactNode;
-}> = ({ loading, children }) => {
+  /** The rounding of the frame, in theme units. 1 without it. */
+  radius?: number;
+}> = ({ loading, children, radius = 1 }) => {
   const theme = useTheme();
   // Match the input background — shimmer between paper and a slightly lighter tone
   const bg = theme.palette.background.paper;
@@ -17,7 +19,7 @@ export const GradientBorder: React.FC<{
   return (
     <Box
       sx={{
-        borderRadius: 1,
+        borderRadius: radius,
         p: loading ? '1px' : 0,
         background: loading
           ? `linear-gradient(90deg, ${bg}, ${shimmer}, ${bg})`

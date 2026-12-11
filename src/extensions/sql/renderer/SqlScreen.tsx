@@ -37,7 +37,8 @@ import {
   DuckLakeService,
 } from '../../../extensionApi/studio/services';
 import { QueryResultStore } from './queryResultStore';
-import { registerQueryResultBridge } from './agentEditorBridge.service';
+import { registerQueryResultBridge } from './editorBridge.service';
+import { SQL_RUN_RESULT_CHANNEL } from '../shared/editorBridge';
 import type { QueryResultSnapshot } from '../../../extensionApi/studio/types';
 import { useLocalStorage } from '../../../extensionApi/studio/hooks';
 import { ConnectionInput, Table } from '../../../extensionApi/studio/types';
@@ -237,9 +238,9 @@ const Sql = () => {
     };
   // The assistant follows the selected tab: the SQL one, or the one a
   // contributed tab asks for.
-  const assistant: { screenKey: string; pageId?: string } =
+  const assistant: { scope: string; pageId?: string } =
     activeContributedTab?.assistant?.(activeContributedState) ?? {
-      screenKey: 'sql',
+      scope: 'sql',
     };
 
   // Check if active connection is DuckLake
@@ -664,7 +665,7 @@ const Sql = () => {
       // Push result to main process so studio_sql_get_agent_run_result can read it.
       // Include pushedAt so the main process can detect freshness vs. stale pushes.
       const pushedAt = Date.now();
-      ipc.invoke('agent:editor:query-run-result', {
+      ipc.invoke(SQL_RUN_RESULT_CHANNEL, {
         snapshot,
         pushedAt,
       });
@@ -707,7 +708,7 @@ const Sql = () => {
       // produce a false 'Unknown error' and race with the real execution result.
       if (error != null) {
         const pushedAt = Date.now();
-        ipc.invoke('agent:editor:query-run-result', {
+        ipc.invoke(SQL_RUN_RESULT_CHANNEL, {
           snapshot: errorSnapshot,
           pushedAt,
         });
@@ -716,8 +717,8 @@ const Sql = () => {
     [activeTabId, setTabError],
   );
 
-  // Register the renderer-side IPC bridge so the AI Agent can read results.
-  // The actual ipcRenderer.on lives in the service (rule FE-03).
+  // While the screen is mounted, the AI agents can read its result pane
+  // (QueryResultStore) through the extension's bridge.
   useEffect(() => {
     const cleanup = registerQueryResultBridge();
     return cleanup;
@@ -1634,8 +1635,8 @@ const Sql = () => {
           >
             {isChatOpen && !isNarrow && (
               <ChatWindow
-                key={`${assistant.screenKey}-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
-                screenKey={assistant.screenKey as ChatWindowProps['screenKey']}
+                key={`${assistant.scope}-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
+                scope={assistant.scope as ChatWindowProps['scope']}
                 connectionId={sqlAgentConnectionId}
                 pageId={assistant.pageId}
                 projectId={
@@ -1663,8 +1664,8 @@ const Sql = () => {
             }}
           >
             <ChatWindow
-              key={`${assistant.screenKey}-mobile-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
-              screenKey={assistant.screenKey as ChatWindowProps['screenKey']}
+              key={`${assistant.scope}-mobile-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
+              scope={assistant.scope as ChatWindowProps['scope']}
               connectionId={sqlAgentConnectionId}
               pageId={assistant.pageId}
               projectId={
