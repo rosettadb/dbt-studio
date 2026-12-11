@@ -21,6 +21,13 @@ import {
   BiTextInput,
 } from './inputs/Inputs';
 import {
+  BiCol,
+  BiDivider,
+  BiHeader,
+  BiMarkdownBlock,
+  BiRow,
+} from './layout/Blocks';
+import {
   BiAccordion,
   BiAlert,
   BiBox,
@@ -62,4 +69,9 @@ export const BI_COMPONENTS: Record<string, React.FC<BiImplProps>> = {
   Details: BiDetails,
   Box: BiBox,
   Stack: BiStack,
+  Row: BiRow,
+  Col: BiCol,
+  Header: BiHeader,
+  Divider: BiDivider,
+  Markdown: BiMarkdownBlock,
 };

@@ -1027,6 +1027,78 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
     children: 'markdown',
     example: '<Stack direction="row" spacing={2}>...</Stack>',
   },
+  {
+    name: 'Row',
+    category: 'layout',
+    extra: true,
+    description:
+      '12-column canvas row. Put Col children inside it, each with a span.',
+    props: [
+      {
+        name: 'gapSize',
+        type: 'enum',
+        values: ['none', 'sm', 'md', 'lg'],
+        description: 'Space between columns',
+      },
+    ],
+    children: ['Col'],
+    example:
+      '<Row>\n  <Col span={6}>\n    <BarChart data={sales} x="month" y="revenue" />\n  </Col>\n  <Col span={6}>\n    <BigValue data={sales} value="revenue" />\n  </Col>\n</Row>',
+  },
+  {
+    name: 'Col',
+    category: 'layout',
+    extra: true,
+    description: 'One column inside a Row, spanning 1 to 12 grid columns',
+    props: [
+      {
+        name: 'span',
+        type: 'number',
+        description: 'Grid columns to span, 1 to 12 (default 12)',
+      },
+    ],
+    children: 'markdown',
+    parent: ['Row'],
+    example: '<Col span={4}>\n  Text or a component goes here.\n</Col>',
+  },
+  {
+    name: 'Header',
+    category: 'layout',
+    extra: true,
+    description: 'Section heading block on the canvas',
+    props: [
+      {
+        name: 'title',
+        type: 'string',
+        required: true,
+        description: 'Heading text',
+      },
+      {
+        name: 'level',
+        type: 'number',
+        description: 'Heading level, 1 to 4 (default 2)',
+      },
+    ],
+    example: '<Header title="Revenue" level={2} />',
+  },
+  {
+    name: 'Divider',
+    category: 'layout',
+    extra: true,
+    description: 'Horizontal line between sections',
+    props: [],
+    example: '<Divider />',
+  },
+  {
+    name: 'Markdown',
+    category: 'layout',
+    extra: true,
+    description:
+      'Free-text block placed on the canvas, separate from the page body',
+    props: [],
+    children: 'markdown',
+    example: '<Markdown>Short note for readers.</Markdown>',
+  },
 ];
 
 // DonutChart shares PieChart's attributes.

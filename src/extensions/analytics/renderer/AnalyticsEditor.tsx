@@ -3,7 +3,8 @@
  *
  * Full-featured Evidence-style analytics page editor with:
  * - Monaco markdown editor (left pane) with SQL autocomplete inside ```sql blocks
- * - Live preview pane (right) rendering markdown text, charts, and KPIs
+ * - Canvas as the page: rendered blocks with edit controls on hover; the Markdown
+ *   source opens beside it on request
  * - Auto-save with 1-second debounce (same pattern as NotebookEditor)
  * - "Run All Queries" engine that executes every ```sql block sequentially
  * - Ctrl+Shift+Enter keyboard shortcut to run all queries
@@ -17,21 +18,32 @@ import React, {
 } from 'react';
 import {
   Box,
-  Button,
-  Chip,
+  Divider,
   Typography,
   IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Tooltip,
+  ToggleButton,
+  ToggleButtonGroup,
   useTheme,
 } from '@mui/material';
 import {
-  InsertChart,
-  PlayArrow,
-  ViewColumn,
-  ViewStream,
   Code,
-  CodeOff,
   ContentCopy,
+  Edit as EditIcon,
+  DeleteOutline,
+  FolderOpen as FolderOpenIcon,
+  InsertChart,
+  Language as LanguageIcon,
+  MoreHoriz,
+  OpenInBrowser as OpenInBrowserIcon,
+  PlayArrow,
+  Redo,
+  Undo,
+  Visibility as VisibilityIcon,
 } from '@mui/icons-material';
 import { z } from 'zod';
 import MonacoEditor from '@monaco-editor/react';
@@ -50,6 +62,8 @@ import {
 import { useSchemaObjectDrop } from '../../../extensionApi/studio/schemaObjectDrop';
 import { executeAnalyticsQuery } from './utils/analyticsQueryEngine';
 import { AnalyticsPreview } from './AnalyticsPreview';
+import { Canvas, type CanvasHistoryState } from './bi/canvas/Canvas';
+import { useStaticSiteActions } from './StaticSiteActions';
 import {
   QueryExecutor,
   useAnalyticsPageRuntime,
@@ -163,13 +177,34 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // content, so the runtime never sees a new page id with the old markdown.
   const [loadedPageId, setLoadedPageId] = useState<string | null>(null);
   const [isEditorDirty, setIsEditorDirty] = useState(false);
-  const [splitOrientation, setSplitOrientation] = useState<
-    'vertical' | 'horizontal'
-  >('vertical');
+  // The canvas is the page. The Markdown source opens beside it on request.
   const [splitSizes, setSplitSizes] = useState<
     [number | string, number | string]
-  >(['50%', '50%']);
-  const [editorCollapsed, setEditorCollapsed] = useState(false);
+  >(['65%', '35%']);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryState | null>(
+    null,
+  );
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  // Pages open in preview. Edit mode shows the element panel and edit controls.
+  const [editing, setEditing] = useState(false);
+  // Header icon buttons share the notebook action look: a thin square outline.
+  const headerButtonSx = {
+    border: 1,
+    borderColor: 'divider',
+    borderRadius: 1,
+    width: 28,
+    height: 28,
+  };
+  const siteActions = useStaticSiteActions({
+    connectionId,
+    pageCount: pages.length,
+  });
+  // Menu rows close the menu, then run their action.
+  const runFromMenu = (action: () => void) => {
+    setMoreAnchor(null);
+    action();
+  };
   const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
 
   // ── Query execution + inputs (Plan 97 page runtime) ────────────────────
@@ -184,8 +219,8 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     markdown: markdownContent,
     execute: executeQuery,
     cacheScope: `${connectionId}|${loadedPageId ?? ''}`,
-    // Wait until the example's own markdown is loaded before running it.
-    autoRun: Boolean(example) && loadedPageId === pageId,
+    // Run every query once the page's own markdown is loaded, so charts render on open.
+    autoRun: loadedPageId === pageId,
     onSchemaChange,
   });
   const queryCache = runtime.results;
@@ -237,7 +272,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   const editorBoxRef = useRef<HTMLDivElement>(null);
   const getEditor = useCallback(() => editorRef.current, []);
   useSchemaObjectDrop(editorBoxRef, getEditor, {
-    enabled: !editorCollapsed && !example,
+    enabled: editorOpen && !example,
     omitStatementTerminator: true,
   });
 
@@ -613,6 +648,38 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     [handleRunAllQueries],
   );
 
+  // The page itself: each block rendered with live data, edited on hover.
+  const canvasView = (
+    <Canvas
+      onHistoryChange={setCanvasHistory}
+      onQueriesAdded={(names) => {
+        names.forEach((name) => {
+          handleRunSingleQuery(name).catch(() => undefined);
+        });
+      }}
+      schemaTables={schemaData?.tables}
+      queryRows={queryCache}
+      markdown={markdownContent}
+      onMarkdownChange={handleMarkdownChange}
+      readOnly={Boolean(example) || !editing}
+      renderBlock={(blockMarkdown) => (
+        <AnalyticsPreviewErrorBoundary>
+          <AnalyticsPreview
+            markdownContent={blockMarkdown}
+            queryCache={queryCache}
+            queryStatuses={queryStatuses}
+            queryErrors={queryErrors}
+            queryDurations={queryDurations}
+            onRunQuery={handleRunSingleQuery}
+            inputs={runtime.inputs}
+            onInputChange={runtime.setInput}
+            showWarnings={!example}
+          />
+        </AnalyticsPreviewErrorBoundary>
+      )}
+    />
+  );
+
   // ── Render ────────────────────────────────────────────────────────────
   return (
     <Box
@@ -635,53 +702,62 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           borderBottom: `1px solid ${theme.palette.divider}`,
           bgcolor: 'background.paper',
           flexShrink: 0,
+          position: 'relative',
         }}
       >
         <InsertChart sx={{ fontSize: 18, color: 'primary.main' }} />
-        <Typography
-          variant="subtitle2"
-          fontWeight={600}
-          sx={{ flex: 1 }}
-          noWrap
-        >
+        <Typography variant="subtitle2" fontWeight={600} noWrap>
           {page?.title ?? 'Analytics Page'}
         </Typography>
+
+        {!example && (
+          <Box
+            sx={{
+              position: 'absolute',
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              aria-label="Page mode"
+              value={editing ? 'edit' : 'preview'}
+              onChange={(_event, value: 'edit' | 'preview' | null) => {
+                if (value === null) return;
+                if (value === 'preview') setEditorOpen(false);
+                setEditing(value === 'edit');
+              }}
+              sx={{
+                '& .MuiToggleButton-root': {
+                  textTransform: 'none',
+                  py: 0.25,
+                  px: 1.25,
+                  gap: 0.5,
+                },
+              }}
+            >
+              <ToggleButton
+                value="preview"
+                aria-label="Preview"
+                title="Preview"
+              >
+                <VisibilityIcon sx={{ fontSize: 18 }} />
+              </ToggleButton>
+              <ToggleButton value="edit" aria-label="Edit" title="Edit">
+                <EditIcon sx={{ fontSize: 18 }} />
+              </ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+        )}
+
+        <Box sx={{ flex: 1 }} />
 
         {isEditorDirty && (
           <Typography variant="caption" color="text.secondary">
             Saving…
           </Typography>
-        )}
-
-        {example && (
-          <>
-            <Chip
-              size="small"
-              label="Example · read-only"
-              variant="outlined"
-              sx={{ height: 22, fontSize: '0.7rem' }}
-            />
-            <Tooltip
-              title={
-                connectionId
-                  ? 'Copy this example into your pages so you can edit it'
-                  : 'Select a connection first; copies are saved with a connection'
-              }
-            >
-              <span>
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<ContentCopy sx={{ fontSize: 14 }} />}
-                  onClick={handleDuplicateExample}
-                  disabled={!connectionId || createAnalyticsPage.isLoading}
-                  sx={{ textTransform: 'none', py: 0.25 }}
-                >
-                  Duplicate to my pages
-                </Button>
-              </span>
-            </Tooltip>
-          </>
         )}
 
         <QueryStatusMenu
@@ -693,10 +769,64 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           onRunQuery={handleRunSingleQuery}
         />
 
+        {editing && canvasHistory && (
+          <>
+            <Tooltip title="Undo (Ctrl+Z)">
+              <span>
+                <IconButton
+                  sx={headerButtonSx}
+                  size="small"
+                  aria-label="Undo"
+                  disabled={!canvasHistory.canUndo}
+                  onClick={canvasHistory.undo}
+                >
+                  <Undo sx={{ fontSize: 18 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Redo (Ctrl+Shift+Z)">
+              <span>
+                <IconButton
+                  sx={headerButtonSx}
+                  size="small"
+                  aria-label="Redo"
+                  disabled={!canvasHistory.canRedo}
+                  onClick={canvasHistory.redo}
+                >
+                  <Redo sx={{ fontSize: 18 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          </>
+        )}
+
+        {editing && (
+          <Tooltip
+            title={editorOpen ? 'Hide Markdown source' : 'Show Markdown source'}
+          >
+            <IconButton
+              sx={headerButtonSx}
+              size="small"
+              aria-label={
+                editorOpen ? 'Hide Markdown source' : 'Show Markdown source'
+              }
+              aria-pressed={editorOpen}
+              color={editorOpen ? 'primary' : 'default'}
+              onClick={() => setEditorOpen((open) => !open)}
+            >
+              <Code sx={{ fontSize: 18 }} />
+            </IconButton>
+          </Tooltip>
+        )}
+
+        {siteActions.progress}
+
         <Tooltip title="Run all SQL queries (Ctrl+Shift+Enter)">
           <span>
             <IconButton
+              sx={headerButtonSx}
               size="small"
+              aria-label="Run all SQL queries"
               onClick={handleRunAllQueries}
               disabled={isRunningQueries}
               color={isRunningQueries ? 'primary' : 'default'}
@@ -706,75 +836,99 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           </span>
         </Tooltip>
 
-        <Tooltip
-          title={
-            splitOrientation === 'vertical'
-              ? 'Switch to horizontal split'
-              : 'Switch to vertical split'
-          }
+        <Tooltip title="More actions">
+          <IconButton
+            size="small"
+            aria-label="More actions"
+            onClick={(event) => setMoreAnchor(event.currentTarget)}
+          >
+            <MoreHoriz sx={{ fontSize: 18 }} />
+          </IconButton>
+        </Tooltip>
+        <Menu
+          open={Boolean(moreAnchor)}
+          anchorEl={moreAnchor}
+          onClose={() => setMoreAnchor(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
         >
-          <IconButton
-            size="small"
-            onClick={() =>
-              setSplitOrientation((o) =>
-                o === 'vertical' ? 'horizontal' : 'vertical',
-              )
-            }
-            disabled={editorCollapsed}
+          {example && (
+            <MenuItem disabled>
+              <ListItemText>Example · read-only</ListItemText>
+            </MenuItem>
+          )}
+          {example && (
+            <MenuItem
+              disabled={!connectionId || createAnalyticsPage.isLoading}
+              onClick={() => runFromMenu(handleDuplicateExample)}
+            >
+              <ListItemIcon>
+                <ContentCopy fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>Duplicate to my pages</ListItemText>
+            </MenuItem>
+          )}
+          {example && <Divider />}
+          <MenuItem
+            disabled={!siteActions.canBuild}
+            onClick={() => runFromMenu(siteActions.openBuild)}
           >
-            {splitOrientation === 'vertical' ? (
-              <ViewColumn sx={{ fontSize: 18 }} />
-            ) : (
-              <ViewStream sx={{ fontSize: 18 }} />
-            )}
-          </IconButton>
-        </Tooltip>
+            <ListItemIcon>
+              <LanguageIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Build static site</ListItemText>
+          </MenuItem>
+          <MenuItem
+            disabled={!siteActions.hasBuild}
+            onClick={() => runFromMenu(siteActions.openFolder)}
+          >
+            <ListItemIcon>
+              <FolderOpenIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Open site folder</ListItemText>
+          </MenuItem>
 
-        <Tooltip title={editorCollapsed ? 'Show editor' : 'Hide editor'}>
-          <IconButton
-            size="small"
-            onClick={() => setEditorCollapsed((c) => !c)}
+          <MenuItem
+            disabled={!siteActions.hasBuild}
+            onClick={() => runFromMenu(siteActions.openPreview)}
           >
-            {editorCollapsed ? (
-              <Code sx={{ fontSize: 18 }} />
-            ) : (
-              <CodeOff sx={{ fontSize: 18 }} />
-            )}
-          </IconButton>
-        </Tooltip>
+            <ListItemIcon>
+              <OpenInBrowserIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Preview site in browser</ListItemText>
+          </MenuItem>
+
+          <MenuItem
+            sx={{ color: 'error.main' }}
+            disabled={!siteActions.hasBuild}
+            onClick={() => runFromMenu(siteActions.openDelete)}
+          >
+            <ListItemIcon sx={{ color: 'inherit' }}>
+              <DeleteOutline fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Delete build</ListItemText>
+          </MenuItem>
+        </Menu>
+        {siteActions.dialogs}
       </Box>
 
       {/* ── Editor + Preview Split ───────────────────────────────────── */}
       <Box
         sx={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}
       >
-        {editorCollapsed ? (
-          /* Preview-only mode — editor hidden, AI Agent bridge stays active */
-          <AnalyticsPreviewErrorBoundary>
-            <AnalyticsPreview
-              markdownContent={markdownContent}
-              queryCache={queryCache}
-              queryStatuses={queryStatuses}
-              queryErrors={queryErrors}
-              queryDurations={queryDurations}
-              onRunQuery={handleRunSingleQuery}
-              pageId={pageId}
-              inputs={runtime.inputs}
-              onInputChange={runtime.setInput}
-              showWarnings={!example}
-            />
-          </AnalyticsPreviewErrorBoundary>
-        ) : (
+        {editorOpen ? (
           <SplitPane
-            split={splitOrientation}
+            split="vertical"
             sizes={splitSizes}
             onChange={(sizes) =>
               setSplitSizes(sizes as [number | string, number | string])
             }
             sashRender={VerticalSash}
           >
-            {/* Left / Top — Monaco Markdown Editor */}
-            <Pane minSize={150}>
+            <Pane minSize={320}>{canvasView}</Pane>
+
+            {/* Markdown source, beside the canvas */}
+            <Pane minSize={200}>
               <Box
                 ref={editorBoxRef}
                 sx={{ height: '100%', overflow: 'hidden' }}
@@ -803,25 +957,9 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
                 />
               </Box>
             </Pane>
-
-            {/* Right / Bottom — Live Preview */}
-            <Pane minSize={150}>
-              <AnalyticsPreviewErrorBoundary>
-                <AnalyticsPreview
-                  markdownContent={markdownContent}
-                  queryCache={queryCache}
-                  queryStatuses={queryStatuses}
-                  queryErrors={queryErrors}
-                  queryDurations={queryDurations}
-                  onRunQuery={handleRunSingleQuery}
-                  pageId={pageId}
-                  inputs={runtime.inputs}
-                  onInputChange={runtime.setInput}
-                  showWarnings={!example}
-                />
-              </AnalyticsPreviewErrorBoundary>
-            </Pane>
           </SplitPane>
+        ) : (
+          canvasView
         )}
       </Box>
 

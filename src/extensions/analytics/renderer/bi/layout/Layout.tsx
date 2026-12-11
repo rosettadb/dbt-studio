@@ -18,6 +18,7 @@ import type { BiImplProps } from '../registry.types';
 import { propBool, propNumber, propString, resolveComponent } from '../props';
 import { NodeList } from '../NodeList';
 import { useBiPage, useBiScope } from '../context';
+import { CanvasSectionBody } from '../canvas/CanvasSectionBody';
 
 const GAPS: Record<string, number> = { none: 0, sm: 1, md: 2, lg: 3 };
 
@@ -109,7 +110,9 @@ export const BiTabs: React.FC<BiImplProps> = ({ node, props }) => {
           />
         ))}
       </MuiTabs>
-      <NodeList nodes={tabs[current].children} />
+      <CanvasSectionBody node={tabs[current]}>
+        <NodeList nodes={tabs[current].children} />
+      </CanvasSectionBody>
     </Box>
   );
 };
@@ -183,7 +186,9 @@ export const BiAccordion: React.FC<BiImplProps> = ({ node, props }) => {
           expanded={open.has(i)}
           onChange={(o) => toggle(i, o)}
         >
-          <NodeList nodes={item.children} />
+          <CanvasSectionBody node={item}>
+            <NodeList nodes={item.children} />
+          </CanvasSectionBody>
         </AccordionSection>
       ))}
     </Box>
