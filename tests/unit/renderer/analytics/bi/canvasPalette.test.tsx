@@ -240,6 +240,47 @@ describe('drops between blocks and the edit dialog', () => {
     expect(last).toBe(PAGE);
   });
 
+  it('preserves redo history when canceling a newly added Header after an undo', () => {
+    const historyRef: {
+      current: {
+        canUndo: boolean;
+        canRedo: boolean;
+        undo: () => void;
+        redo: () => void;
+      } | null;
+    } = { current: null };
+
+    const StatefulCanvas = () => {
+      const [md, setMd] = React.useState(PAGE);
+      return (
+        <ThemeProvider theme={createTheme()}>
+          <Canvas
+            markdown={md}
+            onMarkdownChange={setMd}
+            renderBlock={() => null}
+            onHistoryChange={(h) => {
+              historyRef.current = h;
+            }}
+          />
+        </ThemeProvider>
+      );
+    };
+
+    render(<StatefulCanvas />);
+    // Add a Divider (no dialog), then undo it so redo stack is non-empty.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Divider' }));
+    expect(historyRef.current?.canUndo).toBe(true);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect(historyRef.current?.canRedo).toBe(true);
+
+    // Add a Header (opens dialog), then cancel — redo should remain available.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Header' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(historyRef.current?.canRedo).toBe(true);
+  });
+
   it('accepts drops inside top-level Grid, Stack, and Box and clears placeholder text', () => {
     const containers = [
       {

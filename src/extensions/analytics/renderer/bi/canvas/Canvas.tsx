@@ -422,6 +422,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     tag: string;
     props: RawProp[];
     revertTo?: string;
+    revertFuture?: string[];
   } | null>(null);
   const editingOpenRef = useRef(false);
   editingOpenRef.current = editing !== null;
@@ -554,7 +555,12 @@ export const Canvas: React.FC<CanvasProps> = ({
   };
 
   /** Opens the edit dialog for the element a drop or click has just placed. */
-  const openEditorForNew = (before: string, after: string, snippet: string) => {
+  const openEditorForNew = (
+    before: string,
+    after: string,
+    snippet: string,
+    prevFuture: string[],
+  ) => {
     const line = insertedLine(before, after, snippet);
     if (line === null) return;
     const node = findComponentAt(parsePage(after).nodes, line);
@@ -566,6 +572,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       tag: node.tag,
       props: node.props,
       revertTo: before,
+      revertFuture: prevFuture,
     });
   };
 
@@ -575,10 +582,13 @@ export const Canvas: React.FC<CanvasProps> = ({
       announceTimerRef.current = null;
     }
     if (editing?.revertTo !== undefined) {
-      const { revertTo } = editing;
+      const { revertTo, revertFuture } = editing;
       const h = history.current;
       if (h.past[h.past.length - 1] === revertTo) {
         h.past = h.past.slice(0, -1);
+      }
+      if (revertFuture !== undefined) {
+        h.future = revertFuture;
       }
       h.expected = revertTo;
       setHistoryVersion((v) => v + 1);
@@ -589,6 +599,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   /** Places an element before the block at `index` (past the end: at the end). */
   const insertItem = (item: PaletteItem, index: number) => {
+    const prevFuture = history.current.future;
     const data = item.needsData ? firstDataName() : undefined;
     let next = markdown;
     if (data?.text) next = appendBlock(next, data.text);
@@ -596,7 +607,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     next = insertBlock(next, index, snippet);
     commit(next);
     if (data?.text) announceQueries([data.name]);
-    openEditorForNew(markdown, next, snippet);
+    openEditorForNew(markdown, next, snippet, prevFuture);
   };
 
   /** Places an element inside the container opening on `parentLine`. */
@@ -606,6 +617,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     parentTag: string,
     beforeLine: number | null,
   ) => {
+    const prevFuture = history.current.future;
     const data = item.needsData ? firstDataName() : undefined;
     const snippet = item.snippet(data?.name ?? '');
     const placed = insertInside(
@@ -619,7 +631,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     const next = data?.text ? appendBlock(placed, data.text) : placed;
     commit(next);
     if (data?.text) announceQueries([data.name]);
-    openEditorForNew(markdown, next, snippet);
+    openEditorForNew(markdown, next, snippet, prevFuture);
   };
 
   /** Saves the edit dialog's changes to the component whose tag starts on `line`. */
