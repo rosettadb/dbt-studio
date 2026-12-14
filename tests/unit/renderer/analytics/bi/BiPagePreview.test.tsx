@@ -49,6 +49,18 @@ describe('BiPagePreview', () => {
     expect(text).toBe('We sold 1,234 orders and $5,000 in EMEA.');
   });
 
+  it('does not duplicate the frontmatter title when the page starts with the same heading', () => {
+    renderPage(
+      '---\ntitle: Executive Report\n---\n\n# Executive Report\n\nBody text.',
+    );
+    expect(
+      screen.queryByRole('heading', { name: 'Executive Report' }),
+    ).toBeNull();
+    expect(screen.getByTestId('md').textContent).toContain(
+      '# Executive Report',
+    );
+  });
+
   it('shows placeholders until data arrives', () => {
     renderPage(`${KPI}<BigValue data={kpis} value="n" />`, {
       queryStatuses: { kpis: 'running' },

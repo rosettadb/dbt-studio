@@ -9,9 +9,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import {
   buildPageGraph,
+  canonicalComponentName,
   defaultInputState,
   InputState,
   InputValue,
+  PageNode,
   ParsedPage,
   parsePage,
   QueryStatus,
@@ -44,6 +46,32 @@ export interface BiPagePreviewProps {
 
 const EMPTY_ERRORS: Record<string, string | null> = {};
 const EMPTY_DURATIONS: Record<string, number | undefined> = {};
+
+/** True when the first visible node already renders the same heading as frontmatter.title. */
+function startsWithSameTitle(nodes: PageNode[], title: string): boolean {
+  const first = nodes.find((n) => n.type !== 'sql');
+  if (!first) return false;
+  const norm = title.trim().toLowerCase();
+  if (first.type === 'markdown') {
+    const firstLine = first.source
+      .split('\n')
+      .map((l) => l.trim())
+      .find(Boolean);
+    const match = firstLine?.match(/^#{1,2}\s+(.+)$/);
+    return Boolean(match && match[1].trim().toLowerCase() === norm);
+  }
+  if (
+    first.type === 'component' &&
+    canonicalComponentName(first.tag) === 'Header'
+  ) {
+    const prop = first.props.find((p) => p.name === 'title');
+    return (
+      prop?.value.kind === 'string' &&
+      prop.value.value.trim().toLowerCase() === norm
+    );
+  }
+  return false;
+}
 
 export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
   markdownContent,
@@ -181,11 +209,12 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
         }}
       >
         <Box sx={{ maxWidth: 1280, mx: 'auto' }}>
-          {parsed.frontmatter.title && (
-            <Typography variant="h4" fontWeight={700} gutterBottom>
-              {parsed.frontmatter.title}
-            </Typography>
-          )}
+          {parsed.frontmatter.title &&
+            !startsWithSameTitle(parsed.nodes, parsed.frontmatter.title) && (
+              <Typography variant="h4" fontWeight={700} gutterBottom>
+                {parsed.frontmatter.title}
+              </Typography>
+            )}
           {structural.length > 0 && (
             <Box sx={{ mb: 2 }} data-testid="bi-structure-warnings">
               {structural.map((w, i) => (
