@@ -31,6 +31,7 @@ import {
   pipelineReadToolCalls,
   pipelineWriteToolCalls,
 } from './pipelineToolCalls';
+import { pipelineChatWidget } from './pipelineChatWidget';
 
 /**
  * UI half of the Pipelines extension: everything the pipeline tool adds to
@@ -92,6 +93,9 @@ const activate = (api: ExtensionRendererApi): void => {
   // file a call wrote (for "Files With Changes" and the open editor tab).
   api.ai.chat.renderers.addToolCall(pipelineReadToolCalls);
   api.ai.chat.renderers.addToolCall(pipelineWriteToolCalls);
+  // In the full-window chat: the card of a pipeline a call read or wrote,
+  // with its graph in the side panel.
+  api.ai.chat.widgets.add(pipelineChatWidget);
 
   // Opens the Create Pipeline dialog. The Home card asks the project list
   // to run it once the project is open.

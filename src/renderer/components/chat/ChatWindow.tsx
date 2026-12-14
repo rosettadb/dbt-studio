@@ -49,7 +49,7 @@ import {
   type ChatPreviewHost,
 } from './chatPreviewPanel';
 import { lastConnectionIdOf } from './conversationConnection';
-import { useOpenInIde } from './useOpenInIde';
+import { useOpenFileInIde } from './useOpenFileInIde';
 import { getAIProviderSetupState } from './aiPanelSetup';
 import type { ContextUsageBreakdown } from './ContextUsageRing';
 
@@ -202,7 +202,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 }) => {
   const isWorkspace = variant === 'workspace';
   const { setIsChatOpen } = useAppContext();
-  const openInIde = useOpenInIde();
   const { openFile, closeTabByPath: closeFile } = useTabs();
   const refreshFileTree = useRefreshProjectFiles();
   const { data: project } = useGetSelectedProject();
@@ -216,6 +215,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     isWorkspace && workspaceProjectPath !== undefined
       ? (workspaceProjectPath ?? undefined)
       : project?.path;
+  const openFileInIde = useOpenFileInIde(projectPath);
   const navigate = useNavigate();
   const sessionScopeKey = React.useMemo(
     () =>
@@ -939,18 +939,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   ]);
 
   const handleOpenFile = (path: string) => {
-    openFile(path);
-    if (!isWorkspace) return;
     // In the AI workspace the project screen is behind the chat: go to it.
-    // It shows the project that is selected in Studio, so a file of
-    // another project has no screen to land on.
-    if (projectPath && projectPath === project?.path) {
-      openInIde('/app/dbt-project');
-    } else {
-      toast.info(
-        'This file belongs to a project that is not selected in the IDE. Select the project to open it there.',
-      );
-    }
+    if (isWorkspace) openFileInIde(path);
+    else openFile(path);
   };
 
   const renderMessages = () => {

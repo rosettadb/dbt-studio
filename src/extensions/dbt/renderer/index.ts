@@ -8,6 +8,7 @@ import { registerPythonCompletionContributor } from '../../../extensionApi/studi
 import { dbtStatusBarItem } from './DbtStatusBarItem';
 import { dbtProjectTypeUi } from './dbtProjectTypeUi';
 import { dbtToolCalls } from './dbtToolCalls';
+import { dbtModelChatWidget } from './dbtChatWidget';
 import { dbtProjectType } from '../shared/dbtProjectType';
 import { registerJinjaSqlCompletions } from './languageIntelligence/jinjaSqlCompletions';
 import { createDbtPythonCompletions } from './languageIntelligence/pythonDbtCompletions';
@@ -82,6 +83,9 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
   dbtToolCalls.forEach((renderer) =>
     api.ai.chat.renderers.addToolCall(renderer),
   );
+  // In the full-window chat: the card of a model a call read or wrote,
+  // with its lineage in the side panel.
+  api.ai.chat.widgets.add(dbtModelChatWidget);
 
   // What other extensions ask the dbt extension (src/extensionApi/dbt.ts).
   return { apiVersion: 1, useRuntime, isDbtSqlFile };

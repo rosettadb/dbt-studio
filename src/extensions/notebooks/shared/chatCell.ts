@@ -4,7 +4,10 @@
  * the notebook tools). No React, no Electron: both halves import it.
  */
 import type { CellOutput } from '../../../extensionApi/studio/notebooksTypes';
-import type { AgentCellResult } from '../../../extensionApi/studio/pythonNotebooksTypes';
+import type {
+  AgentCellResult,
+  PythonCellOutput,
+} from '../../../extensionApi/studio/pythonNotebooksTypes';
 
 /** Runs a cell of a notebook the way Run in the notebook does. */
 export const CHAT_CELL_RUN_CHANNEL = 'notebooks:chat:cell-run';
@@ -42,11 +45,14 @@ export type ChatCellOutcome =
   | { status: 'done'; kind: 'sql'; output?: CellOutput }
   /**
    * A cell of a Python notebook, with its outputs. `finished: false`: it
-   * is still running after the wait.
+   * is still running after the wait. `result` is the summary the agent
+   * reads; `outputs` are the outputs as the notebook shows them (images,
+   * HTML, tables), for the side panel of the chat.
    */
   | {
       status: 'done';
       kind: 'python';
       result: AgentCellResult & { finished?: boolean };
+      outputs?: PythonCellOutput[];
     }
   | { status: 'error'; error: string };

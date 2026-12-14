@@ -9,6 +9,7 @@ import { isChartsBoardPath, isChartsPartial } from '../shared/dbtCharts';
 import { chartsFileView } from './ChartsFileView';
 import { chartsServerPanel } from './ChartsServerPanel';
 import { chartsToolCalls } from './chartsToolCalls';
+import { chartsChatWidget } from './chartsChatWidget';
 import { resetChartsServerStore } from './chartsServerStore';
 import { bindDbtApi } from './dbtApi';
 import { ipc } from './ipc';
@@ -38,6 +39,9 @@ const activate = (api: ExtensionRendererApi): void => {
   chartsToolCalls.forEach((renderer) =>
     api.ai.chat.renderers.addToolCall(renderer),
   );
+  // In the full-window chat: the card of a board a call validated or
+  // refreshed, with the live board in the side panel.
+  api.ai.chat.widgets.add(chartsChatWidget);
 
   // A board under the project-root charts/ folder (partials and meta.yml
   // keep the YAML badge: they have no page of their own).

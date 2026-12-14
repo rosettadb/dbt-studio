@@ -3,6 +3,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { notebookToolCalls } from '../../../src/extensions/notebooks/renderer/notebooksToolCalls';
 import { notebookCellWidget } from '../../../src/extensions/notebooks/renderer/notebookCellWidget';
+import {
+  ChatPreviewProvider,
+  type ChatPreviewHost,
+} from '../../../src/renderer/components/chat/chatPreviewPanel';
 import type {
   ChatToolCall,
   ChatToolWidgetProps,
@@ -16,6 +20,30 @@ jest.mock('react-markdown', () => ({
 }));
 jest.mock('remark-gfm', () => () => undefined);
 jest.mock('rehype-highlight', () => () => undefined);
+
+// The output of a cell as the notebook shows it: here each says what it
+// was given.
+const mockOutputPanel = jest.fn();
+jest.mock(
+  '../../../src/extensions/notebooks/renderer/notebook/OutputPanel',
+  () => ({
+    OutputPanel: (props: { output: { data?: unknown } }) => {
+      mockOutputPanel(props);
+      const { output } = props;
+      return (
+        <div data-testid="output-panel">{JSON.stringify(output.data)}</div>
+      );
+    },
+  }),
+);
+jest.mock(
+  '../../../src/extensions/notebooks/renderer/notebook/python/PythonCellOutputs',
+  () => ({
+    PythonCellOutputs: ({ outputs }: { outputs: unknown[] }) => (
+      <div data-testid="python-outputs">{JSON.stringify(outputs)}</div>
+    ),
+  }),
+);
 
 const mockInvoke = jest.fn();
 jest.mock('../../../src/extensions/notebooks/renderer/ipc', () => ({
@@ -46,6 +74,7 @@ const lineOf = (call: ChatToolCall): string => {
 
 beforeEach(() => {
   mockInvoke.mockReset();
+  mockOutputPanel.mockClear();
   mockSetIsAiWorkspace.mockReset();
 });
 
@@ -306,5 +335,175 @@ describe('the card of a cell', () => {
     );
 
     expect(container.textContent).toBe('');
+  });
+
+  describe('in the side panel', () => {
+    let target: HTMLElement;
+    beforeEach(() => {
+      target = document.createElement('div');
+      document.body.appendChild(target);
+    });
+    afterEach(() => target.remove());
+
+    const renderPinned = (call: ChatToolCall) => {
+      const host: ChatPreviewHost = {
+        available: true,
+        target,
+        ownerKey: call.id,
+        setTarget: jest.fn(),
+        show: jest.fn(),
+        hide: jest.fn(),
+      };
+      const props: ChatToolWidgetProps = {
+        scope: 'studio',
+        toolMode: 'agent',
+        isStreaming: false,
+        conversationId: 7,
+        call,
+      };
+      return render(
+        <MemoryRouter initialEntries={['/app']}>
+          <LocationProbe />
+          <ChatPreviewProvider value={host}>
+            {/* eslint-disable-next-line react/jsx-props-no-spreading */}
+            <notebookCellWidget.Component {...props} />
+          </ChatPreviewProvider>
+        </MemoryRouter>,
+      );
+    };
+
+    const cellTarget = {
+      conversationId: 7,
+      connectionId: 'c1',
+      notebookId: 'nb1',
+      cellId: 'cell-9',
+    };
+
+    it('reads the output of a SQL cell from the notebook and shows it as the notebook does', async () => {
+      const output = {
+        type: 'table',
+        columns: ['title'],
+        data: [{ title: 'Algebra' }],
+        totalRows: 40,
+      };
+      mockInvoke.mockResolvedValue({ status: 'done', kind: 'sql', output });
+      renderPinned(added);
+      const panel = within(target);
+
+      expect((await panel.findByTestId('output-panel')).textContent).toBe(
+        '[{"title":"Algebra"}]',
+      );
+      // Read once, and nothing was run
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'notebooks:chat:cell-result',
+        cellTarget,
+      );
+      // What the notebook's output panel pages and exports with
+      expect(mockOutputPanel).toHaveBeenLastCalledWith({
+        compact: true,
+        output,
+        connectionId: 'c1',
+        notebookId: 'nb1',
+        cellId: 'cell-9',
+        sql: 'select * from courses',
+      });
+      // The source, and what can be done with the cell
+      expect(panel.getByText(/select \* from courses/u)).toBeTruthy();
+      expect(panel.getByRole('button', { name: 'Run cell' })).toBeTruthy();
+      expect(
+        panel.getByRole('button', { name: 'Open in Notebooks' }),
+      ).toBeTruthy();
+    });
+
+    it('shows the outputs of a Python cell as the notebook holds them', async () => {
+      const outputs = [
+        { output_type: 'display_data', data: { 'image/png': 'aGk=' } },
+      ];
+      mockInvoke.mockResolvedValue({
+        status: 'done',
+        kind: 'python',
+        result: { cellId: 'cell-9', outputs: [], omittedOutputs: 0 },
+        outputs,
+      });
+      renderPinned(
+        callOf(
+          'notebooks_cell_run',
+          { cellId: 'cell-9', connectionId: 'c1', notebookId: 'py-1' },
+          {
+            ok: true,
+            data: {
+              cellId: 'cell-9',
+              type: 'code',
+              status: 'ok',
+              finished: true,
+              omittedOutputs: 0,
+              outputs: [{ kind: 'image', mime: 'image/png' }],
+            },
+          },
+        ),
+      );
+
+      expect(
+        (await within(target).findByTestId('python-outputs')).textContent,
+      ).toBe(JSON.stringify(outputs));
+    });
+
+    it('keeps what the call came back with when the notebook cannot be read', async () => {
+      mockInvoke.mockResolvedValue({
+        status: 'error',
+        error: 'The notebook is gone.',
+      });
+      renderPinned(
+        callOf(
+          'notebooks_cell_result',
+          { cellId: 'cell-9', connectionId: 'c1', notebookId: 'nb1' },
+          {
+            ok: true,
+            data: {
+              type: 'table',
+              columns: ['title'],
+              data: [{ title: 'Algebra' }],
+            },
+          },
+        ),
+      );
+      const panel = within(target);
+
+      // No source on this call: the notebook's panel has nothing to page with
+      expect(await panel.findByText('Algebra')).toBeTruthy();
+      await Promise.resolve();
+      expect(panel.queryByRole('alert')).toBeNull();
+      expect(panel.getByText('Algebra')).toBeTruthy();
+    });
+
+    it('runs the cell from the panel and shows its new output there', async () => {
+      mockInvoke
+        .mockResolvedValueOnce({ status: 'done', kind: 'sql', output: {} })
+        .mockResolvedValueOnce({
+          status: 'done',
+          kind: 'sql',
+          output: {
+            type: 'table',
+            columns: ['title'],
+            data: [{ title: 'Geometry' }],
+            totalRows: 1,
+          },
+        });
+      renderPinned(added);
+      const panel = within(target);
+      await panel.findByText('No rows.');
+
+      fireEvent.click(panel.getByRole('button', { name: 'Run cell' }));
+
+      expect((await panel.findByTestId('output-panel')).textContent).toBe(
+        '[{"title":"Geometry"}]',
+      );
+      expect(mockInvoke).toHaveBeenLastCalledWith('notebooks:chat:cell-run', {
+        ...cellTarget,
+        expectedSource: 'select * from courses',
+        confirmed: false,
+      });
+    });
   });
 });

@@ -45,6 +45,21 @@ const conversationOf = (request: ChatCellTarget): number =>
 
 const sameSource = (a: string, b: string): boolean => a.trim() === b.trim();
 
+/** The outputs of a Python cell as the notebook holds them. */
+const pythonOutputsOf = async (
+  conversationId: number,
+  target: NotebookTarget,
+  cellId: string,
+) =>
+  (
+    await NotebookAgentBridge.requestPythonNotebook(
+      conversationId,
+      target,
+      'cell-outputs',
+      { cellId },
+    )
+  ).outputs;
+
 export async function readChatCellResult(
   request: ChatCellTarget,
 ): Promise<ChatCellOutcome> {
@@ -59,7 +74,12 @@ export async function readChatCellResult(
       'cell-result',
       { cellId },
     );
-    return { status: 'done', kind: 'python', result };
+    return {
+      status: 'done',
+      kind: 'python',
+      result,
+      outputs: await pythonOutputsOf(conversationId, target, cellId),
+    };
   }
   const { result } = await NotebookAgentBridge.requestSqlNotebook(
     conversationId,
@@ -107,7 +127,12 @@ export async function runChatCell(
       RUN_WAIT_MS + BRIDGE_GRACE_MS,
     );
     if (result.blocked) return { status: 'error', error: result.blocked };
-    return { status: 'done', kind: 'python', result };
+    return {
+      status: 'done',
+      kind: 'python',
+      result,
+      outputs: await pythonOutputsOf(conversationId, target, cellId),
+    };
   }
 
   const { content } = await NotebookAgentBridge.requestSqlNotebook(

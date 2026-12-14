@@ -3,7 +3,8 @@
  * (`api.ai.chat.widgets.add`) and the code block renderers
  * (`api.ai.chat.renderers.addCodeBlock`) an extension adds: the card, the
  * SQL card with Run, the table of a result, the side panel a card moves its
- * result into, and the way from a chat to a screen of the IDE.
+ * result into, and the ways from a chat to a screen and to a file of the
+ * IDE.
  */
 export { ChatCodeCard } from '../../renderer/components/chat/ChatCodeCard';
 export type {
@@ -27,3 +28,4 @@ export {
 export { useChatPreview } from '../../renderer/components/chat/chatPreviewPanel';
 export type { ChatPreview } from '../../renderer/components/chat/chatPreviewPanel';
 export { useOpenInIde } from '../../renderer/components/chat/useOpenInIde';
+export { useOpenFileInIde } from '../../renderer/components/chat/useOpenFileInIde';

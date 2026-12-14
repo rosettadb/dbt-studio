@@ -222,6 +222,8 @@ describe('the Analytics page tools', () => {
         success: true,
         source: 'stored',
         markdownContent: '# Nine',
+        // Which page it was, for the card of the page in the chat
+        meta: { connectionId: 'c1', pageId: 'p9' },
       });
     });
 
@@ -285,6 +287,7 @@ describe('the Analytics page tools', () => {
         success: true,
         source: 'editor',
         markdownContent: '# Live',
+        meta: { connectionId: 'c1', pageId: 'p1' },
       });
       expect(request.mock.calls[0][1]).toEqual({
         connectionId: 'c1',
@@ -301,6 +304,7 @@ describe('the Analytics page tools', () => {
         success: true,
         source: 'stored',
         markdownContent: '# Stored',
+        meta: { connectionId: 'c1', pageId: 'p1' },
       });
       expect(pages.get).toHaveBeenCalledWith('c1', 'p1');
     });
@@ -322,7 +326,12 @@ describe('the Analytics page tools', () => {
 
       await expect(
         run(tools().analytics_active_page_write, { markdownContent: '# New' }),
-      ).resolves.toEqual({ success: true, applied: true, source: 'editor' });
+      ).resolves.toEqual({
+        success: true,
+        applied: true,
+        source: 'editor',
+        meta: { connectionId: 'c1', pageId: 'p1' },
+      });
 
       expect(request.mock.calls[0][1]).toEqual({
         connectionId: 'c1',
@@ -342,7 +351,12 @@ describe('the Analytics page tools', () => {
           markdownContent: '# New',
           pageId: 'p2',
         }),
-      ).resolves.toEqual({ success: true, applied: true, source: 'stored' });
+      ).resolves.toEqual({
+        success: true,
+        applied: true,
+        source: 'stored',
+        meta: { connectionId: 'c1', pageId: 'p2' },
+      });
 
       expect(pages.update).toHaveBeenCalledWith('c1', 'p2', {
         markdownContent: '# New',
@@ -416,6 +430,7 @@ describe('the Analytics page tools', () => {
       await expect(run(tools().analytics_active_page_run)).resolves.toEqual({
         success: true,
         source: 'editor',
+        meta: { connectionId: 'c1', pageId: 'p1' },
       });
       expect(request.mock.calls[0][1]).toMatchObject({ op: 'run' });
       expect(runPage).not.toHaveBeenCalled();
@@ -429,6 +444,7 @@ describe('the Analytics page tools', () => {
       await expect(run(tools().analytics_active_page_run)).resolves.toEqual({
         success: true,
         source: 'stored',
+        meta: { connectionId: 'c1', pageId: 'p1' },
       });
       expect(runPage).toHaveBeenCalledWith(
         'c1',
@@ -482,7 +498,12 @@ describe('the Analytics page tools', () => {
 
       await expect(
         run(tools().analytics_active_page_get_results),
-      ).resolves.toEqual({ success: true, source: 'editor', ...summary });
+      ).resolves.toEqual({
+        success: true,
+        source: 'editor',
+        ...summary,
+        meta: { connectionId: 'c1', pageId: 'p1' },
+      });
       expect(lastRunOf).not.toHaveBeenCalled();
     });
 
@@ -491,7 +512,12 @@ describe('the Analytics page tools', () => {
 
       await expect(
         run(tools().analytics_active_page_get_results),
-      ).resolves.toEqual({ success: true, source: 'stored', ...summary });
+      ).resolves.toEqual({
+        success: true,
+        source: 'stored',
+        ...summary,
+        meta: { connectionId: 'c1', pageId: 'p1' },
+      });
       expect(lastRunOf).toHaveBeenCalledWith('c1', 'p1');
     });
 
@@ -508,6 +534,7 @@ describe('the Analytics page tools', () => {
         durations: {},
         results: {},
         note: expect.stringContaining('have not been run yet'),
+        meta: { connectionId: 'c1', pageId: 'p1' },
       });
       expect(runPage).not.toHaveBeenCalled();
     });

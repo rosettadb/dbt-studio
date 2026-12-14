@@ -65,9 +65,26 @@ type Props = {
     duckLakeReady?: boolean;
     originalSql?: string;
   };
+  /**
+   * For a narrow place (the side panel of the AI workspace): the buttons of
+   * the toolbar are their icons, with what they do as a tooltip.
+   */
+  compact?: boolean;
 };
 
-export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
+// A toolbar button that is its icon only.
+const compactButtonSx = {
+  minWidth: 0,
+  px: 0.75,
+  '& .MuiButton-startIcon': { mx: 0 },
+  '& .MuiButton-endIcon': { ml: 0, mr: -0.5 },
+} as const;
+
+export const QueryResult: React.FC<Props> = ({
+  results,
+  exportContext,
+  compact = false,
+}) => {
   const formatNumber = React.useCallback((n: number) => {
     try {
       return new Intl.NumberFormat('de-DE').format(n);
@@ -699,9 +716,14 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
         startIcon={viewMode === 'table' ? <CsvIcon /> : <BarChartIcon />}
         endIcon={<ArrowDropDownIcon />}
         onClick={handlePreviewMenuOpen}
-        sx={{ minWidth: 90, flex: '0 0 auto' }}
+        aria-label={compact ? 'View as table or chart' : undefined}
+        sx={
+          compact
+            ? { ...compactButtonSx, flex: '0 0 auto' }
+            : { minWidth: 90, flex: '0 0 auto' }
+        }
       >
-        {viewMode === 'table' ? 'Table' : 'Chart'}
+        {!compact && (viewMode === 'table' ? 'Table' : 'Chart')}
       </Button>
       <Menu
         anchorEl={previewAnchorEl}
@@ -758,9 +780,14 @@ export const QueryResult: React.FC<Props> = ({ results, exportContext }) => {
             endIcon={<ArrowDropDownIcon />}
             onClick={handleExportMenuOpen}
             disabled={!hasRows || isExporting}
-            sx={{ flex: '0 0 auto' }}
+            aria-label={compact ? 'Export' : undefined}
+            sx={
+              compact
+                ? { ...compactButtonSx, flex: '0 0 auto' }
+                : { flex: '0 0 auto' }
+            }
           >
-            {isExporting ? 'Exporting...' : 'Export'}
+            {!compact && (isExporting ? 'Exporting...' : 'Export')}
           </Button>
         </span>
       </Tooltip>

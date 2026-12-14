@@ -8,7 +8,10 @@ import {
   screens,
   workspaceTabRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
-import { chatScopes } from '../../../src/renderer/components/chat/contributions/registry';
+import {
+  chatScopes,
+  chatToolWidgets,
+} from '../../../src/renderer/components/chat/contributions/registry';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { analyticsManifest } from '../../../src/extensions/analytics/manifest.shared';
 import { analyticsRenderer } from '../../../src/extensions/analytics/renderer';
@@ -117,6 +120,11 @@ describe('Analytics extension', () => {
     // How its assistant presents itself: it works on an open page of a
     // picked connection, under Studio's own empty-chat text.
     const chat = { scope: 'analytics', toolMode: 'agent', isStreaming: false };
+    // The card of a page in the full-window chat
+    expect(chatToolWidgets.list().map((widget) => widget.id)).toContain(
+      'analytics.page-card',
+    );
+
     const scope = chatScopes.get('analytics');
     expect(scope?.badge).toMatchObject({ label: 'ANALYTICS' });
     expect(scope?.badge?.tooltip({ ...chat } as never)).toBe(
@@ -152,6 +160,9 @@ describe('Analytics extension', () => {
     expect(screens.get('analytics')).toBeUndefined();
     expect(dashboardCards.get('analytics')).toBeUndefined();
     expect(chatScopes.get('analytics')).toBeUndefined();
+    expect(chatToolWidgets.list().map((widget) => widget.id)).not.toContain(
+      'analytics.page-card',
+    );
   });
 
   it('answers the agent about the Analytics pages that are open in the window', async () => {

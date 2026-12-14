@@ -8,7 +8,7 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AppLayout } from '../../../extensionApi/studio/layout';
 import {
   buildConnectionDropdownItems,
@@ -23,6 +23,7 @@ import {
 } from '../../../extensionApi/studio/controllers';
 import type { SupportedConnectionTypes } from '../../../extensionApi/studio/types';
 import { AnalyticsSidebar } from './AnalyticsSidebar';
+import type { AnalyticsOpenRequest } from './analyticsChatWidget';
 import { AnalyticsEditor } from './AnalyticsEditor';
 import { AnalyticsPagesGallery } from './bi/gallery/AnalyticsPagesGallery';
 
@@ -114,10 +115,33 @@ const AnalyticsScreen: React.FC = () => {
     setConnectionId,
   ]);
 
-  // A page belongs to one connection: switching connections closes it.
+  // A page belongs to one connection: switching connections closes it,
+  // or opens the page the switch was made for (see the open request).
+  const pageToOpen = useRef<string | null>(null);
   useEffect(() => {
-    setActivePageId(null);
+    setActivePageId(pageToOpen.current);
+    pageToOpen.current = null;
   }, [connectionId]);
+
+  // Opened from a chat ("Open in Analytics") with `state.open`: the page on
+  // its connection. The connection is switched to first, as picking it
+  // does; the page opens once it is the connection of the screen.
+  const location = useLocation();
+  const openRequest = (location.state as { open?: AnalyticsOpenRequest } | null)
+    ?.open;
+  useEffect(() => {
+    if (!openRequest?.connectionId || !openRequest.pageId) return;
+    if (openRequest.connectionId === connectionId) {
+      setActivePageId(openRequest.pageId);
+    } else {
+      pageToOpen.current = openRequest.pageId;
+      setConnectionId(openRequest.connectionId);
+    }
+    // Handled once: coming back to the screen does not open it again.
+    navigate(location.pathname, { replace: true, state: {} });
+    // The request is what asks; the connection changing is its outcome.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
 
   const [verticalSizes, setVerticalSizes] = useState<(number | string)[]>(
     () => {

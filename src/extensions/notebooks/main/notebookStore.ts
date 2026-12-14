@@ -283,5 +283,6 @@ export function pythonNotebookStoreOps(
       ),
     'cell-run': (args) => withNotebook((ops) => ops['cell-run'](args)),
     'cell-result': (args) => withNotebook((ops) => ops['cell-result'](args)),
+    'cell-outputs': (args) => withNotebook((ops) => ops['cell-outputs'](args)),
   };
 }

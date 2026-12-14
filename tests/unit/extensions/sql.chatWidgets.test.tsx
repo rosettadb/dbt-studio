@@ -1,10 +1,14 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import {
   sqlCodeBlockRenderer,
   sqlToolCallWidget,
 } from '../../../src/extensions/sql/renderer/sqlChatWidgets';
+import {
+  ChatPreviewProvider,
+  type ChatPreviewHost,
+} from '../../../src/renderer/components/chat/chatPreviewPanel';
 import type {
   ChatCodeBlockProps,
   ChatToolCall,
@@ -20,6 +24,39 @@ jest.mock('react-markdown', () => ({
 jest.mock('remark-gfm', () => () => undefined);
 jest.mock('rehype-highlight', () => () => undefined);
 
+// The result pane of the SQL Editor: here it says what it was given.
+const mockQueryResult = jest.fn();
+jest.mock('../../../src/extensions/sql/renderer/queryResult', () => ({
+  QueryResult: (props: {
+    results: { data?: Array<Record<string, unknown>>; originalSql?: string };
+  }) => {
+    mockQueryResult(props);
+    const { results } = props;
+    return (
+      <div data-testid="full-result" data-sql={results.originalSql}>
+        {JSON.stringify(results.data)}
+      </div>
+    );
+  },
+}));
+// The editor of the working copy, as a plain text field.
+jest.mock('@monaco-editor/react', () => ({
+  __esModule: true,
+  default: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label="Statement"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
 const mockExecute = jest.fn();
 jest.mock('../../../src/renderer/services', () => ({
   connectorsServices: {
@@ -30,7 +67,7 @@ jest.mock('../../../src/renderer/services', () => ({
 // The connections and DuckLake instances the user has.
 jest.mock('../../../src/extensionApi/studio/controllers', () => ({
   useGetConnections: () => ({
-    data: [{ id: 'c1', connection: { name: 'Warehouse' } }],
+    data: [{ id: 'c1', connection: { name: 'Warehouse', type: 'postgres' } }],
   }),
   useDuckLakeInstances: () => ({ data: [{ id: 'lake1', name: 'Lake' }] }),
 }));
@@ -86,6 +123,7 @@ const open = () =>
 beforeEach(() => {
   location = undefined;
   mockExecute.mockReset();
+  mockQueryResult.mockClear();
   mockSetIsAiWorkspace.mockReset();
 });
 
@@ -158,7 +196,21 @@ describe('SQL in a code block of an answer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
 
-    expect(await screen.findByText('Ran in 3ms.')).toBeTruthy();
+    // The rows as the SQL Editor shows them, under the card
+    expect((await screen.findByTestId('full-result')).textContent).toBe(
+      '[{"n":1}]',
+    );
+    expect(screen.getByText('Your run')).toBeTruthy();
+    expect(mockQueryResult).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        compact: true,
+        exportContext: {
+          connectionType: 'postgres',
+          connectionId: 'c1',
+          originalSql: 'select 1',
+        },
+      }),
+    );
     expect(mockExecute).toHaveBeenCalledTimes(1);
     expect(mockExecute).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: 'c1', query: 'select 1' }),
@@ -188,5 +240,182 @@ describe('SQL in a code block of an answer', () => {
     expect(
       screen.queryByRole('button', { name: 'Open in SQL Editor' }),
     ).toBeNull();
+  });
+});
+
+describe('a query in the side panel', () => {
+  const ASSISTANT_SQL = 'select id from users';
+  const call: ChatToolCall = {
+    id: 'call-9',
+    toolName: 'studio_sql_query',
+    args: { connectionId: 'c1', sql: ASSISTANT_SQL },
+    result: {
+      ok: true,
+      output: [
+        'Query Results (40 rows total, showing first 1):',
+        'Columns: id',
+        'Row 1: {"id":7}',
+      ].join('\n'),
+    },
+    status: 'done',
+  };
+
+  let target: HTMLElement;
+  let host: ChatPreviewHost;
+  beforeEach(() => {
+    target = document.createElement('div');
+    document.body.appendChild(target);
+    host = {
+      available: true,
+      target,
+      ownerKey: 'call-9',
+      setTarget: jest.fn(),
+      show: jest.fn(),
+      hide: jest.fn(),
+    };
+  });
+  afterEach(() => target.remove());
+
+  const renderPinned = (value: ChatPreviewHost = host) => {
+    const props: ChatToolWidgetProps = { ...chat, conversationId: 7, call };
+    return inChat(
+      <ChatPreviewProvider value={value}>
+        {/* eslint-disable-next-line react/jsx-props-no-spreading */}
+        <sqlToolCallWidget.Component {...props} />
+      </ChatPreviewProvider>,
+    );
+  };
+
+  it('is offered on the card, and asks the chat window for the panel', () => {
+    renderPinned({ ...host, target: null, ownerKey: null });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open in the side panel' }),
+    );
+
+    expect(host.show).toHaveBeenCalledWith('call-9');
+  });
+
+  it('starts from what the assistant did: its statement, and the rows it got', () => {
+    const { container } = renderPinned();
+    const panel = within(target);
+
+    expect(
+      (panel.getByLabelText('Statement') as HTMLTextAreaElement).value,
+    ).toBe(ASSISTANT_SQL);
+    expect(
+      panel.getByText(
+        'These are the rows the assistant got. Run the statement for the full result.',
+      ),
+    ).toBeTruthy();
+    expect(panel.getByText('7')).toBeTruthy();
+    expect(panel.getByText('First 1 of 40 rows')).toBeTruthy();
+    // Nothing ran by itself
+    expect(mockExecute).not.toHaveBeenCalled();
+    // The card keeps the rows of the assistant too
+    expect(within(container).getByText('7')).toBeTruthy();
+  });
+
+  it('runs the statement the user changed, and leaves the card as the assistant wrote it', async () => {
+    mockExecute.mockResolvedValue({
+      success: true,
+      data: [{ id: 1 }, { id: 2 }],
+      fields: [{ name: 'id', type: 'int' }],
+      rowCount: 2,
+      duration: 4,
+    });
+    const { container } = renderPinned();
+    const panel = within(target);
+
+    fireEvent.change(panel.getByLabelText('Statement'), {
+      target: { value: 'select id from users limit 2' },
+    });
+    fireEvent.click(panel.getByRole('button', { name: 'Run' }));
+
+    const result = await panel.findByTestId('full-result');
+    expect(result.textContent).toBe('[{"id":1},{"id":2}]');
+    expect(result.getAttribute('data-sql')).toBe(
+      'select id from users limit 2',
+    );
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionId: 'c1',
+        query: 'select id from users limit 2',
+      }),
+    );
+    // The record of the conversation: the statement and the rows of the
+    // assistant, and no result of the user's in it while the panel has it
+    expect(within(container).getByText(/select id from users/u)).toBeTruthy();
+    expect(within(container).queryByText(/limit 2/u)).toBeNull();
+    expect(within(container).getByText('7')).toBeTruthy();
+    expect(within(container).queryByTestId('full-result')).toBeNull();
+  });
+
+  it('goes back to the statement of the assistant', () => {
+    renderPinned();
+    const panel = within(target);
+    const statement = () =>
+      (panel.getByLabelText('Statement') as HTMLTextAreaElement).value;
+
+    expect(
+      panel.queryByRole('button', {
+        name: "Reset to the assistant's statement",
+      }),
+    ).toBeNull();
+
+    fireEvent.change(panel.getByLabelText('Statement'), {
+      target: { value: 'select 2' },
+    });
+    fireEvent.click(
+      panel.getByRole('button', { name: "Reset to the assistant's statement" }),
+    );
+
+    expect(statement()).toBe(ASSISTANT_SQL);
+  });
+
+  it('asks before it runs a changed statement that changes data', () => {
+    renderPinned();
+    const panel = within(target);
+
+    fireEvent.change(panel.getByLabelText('Statement'), {
+      target: { value: 'delete from users' },
+    });
+    fireEvent.click(panel.getByRole('button', { name: 'Run' }));
+
+    expect(
+      within(screen.getByRole('dialog')).getByText(/delete from users/u),
+    ).toBeTruthy();
+    expect(mockExecute).not.toHaveBeenCalled();
+  });
+
+  it('opens the statement as the user changed it in the SQL Editor', () => {
+    renderPinned();
+    const panel = within(target);
+
+    fireEvent.change(panel.getByLabelText('Statement'), {
+      target: { value: 'select 2' },
+    });
+    fireEvent.click(panel.getByRole('button', { name: 'Open in SQL Editor' }));
+
+    expect(location?.state).toEqual({
+      open: { connectionId: 'c1', sql: 'select 2' },
+    });
+  });
+
+  it('shows why a statement failed, and keeps the statement to work on', async () => {
+    mockExecute.mockResolvedValue({
+      success: false,
+      error: 'relation "userz" does not exist',
+    });
+    renderPinned();
+    const panel = within(target);
+
+    fireEvent.click(panel.getByRole('button', { name: 'Run' }));
+
+    expect((await panel.findByRole('alert')).textContent).toBe(
+      'relation "userz" does not exist',
+    );
+    expect(panel.getByLabelText('Statement')).toBeTruthy();
   });
 });

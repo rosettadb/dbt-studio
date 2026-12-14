@@ -1,5 +1,4 @@
 import React from 'react';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import type {
   ChatCodeBlockProps,
   ChatCodeBlockRenderer,
@@ -7,23 +6,24 @@ import type {
   ChatToolWidgetProps,
 } from '../../../extensionApi/renderer';
 import {
-  ChatSqlCard,
   connectionIdOfToolCall,
   runnableConnectionId,
   sqlOfToolCall,
   tableOfToolCall,
   useOpenInIde,
-  type ChatCodeCardAction,
 } from '../../../extensionApi/studio/chatWidgets';
 import {
   useDuckLakeInstances,
   useGetConnections,
 } from '../../../extensionApi/studio/controllers';
+import type { SupportedConnectionTypes } from '../../../extensionApi/studio/types';
+import { SqlChatCard } from './SqlChatCard';
 
 /**
- * What the SQL Editor adds to the full-window chat (scope `studio`): the
- * card of a query with "Open in SQL Editor", for the calls of the SQL tools
- * and for the SQL an answer shows in a code block.
+ * What the SQL Editor adds to the full-window chat (scope `studio`): its
+ * own card of a query (the statement, Run, and in the side panel a small
+ * SQL Editor with the full result) for the calls of the SQL tools and for
+ * the SQL an answer shows in a code block.
  */
 
 /** The scope of the full-window chat. */
@@ -42,60 +42,62 @@ export interface SqlEditorOpenRequest {
   sql?: string;
 }
 
-/** The name of a connection (or DuckLake instance) as the user knows it. */
-const useConnectionName = (connectionId?: string): string | undefined => {
+/**
+ * A connection (or DuckLake instance) as the user knows it: its name, and
+ * for a connection what kind it is. Empty for one that is gone.
+ */
+const useChatConnection = (
+  connectionId?: string,
+): { name?: string; type?: SupportedConnectionTypes } => {
   const { data: connections = [] } = useGetConnections();
   const { data: instances = [] } = useDuckLakeInstances();
-  if (!connectionId) return undefined;
+  if (!connectionId) return {};
   if (connectionId.startsWith('ducklake-')) {
-    return instances.find(
-      (instance) => `ducklake-${instance.id}` === connectionId,
-    )?.name;
+    return {
+      name: instances.find(
+        (instance) => `ducklake-${instance.id}` === connectionId,
+      )?.name,
+    };
   }
-  return connections.find((connection) => connection.id === connectionId)
-    ?.connection.name;
+  const found = connections.find(
+    (connection) => connection.id === connectionId,
+  )?.connection;
+  return { name: found?.name, type: found?.type };
 };
 
-/** The "Open in SQL Editor" button of a card, when its connection is known. */
+/** Opens a statement in the SQL Editor, in the tab of its connection. */
 const useOpenInSqlEditor = (
   connectionId: string | undefined,
-  sql: string | undefined,
-): ChatCodeCardAction[] => {
+): ((sql: string) => void) | undefined => {
   const openInIde = useOpenInIde();
   return React.useMemo(
     () =>
       connectionId
-        ? [
-            {
-              id: 'open-in-sql-editor',
-              label: 'Open in SQL Editor',
-              icon: <OpenInNewIcon />,
-              onClick: () => {
-                const open: SqlEditorOpenRequest = { connectionId, sql };
-                openInIde(SQL_EDITOR_PATH, { open });
-              },
-            },
-          ]
-        : [],
-    [connectionId, sql, openInIde],
+        ? (sql: string) => {
+            const open: SqlEditorOpenRequest = { connectionId, sql };
+            openInIde(SQL_EDITOR_PATH, { open });
+          }
+        : undefined,
+    [connectionId, openInIde],
   );
 };
 
 const SqlToolCallCard: React.FC<ChatToolWidgetProps> = ({ call }) => {
   const sql = sqlOfToolCall(call);
   const connectionId = connectionIdOfToolCall(call);
-  const connectionName = useConnectionName(connectionId);
-  const actions = useOpenInSqlEditor(connectionId, sql);
+  const connection = useChatConnection(connectionId);
+  const openInSqlEditor = useOpenInSqlEditor(connectionId);
   const table = React.useMemo(() => tableOfToolCall(call), [call]);
   if (!sql) return null;
   return (
-    <ChatSqlCard
+    <SqlChatCard
       cardKey={call.id}
       sql={sql}
-      subtitle={connectionName}
+      connectionName={connection.name}
       connectionId={runnableConnectionId(connectionId)}
+      connectionType={connection.type}
       initialTable={table}
-      actions={actions}
+      openInSqlEditor={openInSqlEditor}
     />
   );
 };
@@ -120,19 +122,20 @@ const SqlCodeBlockCard: React.FC<ChatCodeBlockProps> = ({
 }) => {
   // A block has no id of its own; this one holds while it is on screen.
   const cardKey = React.useId();
-  const connectionName = useConnectionName(lastConnectionId);
-  const actions = useOpenInSqlEditor(lastConnectionId, code);
+  // The connection is the one the conversation last worked on: the card
+  // says which, so Run is never a guess for the user. One that is gone
+  // leaves the statement only.
+  const connection = useChatConnection(lastConnectionId);
+  const known = connection.name ? lastConnectionId : undefined;
+  const openInSqlEditor = useOpenInSqlEditor(known);
   return (
-    <ChatSqlCard
+    <SqlChatCard
       cardKey={cardKey}
       title={filename ?? 'SQL'}
-      // The connection is the one the conversation last worked on: the
-      // card says which, so Run is never a guess for the user.
-      subtitle={connectionName}
-      connectionId={
-        connectionName ? runnableConnectionId(lastConnectionId) : undefined
-      }
-      actions={connectionName ? actions : []}
+      connectionName={connection.name}
+      connectionId={runnableConnectionId(known)}
+      connectionType={connection.type}
+      openInSqlEditor={openInSqlEditor}
       sql={code}
     />
   );

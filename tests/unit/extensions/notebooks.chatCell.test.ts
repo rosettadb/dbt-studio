@@ -136,19 +136,23 @@ describe('a cell of a SQL notebook', () => {
 describe('a cell of a Python notebook', () => {
   beforeEach(() => mockKindOf.mockResolvedValue('python'));
 
+  // The outputs as the notebook holds them, not summarized for the agent
+  const outputs = [{ output_type: 'stream', name: 'stdout', text: '1\n' }];
+
   it('runs as the card shows it and comes back with its outputs', async () => {
     const result = { cellId: 'a', outputs: [], finished: true };
     mockRequestPython.mockImplementation(
       notebookOf({
         'cell-read': { type: 'code', source: 'print(1)' },
         'cell-run': result,
+        'cell-outputs': { outputs },
       }),
     );
 
     await expect(
       runChatCell({ ...cell, expectedSource: 'print(1)' }),
-    ).resolves.toEqual({ status: 'done', kind: 'python', result });
-    expect(mockRequestPython).toHaveBeenLastCalledWith(
+    ).resolves.toEqual({ status: 'done', kind: 'python', result, outputs });
+    expect(mockRequestPython).toHaveBeenCalledWith(
       7,
       target,
       'cell-run',
@@ -160,7 +164,34 @@ describe('a cell of a Python notebook', () => {
       },
       135_000,
     );
+    expect(opsOf(mockRequestPython)).toEqual([
+      'cell-read',
+      'cell-run',
+      'cell-outputs',
+    ]);
     expect(mockRequestSql).not.toHaveBeenCalled();
+  });
+
+  it('reads what a cell last came back with, with its outputs as the notebook holds them', async () => {
+    const result = { cellId: 'a', outputs: [] };
+    mockRequestPython.mockImplementation(
+      notebookOf({ 'cell-result': result, 'cell-outputs': { outputs } }),
+    );
+
+    await expect(readChatCellResult(cell)).resolves.toEqual({
+      status: 'done',
+      kind: 'python',
+      result,
+      outputs,
+    });
+    expect(mockRequestPython).toHaveBeenLastCalledWith(
+      7,
+      target,
+      'cell-outputs',
+      { cellId: 'a' },
+    );
+    // Reading runs nothing
+    expect(opsOf(mockRequestPython)).toEqual(['cell-result', 'cell-outputs']);
   });
 
   it('says why a cell cannot run now', async () => {

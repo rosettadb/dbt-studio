@@ -296,5 +296,10 @@ export function createAgentOps(
       const { cell, index } = locate(snapshot, cellId);
       return summarizeCell(cell, index, runPhase(snapshot, cellId));
     },
+
+    'cell-outputs': async ({ cellId }) => {
+      const { cell } = locate(getPort().snapshot(), cellId);
+      return { outputs: cell.outputs ?? [] };
+    },
   };
 }

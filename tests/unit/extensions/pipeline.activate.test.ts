@@ -9,7 +9,10 @@ import {
   settingsPages,
   slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
-import { chatToolCallRenderers } from '../../../src/renderer/components/chat/contributions/registry';
+import {
+  chatToolCallRenderers,
+  chatToolWidgets,
+} from '../../../src/renderer/components/chat/contributions/registry';
 import { listFileViews } from '../../../src/renderer/components/fileViews/registry';
 import { listTerminalPanels } from '../../../src/renderer/components/terminal/panels/registry';
 import { runCommand } from '../../../src/renderer/components/commandPalette/commands';
@@ -49,6 +52,10 @@ const contributed = () => ({
   card: dashboardCards.list().find((card) => card.id === 'pipeline')?.order,
   // How the chat shows the calls of the pipeline tools
   toolCalls: ids(chatToolCallRenderers.list()).filter((id) =>
+    id.startsWith('pipeline.'),
+  ),
+  // The card of a pipeline in the full-window chat
+  widgets: ids(chatToolWidgets.list()).filter((id) =>
     id.startsWith('pipeline.'),
   ),
 });
@@ -92,6 +99,7 @@ describe('Pipelines extension', () => {
       // Between Object Explorer (600) and ETL (800)
       card: 700,
       toolCalls: ['pipeline.read', 'pipeline.write'],
+      widgets: ['pipeline.graph-card'],
     });
     expect(host.getSnapshot()).toMatchObject([{ uiActive: true }]);
 
@@ -123,6 +131,7 @@ describe('Pipelines extension', () => {
       homeOverlays: [],
       card: undefined,
       toolCalls: [],
+      widgets: [],
     });
     expect(runCommand('pipeline.create')).toBe(false);
     expect(pipelineRunStore.getState().isCreateOpen).toBe(false);

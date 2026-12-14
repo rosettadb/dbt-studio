@@ -33,6 +33,7 @@ const PANEL_WIDTH = 420;
 const PANEL_MIN_WIDTH = 320;
 const PANEL_MAX_WIDTH = 760;
 const PANEL_WIDTH_KEY = 'aiWorkspace:sidePanelWidth';
+const RESIZING_CLASS = 'react-split--disabled';
 
 const clampWidth = (width: number) =>
   Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(width)));
@@ -71,6 +72,11 @@ const usePanelWidth = () => {
     const { cursor, userSelect } = document.body.style;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
+    // A <webview> in the panel (a chart board) gets its own mouse events,
+    // so the drag would stall once the cursor is over it. It lets them
+    // through while <body> has the class split-pane-react puts there for
+    // its own drags.
+    document.body.classList.add(RESIZING_CLASS);
     const onMove = (move: PointerEvent) => {
       // The edge is on the left: dragging it left makes the panel wider.
       latest = clampWidth(startWidth - (move.clientX - startX));
@@ -81,6 +87,7 @@ const usePanelWidth = () => {
       window.removeEventListener('pointerup', onUp);
       document.body.style.cursor = cursor;
       document.body.style.userSelect = userSelect;
+      document.body.classList.remove(RESIZING_CLASS);
       setIsResizing(false);
       save(latest);
     };

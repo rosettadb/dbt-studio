@@ -2,13 +2,17 @@ import React from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import type {
   ChatToolCall,
   ChatToolWidget,
   ChatToolWidgetProps,
 } from '../../../extensionApi/renderer';
-import { ChatToolIcon } from '../../../extensionApi/studio/chatToolCallDisplay';
+import {
+  ChatToolCode,
+  ChatToolIcon,
+} from '../../../extensionApi/studio/chatToolCallDisplay';
 import {
   ChatCodeCard,
   ChatRunConfirmDialog,
@@ -31,6 +35,8 @@ import {
   type ChatCellTarget,
 } from '../shared/chatCell';
 import { ipc } from './ipc';
+import { OutputPanel } from './notebook/OutputPanel';
+import { PythonCellOutputs } from './notebook/python/PythonCellOutputs';
 import {
   notebookCellKindOf,
   notebookCellSourceOf,
@@ -42,6 +48,11 @@ import {
  * under the calls of the tools that add, change, run or read a cell: the
  * source the call gave the cell, "Run cell", what the cell came back with,
  * and the way to the cell in the Notebooks screen.
+ *
+ * In the side panel the cell is shown as the notebook shows it: the output
+ * panel of a SQL cell (pages, chart, export) and the outputs of a Python
+ * cell (images, HTML, tables), read from the notebook when the card moves
+ * there. The cell is the notebook's: it is changed in the notebook.
  */
 
 const STUDIO_SCOPE = 'studio';
@@ -270,6 +281,39 @@ const CellResultView: React.FC<{
   );
 };
 
+/**
+ * What a cell came back with, as the notebook shows it. Falls back to the
+ * summary the conversation has when the notebook's own view has nothing to
+ * go by (no table, no outputs read yet).
+ */
+const CellFullResultView: React.FC<{
+  outcome: DoneOutcome;
+  target?: ChatCellTarget;
+  source?: string;
+}> = ({ outcome, target, source }) => {
+  if (
+    outcome.kind === 'sql' &&
+    outcome.output?.type === 'table' &&
+    target &&
+    source !== undefined
+  ) {
+    return (
+      <OutputPanel
+        compact
+        output={outcome.output}
+        connectionId={target.connectionId}
+        notebookId={target.notebookId}
+        cellId={target.cellId}
+        sql={source}
+      />
+    );
+  }
+  if (outcome.kind === 'python' && outcome.outputs?.length) {
+    return <PythonCellOutputs outputs={outcome.outputs} />;
+  }
+  return <CellResultView outcome={outcome} maxHeight="none" />;
+};
+
 type RunState = ChatCellOutcome | { status: 'idle' } | { status: 'running' };
 
 const NotebookCellCard: React.FC<ChatToolWidgetProps> = ({
@@ -332,6 +376,26 @@ const NotebookCellCard: React.FC<ChatToolWidgetProps> = ({
     ask(() => ipc.invoke(CHAT_CELL_RESULT_CHANNEL, target));
   };
 
+  // In the side panel the cell shows what the notebook has for it now: the
+  // call only carries the summary the assistant read. Read once when the
+  // card moves there, and only while the user has run nothing themselves.
+  // A notebook that cannot be read leaves what the call came back with.
+  const { isShown } = preview;
+  React.useEffect(() => {
+    if (!isShown || !target || run.status !== 'idle') return;
+    ipc
+      .invoke(CHAT_CELL_RESULT_CHANNEL, target)
+      .then((outcome: ChatCellOutcome) => {
+        if (!isMounted.current || outcome.status !== 'done') return undefined;
+        // The user may have pressed Run cell meanwhile: theirs stays.
+        setRun((current) => (current.status === 'idle' ? outcome : current));
+        return undefined;
+      })
+      .catch(() => undefined);
+    // Moving into the panel is what asks; a run or another render is not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isShown]);
+
   // The result on show: of the user's own run once there is one, of the
   // call until then.
   const fromCall = React.useMemo(() => outcomeOfCall(call), [call]);
@@ -346,8 +410,21 @@ const NotebookCellCard: React.FC<ChatToolWidgetProps> = ({
     return null;
   }
 
+  const canRun = Boolean(target) && source !== undefined && kind !== 'markdown';
+  const openInNotebooks =
+    connectionId && notebookId
+      ? () => {
+          const open: NotebookOpenRequest = {
+            connectionId,
+            notebookId,
+            cellId,
+          };
+          openInIde(NOTEBOOKS_PATH, { open });
+        }
+      : undefined;
+
   const actions: ChatCodeCardAction[] = [
-    ...(target && source !== undefined && kind !== 'markdown'
+    ...(canRun
       ? [
           {
             id: 'run-cell',
@@ -358,33 +435,26 @@ const NotebookCellCard: React.FC<ChatToolWidgetProps> = ({
           },
         ]
       : []),
-    ...(preview.available && shown
+    ...(preview.available && (shown || target)
       ? [
           {
             id: 'side-panel',
             label: preview.isShown
-              ? 'Show the result under the cell'
-              : 'Show the result in the side panel',
+              ? 'Close in the side panel'
+              : 'Open in the side panel',
             icon: <ViewSidebarOutlinedIcon />,
             active: preview.isShown,
             onClick: preview.toggle,
           },
         ]
       : []),
-    ...(connectionId && notebookId
+    ...(openInNotebooks
       ? [
           {
             id: 'open-in-notebooks',
             label: 'Open in Notebooks',
             icon: <OpenInNewIcon />,
-            onClick: () => {
-              const open: NotebookOpenRequest = {
-                connectionId,
-                notebookId,
-                cellId,
-              };
-              openInIde(NOTEBOOKS_PATH, { open });
-            },
+            onClick: openInNotebooks,
           },
         ]
       : []),
@@ -395,7 +465,75 @@ const NotebookCellCard: React.FC<ChatToolWidgetProps> = ({
     run.status === 'running' ||
     run.status === 'error' ||
     stillRunning ||
+    preview.isShown ||
     Boolean(shown);
+
+  // In the side panel: the cell as the notebook shows it.
+  const inPanel = (
+    <Box
+      data-testid="notebook-chat-cell"
+      sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}
+    >
+      <Typography variant="caption" color="text.secondary" noWrap>
+        {title}
+      </Typography>
+      {source !== undefined && (
+        <ChatToolCode
+          code={source}
+          language={kind ?? 'text'}
+          highlight
+          preSx={{
+            overflowX: 'auto',
+            maxHeight: 180,
+            fontSize: '0.75rem',
+          }}
+        />
+      )}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 0.75,
+        }}
+      >
+        {canRun && (
+          <Button
+            size="small"
+            variant="contained"
+            disableElevation
+            startIcon={<PlayArrowIcon />}
+            disabled={run.status === 'running'}
+            onClick={() => runCell()}
+          >
+            Run cell
+          </Button>
+        )}
+        {target && (
+          <Button size="small" startIcon={<RefreshIcon />} onClick={readResult}>
+            Read the output again
+          </Button>
+        )}
+        <Box sx={{ flex: 1 }} />
+        {openInNotebooks && (
+          <Button
+            size="small"
+            startIcon={<OpenInNewIcon />}
+            onClick={openInNotebooks}
+          >
+            Open in Notebooks
+          </Button>
+        )}
+      </Box>
+      {run.status === 'running' && <Note>Running…</Note>}
+      {run.status === 'error' && <Note error>{run.error}</Note>}
+      {shown ? (
+        <CellFullResultView outcome={shown} target={target} source={source} />
+      ) : (
+        run.status === 'idle' && <Note>The cell has no output yet.</Note>
+      )}
+    </Box>
+  );
 
   return (
     <>
@@ -428,21 +566,14 @@ const NotebookCellCard: React.FC<ChatToolWidgetProps> = ({
                 </Button>
               </Box>
             )}
-            {shown &&
-              run.status !== 'error' &&
-              run.status !== 'running' &&
+            {(shown || preview.isShown) &&
               preview.place(
-                <CellResultView outcome={shown} />,
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                  <Typography variant="caption" color="text.secondary" noWrap>
-                    {title}
-                  </Typography>
-                  <CellResultView outcome={shown} maxHeight="none" />
-                </Box>,
+                shown && run.status !== 'error' && run.status !== 'running' ? (
+                  <CellResultView outcome={shown} />
+                ) : null,
+                inPanel,
               )}
-            {shown && preview.isShown && (
-              <Note>The result is in the side panel.</Note>
-            )}
+            {preview.isShown && <Note>The cell is in the side panel.</Note>}
           </Box>
         )}
       </ChatCodeCard>

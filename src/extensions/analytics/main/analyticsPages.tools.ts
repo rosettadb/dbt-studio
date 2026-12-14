@@ -77,6 +77,15 @@ function extractComponentNames(markdownContent: string): string[] {
   return [...names];
 }
 
+/**
+ * Which page a call worked on, on its result. The ids are often not in the
+ * input (the page the chat is attached to is used then), and the card of
+ * the page in the chat has to know them to show the page.
+ */
+const pageMeta = (connectionId: string, pageId: string) => ({
+  meta: { connectionId, pageId },
+});
+
 const NOT_RUN_YET: AnalyticsPageResultsSummary = {
   statuses: {},
   errors: {},
@@ -137,6 +146,7 @@ export function createStudioAnalyticsPagesTools(
             success: true,
             source: 'editor',
             markdownContent: answer.data.markdownContent,
+            ...pageMeta(connectionId, pageId),
           };
         }
         if (isExamplePageId(pageId)) return EXAMPLE_NOT_OPEN;
@@ -145,6 +155,7 @@ export function createStudioAnalyticsPagesTools(
           success: true,
           source: 'stored',
           markdownContent: stored.markdownContent,
+          ...pageMeta(connectionId, pageId),
         };
       },
     }),
@@ -177,7 +188,12 @@ export function createStudioAnalyticsPagesTools(
           notifyAnalyticsPagesChanged(connectionId, pageId);
           source = 'stored';
         }
-        const result = { success: true, applied: true, source };
+        const result = {
+          success: true,
+          applied: true,
+          source,
+          ...pageMeta(connectionId, pageId),
+        };
 
         // Report page problems so the agent can fix them on its next turn.
         const warnings = validatePage(markdownContent);
@@ -207,7 +223,13 @@ export function createStudioAnalyticsPagesTools(
           { connectionId, pageId },
           'run',
         );
-        if (answer.open) return { success: true, source: 'editor' };
+        if (answer.open) {
+          return {
+            success: true,
+            source: 'editor',
+            ...pageMeta(connectionId, pageId),
+          };
+        }
         if (isExamplePageId(pageId)) return EXAMPLE_NOT_OPEN;
         const stored = await AnalyticsPagesService.get(connectionId, pageId);
         // The page is not on screen, so a block that is not a plain read
@@ -227,7 +249,11 @@ export function createStudioAnalyticsPagesTools(
               cwd: `connection:${connectionId}`,
             }),
         );
-        return { success: true, source: 'stored' };
+        return {
+          success: true,
+          source: 'stored',
+          ...pageMeta(connectionId, pageId),
+        };
       },
     }),
 
@@ -249,7 +275,12 @@ export function createStudioAnalyticsPagesTools(
           'results',
         );
         if (answer.open) {
-          return { success: true, source: 'editor', ...answer.data };
+          return {
+            success: true,
+            source: 'editor',
+            ...answer.data,
+            ...pageMeta(connectionId, pageId),
+          };
         }
         if (isExamplePageId(pageId)) return EXAMPLE_NOT_OPEN;
         const lastRun = getStoredPageRun(connectionId, pageId);
@@ -259,9 +290,15 @@ export function createStudioAnalyticsPagesTools(
             source: 'stored',
             ...NOT_RUN_YET,
             note: 'The queries of this page have not been run yet. Run them with analytics_active_page_run.',
+            ...pageMeta(connectionId, pageId),
           };
         }
-        return { success: true, source: 'stored', ...lastRun };
+        return {
+          success: true,
+          source: 'stored',
+          ...lastRun,
+          ...pageMeta(connectionId, pageId),
+        };
       },
     }),
 
