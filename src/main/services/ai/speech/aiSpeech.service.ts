@@ -1,4 +1,4 @@
-import { app, systemPreferences } from 'electron';
+import { systemPreferences } from 'electron';
 import MainDatabaseService from '../../mainDatabase.service';
 import { findAiProvider } from '../providers/aiProviders';
 import { savedAiProviderContext } from '../providers/aiProviderContext';
@@ -94,20 +94,9 @@ export const synthesizeSpeech = async (input: {
  * macOS shows its dialog the first time; Windows only tells what the
  * privacy settings say. False means the user has to allow it in the
  * system settings.
- *
- * A Studio that is not packaged is not asked for by its own name: macOS
- * holds the program that started it responsible, and ends Studio on the
- * spot when that program does not declare the microphone. So there the
- * question is never put; an answer macOS already has is still used.
  */
 export const requestMicrophoneAccess = async (): Promise<boolean> => {
   if (process.platform === 'darwin') {
-    if (
-      !app.isPackaged &&
-      systemPreferences.getMediaAccessStatus('microphone') === 'not-determined'
-    ) {
-      return false;
-    }
     return systemPreferences.askForMediaAccess('microphone');
   }
   if (process.platform === 'win32') {
