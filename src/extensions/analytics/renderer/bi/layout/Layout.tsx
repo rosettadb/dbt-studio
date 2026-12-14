@@ -18,6 +18,7 @@ import type { BiImplProps } from '../registry.types';
 import { propBool, propNumber, propString, resolveComponent } from '../props';
 import { NodeList } from '../NodeList';
 import { useBiPage, useBiScope } from '../context';
+import { CanvasEditContext } from '../canvas/CanvasEditContext';
 import { CanvasSectionBody } from '../canvas/CanvasSectionBody';
 
 const GAPS: Record<string, number> = { none: 0, sm: 1, md: 2, lg: 3 };
@@ -110,9 +111,39 @@ export const BiTabs: React.FC<BiImplProps> = ({ node, props }) => {
           />
         ))}
       </MuiTabs>
-      <CanvasSectionBody node={tabs[current]}>
-        <NodeList nodes={tabs[current].children} />
-      </CanvasSectionBody>
+      <Box sx={{ display: 'grid' }}>
+        {tabs.map((tab, i) => {
+          const isActive = i === current;
+          return isActive ? (
+            <Box
+              // eslint-disable-next-line react/no-array-index-key
+              key={i}
+              sx={{ gridArea: '1 / 1', minWidth: 0 }}
+            >
+              <CanvasSectionBody node={tab}>
+                <NodeList nodes={tab.children} />
+              </CanvasSectionBody>
+            </Box>
+          ) : (
+            <Box
+              // eslint-disable-next-line react/no-array-index-key
+              key={i}
+              aria-hidden="true"
+              sx={{
+                gridArea: '1 / 1',
+                minWidth: 0,
+                visibility: 'hidden',
+                pointerEvents: 'none',
+                userSelect: 'none',
+              }}
+            >
+              <CanvasEditContext.Provider value={null}>
+                <NodeList nodes={tab.children} />
+              </CanvasEditContext.Provider>
+            </Box>
+          );
+        })}
+      </Box>
     </Box>
   );
 };

@@ -37,6 +37,7 @@ import {
   propValueFor,
   removeBlock,
   removeComponentAt,
+  serializeProp,
   setComponentProp,
   sqlBlock,
   topLevelBlocks,
@@ -52,6 +53,8 @@ import type {
 import { getComponentSpec } from '../../../shared/analyticsBi/specs';
 import {
   PropEditorDialog,
+  type ChildSectionItem,
+  type ChildSectionsConfig,
   type NewQuery,
   type PropDraft,
   type SchemaTableInfo,
@@ -634,6 +637,34 @@ export const Canvas: React.FC<CanvasProps> = ({
     openEditorForNew(markdown, next, snippet, prevFuture);
   };
 
+  /** Extracts editable child Tab / AccordionItem entries for the edit dialog. */
+  const childSectionsFor = (
+    node: ComponentNode | null,
+  ): ChildSectionsConfig | undefined => {
+    if (!node) return undefined;
+    if (node.tag !== 'Tabs' && node.tag !== 'Accordion') return undefined;
+    const childTag = node.tag === 'Tabs' ? 'Tab' : 'AccordionItem';
+    const labelProp = node.tag === 'Tabs' ? 'label' : 'title';
+    const itemLabel = node.tag === 'Tabs' ? 'Tab' : 'Section';
+    const items: ChildSectionItem[] = node.children
+      .filter(
+        (c): c is ComponentNode => c.type === 'component' && c.tag === childTag,
+      )
+      .map((child, i) => {
+        const prop = child.props.find((p) => p.name === labelProp);
+        const label =
+          prop?.value.kind === 'string'
+            ? prop.value.value
+            : `${itemLabel} ${i + 1}`;
+        return { line: child.line, label };
+      });
+    return {
+      heading: node.tag === 'Tabs' ? 'Tabs' : 'Sections',
+      itemLabel,
+      items,
+    };
+  };
+
   /** Saves the edit dialog's changes to the component whose tag starts on `line`. */
   const applyChanges = (
     line: number,
@@ -641,11 +672,57 @@ export const Canvas: React.FC<CanvasProps> = ({
     changes: Record<string, PropDraft>,
     newQueries: NewQuery[],
     body?: string,
+    nextSections?: ChildSectionItem[],
   ) => {
+    let base = markdown;
+    if (nextSections && (tag === 'Tabs' || tag === 'Accordion')) {
+      const childTag = tag === 'Tabs' ? 'Tab' : 'AccordionItem';
+      const labelProp = tag === 'Tabs' ? 'label' : 'title';
+      const itemLabel = tag === 'Tabs' ? 'Tab' : 'Section';
+      const existing =
+        childSectionsFor(findComponentAt(parsed.nodes, line))?.items ?? [];
+      // Apply deletions and renames from bottom to top so earlier line numbers stay valid.
+      const byLine = new Map(
+        nextSections
+          .filter(
+            (s): s is ChildSectionItem & { line: number } =>
+              s.line !== undefined,
+          )
+          .map((s) => [s.line, s]),
+      );
+      const sortedExisting = [...existing].sort(
+        (a, b) => (b.line ?? 0) - (a.line ?? 0),
+      );
+      sortedExisting.forEach((orig, idx) => {
+        if (orig.line === undefined) return;
+        const kept = byLine.get(orig.line);
+        if (!kept) {
+          base = removeComponentAt(base, orig.line, childTag);
+        } else {
+          const nextLabel = kept.label.trim() || `${itemLabel} ${idx + 1}`;
+          if (nextLabel !== orig.label) {
+            base = setComponentProp(base, orig.line, labelProp, {
+              kind: 'string',
+              value: nextLabel,
+            });
+          }
+        }
+      });
+      nextSections.forEach((item, idx) => {
+        if (item.line !== undefined) return;
+        const nextLabel = item.label.trim() || `${itemLabel} ${idx + 1}`;
+        const attr = serializeProp(labelProp, {
+          kind: 'string',
+          value: nextLabel,
+        });
+        const snippet = `<${childTag} ${attr}>\n  Content goes here.\n</${childTag}>`;
+        base = insertInside(base, line, tag, null, snippet);
+      });
+    }
     const withProps = Object.entries(changes).reduce((text, [name, raw]) => {
       const value = raw === '' ? undefined : propValueFor(tag, name, raw);
       return setComponentProp(text, line, name, value);
-    }, markdown);
+    }, base);
     // The text inside the tag goes in before the queries, for the same reason.
     const edited =
       body === undefined ? withProps : setBlockText(withProps, line, body);
@@ -1143,8 +1220,18 @@ export const Canvas: React.FC<CanvasProps> = ({
               ? (getBlockText(markdown, editing.line) ?? '')
               : undefined
           }
-          onSave={(changes, newQueries, body) => {
-            applyChanges(editing.line, editing.tag, changes, newQueries, body);
+          childSections={childSectionsFor(
+            findComponentAt(parsed.nodes, editing.line),
+          )}
+          onSave={(changes, newQueries, body, nextSections) => {
+            applyChanges(
+              editing.line,
+              editing.tag,
+              changes,
+              newQueries,
+              body,
+              nextSections,
+            );
             setEditing(null);
           }}
         />

@@ -375,4 +375,43 @@ describe('drops between blocks and the edit dialog', () => {
     expect(next).toContain('  <Tab label="Tab 1">\n    <Divider />\n  </Tab>');
     expect(next).not.toContain('Content goes here.');
   });
+
+  it('adds, renames, and removes tabs from the Edit Tabs dialog', () => {
+    const md = [
+      '<Tabs>',
+      '  <Tab label="Tab 1">',
+      '    First content.',
+      '  </Tab>',
+      '</Tabs>',
+    ].join('\n');
+    const onMarkdownChange = jest.fn();
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <Canvas
+          markdown={md}
+          onMarkdownChange={onMarkdownChange}
+          renderBlock={() => null}
+        />
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Tabs' }));
+    expect(screen.getByText('Edit Tabs')).toBeTruthy();
+
+    // Rename Tab 1 and add Tab 2.
+    fireEvent.change(screen.getByLabelText('Tab 1 label'), {
+      target: { value: 'Overview' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tab' }));
+    fireEvent.change(screen.getByLabelText('Tab 2 label'), {
+      target: { value: 'Details' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onMarkdownChange).toHaveBeenCalled();
+    const next = onMarkdownChange.mock.calls[0][0] as string;
+    expect(next).toContain('<Tab label="Overview">');
+    expect(next).toContain('<Tab label="Details">');
+    expect(next).toContain('First content.');
+  });
 });

@@ -21,11 +21,13 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  IconButton,
   MenuItem,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
+import { Add, DeleteOutline } from '@mui/icons-material';
 import {
   canonicalPropName,
   getComponentSpec,
@@ -55,6 +57,19 @@ export interface NewQuery {
   sql: string;
 }
 
+/** One child section (Tab or AccordionItem) managed inside the parent's edit dialog. */
+export interface ChildSectionItem {
+  /** 1-based line of an existing child tag, or undefined for newly added ones. */
+  line?: number;
+  label: string;
+}
+
+export interface ChildSectionsConfig {
+  heading: string;
+  itemLabel: string;
+  items: ChildSectionItem[];
+}
+
 export interface PropEditorDialogProps {
   open: boolean;
   tag: string;
@@ -71,9 +86,12 @@ export interface PropEditorDialogProps {
     changes: Record<string, PropDraft>,
     newQueries: NewQuery[],
     body?: string,
+    childSections?: ChildSectionItem[],
   ) => void;
   /** Text inside the element (for example a Markdown block), edited as a text area. */
   bodyText?: string;
+  /** Editable child sections (e.g. Tabs → Tab items, Accordion → AccordionItem items). */
+  childSections?: ChildSectionsConfig;
 }
 
 // ── Table sources ───────────────────────────────────────────────────────────
@@ -376,6 +394,7 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
   queryRows,
   tables = [],
   bodyText,
+  childSections,
   onClose,
   onSave,
 }) => {
@@ -389,14 +408,18 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
   >({});
 
   const [body, setBody] = useState(bodyText ?? '');
+  const [sections, setSections] = useState<ChildSectionItem[]>(
+    () => childSections?.items ?? [],
+  );
 
   useEffect(() => {
     if (open) {
       setBody(bodyText ?? '');
       setDraft(initial);
       setPicked({});
+      setSections(childSections?.items ?? []);
     }
-  }, [open, initial]);
+  }, [open, initial, bodyText, childSections]);
 
   const dataOptions = useMemo<DataOption[]>(
     () => [
@@ -496,13 +519,25 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
       );
     const used =
       typeof dataValue === 'string' ? picked[dataValue.trim()] : undefined;
-    onSave(
-      changes,
+    const sectionsChanged =
+      childSections !== undefined &&
+      (sections.length !== childSections.items.length ||
+        sections.some(
+          (item, i) =>
+            item.line !== childSections.items[i]?.line ||
+            item.label !== childSections.items[i]?.label,
+        ));
+    const queriesToAdd =
       used && !used.exists
         ? [{ name: used.query.name, sql: used.query.sql }]
-        : [],
-      bodyText !== undefined && body !== bodyText ? body : undefined,
-    );
+        : [];
+    const nextBody =
+      bodyText !== undefined && body !== bodyText ? body : undefined;
+    if (sectionsChanged) {
+      onSave(changes, queriesToAdd, nextBody, sections);
+    } else {
+      onSave(changes, queriesToAdd, nextBody);
+    }
   };
 
   const renderField = (p: PropSpec) => {
@@ -1008,6 +1043,98 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
               })
             : spec.props.map(renderField)}
         </Box>
+        {childSections && (
+          <Box sx={{ mt: 1.5 }}>
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                borderBottom: 1,
+                borderColor: 'divider',
+                pb: 0.5,
+                mb: 1,
+              }}
+            >
+              <Typography
+                sx={{
+                  fontSize: 10,
+                  fontWeight: 600,
+                  letterSpacing: 0.6,
+                  textTransform: 'uppercase',
+                  color: 'text.secondary',
+                }}
+              >
+                {childSections.heading}
+              </Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<Add sx={{ fontSize: 14 }} />}
+                sx={{ ...BUTTON_SX, height: 22, fontSize: 11, px: 1 }}
+                onClick={() =>
+                  setSections((prev) => [
+                    ...prev,
+                    {
+                      label: `${childSections.itemLabel} ${prev.length + 1}`,
+                    },
+                  ])
+                }
+              >
+                Add {childSections.itemLabel.toLowerCase()}
+              </Button>
+            </Box>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+              {sections.map((item, idx) => (
+                <Box
+                  // eslint-disable-next-line react/no-array-index-key
+                  key={item.line ?? `new-${idx}`}
+                  sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}
+                >
+                  <TextField
+                    hiddenLabel
+                    size="small"
+                    fullWidth
+                    placeholder={`${childSections.itemLabel} ${idx + 1}`}
+                    inputProps={{
+                      'aria-label': `${childSections.itemLabel} ${idx + 1} label`,
+                    }}
+                    sx={CONTROL_SX}
+                    value={item.label}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSections((prev) =>
+                        prev.map((s, i) =>
+                          i === idx ? { ...s, label: val } : s,
+                        ),
+                      );
+                    }}
+                  />
+                  <Tooltip
+                    title={`Remove ${childSections.itemLabel.toLowerCase()}`}
+                  >
+                    <span>
+                      <IconButton
+                        size="small"
+                        color="error"
+                        aria-label={`Remove ${childSections.itemLabel} ${idx + 1}`}
+                        disabled={sections.length <= 1}
+                        onClick={() =>
+                          setSections((prev) =>
+                            prev.filter((_, i) => i !== idx),
+                          )
+                        }
+                        sx={{ p: 0.5 }}
+                      >
+                        <DeleteOutline sx={{ fontSize: 16 }} />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        )}
       </DialogContent>
       <DialogActions
         sx={{

@@ -25,7 +25,8 @@ export const CanvasSectionBody: React.FC<{
         onDrop={handlers.onDrop}
         sx={{
           position: 'relative',
-          minHeight: node.children.length === 0 ? 48 : undefined,
+          minHeight: 64,
+          p: 0.5,
           borderRadius: 1,
           border: 1,
           borderColor: zone === 'inside' ? 'primary.main' : 'transparent',
