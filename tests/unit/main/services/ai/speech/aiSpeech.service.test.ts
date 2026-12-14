@@ -1,4 +1,4 @@
-import { systemPreferences } from 'electron';
+import { app, systemPreferences } from 'electron';
 import MainDatabaseService from '../../../../../../src/main/services/mainDatabase.service';
 import { registerAiProvider } from '../../../../../../src/main/services/ai/providers/aiProviders';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../../../../../src/main/services/ai/speech/aiSpeech.service';
 
 jest.mock('electron', () => ({
+  app: { isPackaged: true },
   systemPreferences: {
     askForMediaAccess: jest.fn(),
     getMediaAccessStatus: jest.fn(),
@@ -160,13 +161,51 @@ describe('microphone access', () => {
   const setPlatform = (value: string) =>
     Object.defineProperty(process, 'platform', { value });
 
-  afterEach(() => setPlatform(platform));
+  const setPackaged = (value: boolean) =>
+    Object.defineProperty(app, 'isPackaged', { value, configurable: true });
+
+  beforeEach(() => {
+    (systemPreferences.askForMediaAccess as jest.Mock).mockReset();
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReset();
+  });
+  afterEach(() => {
+    setPlatform(platform);
+    setPackaged(true);
+  });
 
   it('asks macOS, which shows its dialog the first time', async () => {
     setPlatform('darwin');
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue(
+      'not-determined',
+    );
     (systemPreferences.askForMediaAccess as jest.Mock).mockResolvedValue(false);
 
     await expect(requestMicrophoneAccess()).resolves.toBe(false);
+    expect(systemPreferences.askForMediaAccess).toHaveBeenCalledWith(
+      'microphone',
+    );
+  });
+
+  it('does not put the question for a Studio that is not packaged: macOS would end it', async () => {
+    setPlatform('darwin');
+    setPackaged(false);
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue(
+      'not-determined',
+    );
+
+    await expect(requestMicrophoneAccess()).resolves.toBe(false);
+    expect(systemPreferences.askForMediaAccess).not.toHaveBeenCalled();
+  });
+
+  it('uses the answer macOS already has for a Studio that is not packaged', async () => {
+    setPlatform('darwin');
+    setPackaged(false);
+    (systemPreferences.getMediaAccessStatus as jest.Mock).mockReturnValue(
+      'granted',
+    );
+    (systemPreferences.askForMediaAccess as jest.Mock).mockResolvedValue(true);
+
+    await expect(requestMicrophoneAccess()).resolves.toBe(true);
     expect(systemPreferences.askForMediaAccess).toHaveBeenCalledWith(
       'microphone',
     );
