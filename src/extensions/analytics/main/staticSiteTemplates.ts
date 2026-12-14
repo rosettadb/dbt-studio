@@ -6,6 +6,8 @@
  * analytics runtime bundle from CDN-served React/MUI/Recharts.
  */
 
+import type { StaticQuerySnapshot } from '../shared/analyticsBi';
+
 export interface StaticPageMeta {
   id: string;
   title: string;
@@ -22,11 +24,15 @@ export interface StaticPageData {
   themeMode: 'light' | 'dark';
   builtAt: string;
   truncated: Record<string, boolean>;
-  /** Filter values the queries were run with (Plan 97); shown read-only. */
+  /** Filter values the queries were run with (Plan 97). */
   inputs?: Record<
     string,
     { value: unknown; label?: unknown; start?: unknown; end?: unknown }
   >;
+  /** Discrete inputs that are interactive in the exported HTML page. */
+  interactiveInputs?: string[];
+  /** Pre-computed results for affected queries, keyed by snapshotKey(). */
+  querySnapshots?: Record<string, StaticQuerySnapshot>;
 }
 
 // ─── HTML safety helpers ─────────────────────────────────────────────────────

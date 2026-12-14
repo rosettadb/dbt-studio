@@ -29,6 +29,8 @@ export interface BiPagePreviewProps {
   pageId?: string;
   inputs?: InputState;
   onInputChange?: (name: string, value: InputValue) => void;
+  /** When set, only these input names are editable (used by static exports). */
+  interactiveInputs?: string[];
   /** Show attribute warnings (editor). */
   showWarnings?: boolean;
   /**
@@ -53,6 +55,7 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
   pageId,
   inputs,
   onInputChange,
+  interactiveInputs,
   showWarnings = false,
   showQueries,
   parseDelayMs = 300,
@@ -93,6 +96,11 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
     [graph],
   );
 
+  const interactiveSet = useMemo(
+    () => (interactiveInputs ? new Set(interactiveInputs) : undefined),
+    [interactiveInputs],
+  );
+
   const contextValue = useMemo<BiPageContextValue>(
     () => ({
       results: queryCache,
@@ -103,6 +111,7 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
       inputs: inputs ?? fallbackInputs,
       setInput: onInputChange ?? (() => undefined),
       readOnlyInputs: !onInputChange,
+      interactiveInputs: interactiveSet,
       showWarnings,
       showQueries:
         showQueries ??
@@ -122,6 +131,7 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
       inputs,
       fallbackInputs,
       onInputChange,
+      interactiveSet,
       showWarnings,
       showQueries,
       parsed,

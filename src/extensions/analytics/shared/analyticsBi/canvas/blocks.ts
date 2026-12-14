@@ -304,18 +304,58 @@ function leadingSpace(text: string): string {
   return (text.match(/^\s*/) ?? [''])[0];
 }
 
+const SECTION_PLACEHOLDERS: ReadonlySet<string> = new Set([
+  'Content goes here.',
+  'Text or a component goes here.',
+]);
+
+/**
+ * Removes starter placeholder lines (e.g. "Content goes here.") directly inside
+ * the container `[parentIndex, endIndex]` and returns the adjusted insertion
+ * index `at`.
+ */
+function stripDirectPlaceholders(
+  lines: string[],
+  parentIndex: number,
+  endIndex: number,
+  at: number,
+): number {
+  let depth = 0;
+  const toRemove: number[] = [];
+  for (let i = parentIndex + 1; i < endIndex; i += 1) {
+    const trimmed = lines[i].trim();
+    if (depth === 0 && SECTION_PLACEHOLDERS.has(trimmed)) {
+      toRemove.push(i);
+    } else {
+      const tokens = lines[i].match(/<\/?[A-Z][\w.]*[^>]*>/g) ?? [];
+      for (let t = 0; t < tokens.length; t += 1) {
+        const tok = tokens[t];
+        if (tok.startsWith('</')) depth = Math.max(0, depth - 1);
+        else if (!tok.endsWith('/>')) depth += 1;
+      }
+    }
+  }
+  let nextAt = at;
+  for (let k = toRemove.length - 1; k >= 0; k -= 1) {
+    const idx = toRemove[k];
+    lines.splice(idx, 1);
+    if (idx < nextAt) nextAt -= 1;
+  }
+  return nextAt;
+}
+
 /**
  * Where a child goes inside the container opening at `parentIndex` (0-based):
  * before the child at `beforeIndex`, or at its end when that is null. Returns
- * the line to insert at and the indent for the new lines, or null when the
- * container cannot take children.
+ * the line to insert at, the container's closing line, and the indent for the
+ * new lines, or null when the container cannot take children.
  */
 function locateInside(
   lines: string[],
   parentIndex: number,
   parentTag: string,
   beforeIndex: number | null,
-): { at: number; indent: string } | null {
+): { at: number; end: number; indent: string } | null {
   if (parentIndex < 0 || parentIndex >= lines.length) return null;
   const pattern = new RegExp(`</?${parentTag}(?![\\w.])[^>]*>`, 'g');
   const first = lines[parentIndex].match(pattern);
@@ -327,11 +367,12 @@ function locateInside(
   if (beforeIndex === null) {
     return {
       at: end,
+      end,
       indent: `${leadingSpace(lines[parentIndex])}  `,
     };
   }
   if (beforeIndex <= parentIndex || beforeIndex >= end) return null;
-  return { at: beforeIndex, indent: leadingSpace(lines[beforeIndex]) };
+  return { at: beforeIndex, end, indent: leadingSpace(lines[beforeIndex]) };
 }
 
 /**
@@ -349,18 +390,20 @@ export function insertInside(
   snippet: string,
 ): string {
   const lines = markdown.split('\n');
+  const parentIndex = parentLine - 1;
   const spot = locateInside(
     lines,
-    parentLine - 1,
+    parentIndex,
     parentTag,
     beforeLine === null ? null : beforeLine - 1,
   );
   if (!spot) return markdown;
+  const at = stripDirectPlaceholders(lines, parentIndex, spot.end, spot.at);
   const body = snippet
     .trim()
     .split('\n')
     .map((line) => (line.trim() === '' ? '' : spot.indent + line));
-  lines.splice(spot.at, 0, ...body);
+  lines.splice(at, 0, ...body);
   return lines.join('\n');
 }
 
@@ -399,14 +442,16 @@ export function moveComponent(
   const rest = [...lines.slice(0, start), ...lines.slice(end + 1)];
   // Lines below the removed element move up by its length.
   const shift = (i: number) => (i > end ? i - count : i);
+  const shiftedParent = shift(parentIndex);
   const spot = locateInside(
     rest,
-    shift(parentIndex),
+    shiftedParent,
     parentTag,
     beforeIndex === null ? null : shift(beforeIndex),
   );
   if (!spot) return markdown;
 
+  const at = stripDirectPlaceholders(rest, shiftedParent, spot.end, spot.at);
   const sourceIndent = leadingSpace(lines[start]);
   const body = moved.map((line) => {
     if (line.trim() === '') return '';
@@ -415,7 +460,59 @@ export function moveComponent(
       : line.trimStart();
     return spot.indent + relative;
   });
-  rest.splice(spot.at, 0, ...body);
+  rest.splice(at, 0, ...body);
+  return rest.join('\n');
+}
+
+/**
+ * Moves the top-level block at `fromIndex` inside the container on `parentLine`,
+ * before the child on `beforeLine` (null: at the end). Used for non-component
+ * blocks such as plain Markdown paragraphs.
+ */
+export function moveBlockInside(
+  markdown: string,
+  fromIndex: number,
+  parentLine: number,
+  parentTag: string,
+  beforeLine: number | null,
+): string {
+  const blocks = topLevelBlocks(markdown);
+  const block = blocks[fromIndex];
+  if (!block) return markdown;
+
+  const lines = markdown.split('\n');
+  const start = block.startLine;
+  const end = block.endLine - 1;
+  const parentIndex = parentLine - 1;
+  const beforeIndex = beforeLine === null ? null : beforeLine - 1;
+  const inside = (i: number) => i >= start && i <= end;
+  if (inside(parentIndex) || (beforeIndex !== null && inside(beforeIndex))) {
+    return markdown;
+  }
+
+  const moved = lines.slice(start, block.endLine);
+  while (moved.length > 0 && moved[moved.length - 1].trim() === '') {
+    moved.pop();
+  }
+  if (moved.length === 0) return markdown;
+
+  const count = block.endLine - start;
+  const rest = [...lines.slice(0, start), ...lines.slice(block.endLine)];
+  const shift = (i: number) => (i > end ? i - count : i);
+  const shiftedParent = shift(parentIndex);
+  const spot = locateInside(
+    rest,
+    shiftedParent,
+    parentTag,
+    beforeIndex === null ? null : shift(beforeIndex),
+  );
+  if (!spot) return markdown;
+
+  const at = stripDirectPlaceholders(rest, shiftedParent, spot.end, spot.at);
+  const body = moved.map((line) =>
+    line.trim() === '' ? '' : spot.indent + line.trimStart(),
+  );
+  rest.splice(at, 0, ...body);
   return rest.join('\n');
 }
 

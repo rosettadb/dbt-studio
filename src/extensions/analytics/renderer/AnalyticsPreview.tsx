@@ -39,6 +39,8 @@ interface AnalyticsPreviewProps extends LegacyPreviewProps {
   inputs?: InputState;
   /** Plan 97 engine: called when a filter changes. Omit for read-only inputs. */
   onInputChange?: (name: string, value: InputValue) => void;
+  /** When set (static export), only these input names are editable. */
+  interactiveInputs?: string[];
   /** Plan 97 engine: show attribute warnings (editor only). */
   showWarnings?: boolean;
 }
@@ -187,6 +189,7 @@ export const AnalyticsPreview: React.FC<AnalyticsPreviewProps> = ({
   pageId,
   inputs,
   onInputChange,
+  interactiveInputs,
   showWarnings,
 }) => {
   if (usesLegacyEngine(markdownContent)) {
@@ -213,6 +216,7 @@ export const AnalyticsPreview: React.FC<AnalyticsPreviewProps> = ({
       pageId={pageId}
       inputs={inputs}
       onInputChange={onInputChange}
+      interactiveInputs={interactiveInputs}
       showWarnings={showWarnings}
     />
   );

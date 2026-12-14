@@ -3,6 +3,7 @@ import {
   insertBlock,
   insertInside,
   moveBlock,
+  moveBlockInside,
   moveComponent,
   propValueFor,
   removeBlock,
@@ -214,6 +215,35 @@ describe('insertInside', () => {
     expect(insertInside(md, 1, 'Col', null, '<Divider />')).toBe(md);
     expect(insertInside(ROW, 1, 'Stack', null, '<Divider />')).toBe(ROW);
   });
+
+  it('removes starter placeholder text when inserting into a section', () => {
+    const tab = [
+      '<Tabs>',
+      '  <Tab label="Tab 1">',
+      '    Content goes here.',
+      '  </Tab>',
+      '</Tabs>',
+    ].join('\n');
+    const next = insertInside(tab, 2, 'Tab', null, '<Divider />');
+    expect(next.split('\n')).toEqual([
+      '<Tabs>',
+      '  <Tab label="Tab 1">',
+      '    <Divider />',
+      '  </Tab>',
+      '</Tabs>',
+    ]);
+
+    const col = [
+      '<Row>',
+      '  <Col span={12}>',
+      '    Text or a component goes here.',
+      '  </Col>',
+      '</Row>',
+    ].join('\n');
+    expect(insertInside(col, 2, 'Col', null, '<Divider />')).not.toContain(
+      'Text or a component goes here.',
+    );
+  });
 });
 
 describe('moveComponent', () => {
@@ -247,6 +277,34 @@ describe('moveComponent', () => {
   it('refuses to move an element into itself', () => {
     const md = '<Stack>\n  <Stack>\n    <Divider />\n  </Stack>\n</Stack>';
     expect(moveComponent(md, 2, 'Stack', 2, 'Stack', null)).toBe(md);
+  });
+
+  it('strips placeholder text when moving an existing component into a Tab', () => {
+    const md = [
+      '<Divider />',
+      '',
+      '<Tabs>',
+      '  <Tab label="Tab 1">',
+      '    Content goes here.',
+      '  </Tab>',
+      '</Tabs>',
+    ].join('\n');
+    const next = moveComponent(md, 1, 'Divider', 4, 'Tab', null);
+    expect(next).not.toContain('Content goes here.');
+    expect(next).toContain('  <Tab label="Tab 1">\n    <Divider />\n  </Tab>');
+  });
+
+  it('moves a plain markdown block into a section and strips placeholder text', () => {
+    const md = [
+      'Hello world.',
+      '',
+      '<Box p={2}>',
+      '  Content goes here.',
+      '</Box>',
+    ].join('\n');
+    const next = moveBlockInside(md, 0, 3, 'Box', null);
+    expect(next).not.toContain('Content goes here.');
+    expect(next).toContain('<Box p={2}>\n  Hello world.\n</Box>');
   });
 });
 

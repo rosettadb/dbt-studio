@@ -60,16 +60,37 @@ export const CanvasNodeFrame: React.FC<{
 
   if (!edit) return children;
 
+  const isSection = SECTION_TAGS.has(node.tag);
+
   if (line === edit.rootLine) {
+    if (!isSection) {
+      return (
+        <CanvasSectionContext.Provider value={sectionValue}>
+          {children}
+        </CanvasSectionContext.Provider>
+      );
+    }
     return (
       <CanvasSectionContext.Provider value={sectionValue}>
-        {children}
+        <Box
+          onDragOver={handlers.onDragOver}
+          onDragLeave={handlers.onDragLeave}
+          onDrop={handlers.onDrop}
+          sx={{
+            minHeight: node.children.length === 0 ? 48 : undefined,
+            borderRadius: 1,
+            border: 1,
+            borderColor: zone === 'inside' ? 'primary.main' : 'transparent',
+            transition: 'border-color 0.15s',
+          }}
+        >
+          {children}
+        </Box>
       </CanvasSectionContext.Provider>
     );
   }
 
   const canEdit = Boolean(getComponentSpec(node.tag));
-  const isSection = SECTION_TAGS.has(node.tag);
   const canResize =
     node.tag === 'Col' && section?.parentTag === 'Row' && !dragging;
 
@@ -126,6 +147,8 @@ export const CanvasNodeFrame: React.FC<{
           flex: 1,
           minWidth: 0,
           minHeight: isSection && node.children.length === 0 ? 48 : undefined,
+          // Keep space above children in sections so the hover toolbar stays reachable.
+          ...(isSection ? { pt: 3.5, px: 0.5, pb: 0.5 } : {}),
           borderRadius: 1,
           border: 1,
           borderColor: zone === 'inside' ? 'primary.main' : 'transparent',

@@ -49,6 +49,7 @@ export function useCanvasDrop(node: ComponentNode) {
 
   /** Where a drop at the pointer's position would go, or null for none. */
   const locate = (e: React.DragEvent): Drop | null => {
+    if (edit?.movingLine === line) return null;
     const rect = e.currentTarget.getBoundingClientRect();
     const share = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
     if (section && SECTION_TAGS.has(section.parentTag)) {
@@ -72,6 +73,16 @@ export function useCanvasDrop(node: ComponentNode) {
       }
     }
     if (isSection) {
+      // Top-level sections (Grid, Stack, Box) keep their outer edges free so
+      // blocks can still be dropped above or below them.
+      if (
+        edit &&
+        line === edit.rootLine &&
+        rect.height > 0 &&
+        (share < 0.15 || share > 0.85)
+      ) {
+        return null;
+      }
       return {
         zone: 'inside',
         parentLine: line,

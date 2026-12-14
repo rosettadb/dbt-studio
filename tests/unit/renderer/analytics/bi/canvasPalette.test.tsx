@@ -6,6 +6,12 @@ import React from 'react';
 import { fireEvent, render, screen, createEvent } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { Canvas } from '../../../../../src/extensions/analytics/renderer/bi/canvas/Canvas';
+import { BiPagePreview } from '../../../../../src/extensions/analytics/renderer/bi/BiPagePreview';
+
+jest.mock(
+  '../../../../../src/extensions/analytics/renderer/bi/markdown/MarkdownText',
+  () => jest.requireActual('./markdownTextMock'),
+);
 
 const PAGE = ['---', 'title: Sales', '---', '', '<Divider />'].join('\n');
 
@@ -219,5 +225,113 @@ describe('drops between blocks and the edit dialog', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Layout' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add Row' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reverts the page when Cancel is clicked on a newly added chart', () => {
+    const { onMarkdownChange } = renderCanvas();
+    fireEvent.click(screen.getByRole('tab', { name: 'Charts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Bar Chart' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const last =
+      onMarkdownChange.mock.calls[onMarkdownChange.mock.calls.length - 1][0];
+    expect(last).toBe(PAGE);
+  });
+
+  it('accepts drops inside top-level Grid, Stack, and Box and clears placeholder text', () => {
+    const containers = [
+      {
+        md: '<Grid cols={2}>\n  Content goes here.\n</Grid>',
+        open: '<Grid cols={2}>',
+      },
+      {
+        md: '<Stack direction="column" spacing={2}>\n  Content goes here.\n</Stack>',
+        open: '<Stack direction="column" spacing={2}>',
+      },
+      {
+        md: '<Box p={2}>\n  Content goes here.\n</Box>',
+        open: '<Box p={2}>',
+      },
+    ];
+
+    containers.forEach(({ md, open }) => {
+      const onMarkdownChange = jest.fn();
+      const { unmount } = render(
+        <ThemeProvider theme={createTheme()}>
+          <Canvas
+            markdown={md}
+            onMarkdownChange={onMarkdownChange}
+            renderBlock={(blockMd) => (
+              <BiPagePreview
+                markdownContent={blockMd}
+                queryCache={{}}
+                queryStatuses={{}}
+              />
+            )}
+          />
+        </ThemeProvider>,
+      );
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Layout' }));
+      fireEvent.dragStart(screen.getByRole('button', { name: 'Add Divider' }), {
+        dataTransfer: { setData: jest.fn(), effectAllowed: '' },
+      });
+
+      const target = screen.getByText('Content goes here.');
+      fireEvent.dragOver(target, { dataTransfer: { dropEffect: '' } });
+      fireEvent.drop(target, { dataTransfer: { getData: () => 'Divider' } });
+
+      expect(onMarkdownChange).toHaveBeenCalled();
+      const next = onMarkdownChange.mock.calls[0][0] as string;
+      expect(next).toContain(`${open}\n  <Divider />`);
+      expect(next).not.toContain('Content goes here.');
+      unmount();
+    });
+  });
+
+  it('moves an existing top-level block into a Tab and clears placeholder text', () => {
+    const md = [
+      '<Divider />',
+      '',
+      '<Tabs>',
+      '  <Tab label="Tab 1">',
+      '    Content goes here.',
+      '  </Tab>',
+      '</Tabs>',
+    ].join('\n');
+    const onMarkdownChange = jest.fn();
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <Canvas
+          markdown={md}
+          onMarkdownChange={onMarkdownChange}
+          renderBlock={(blockMd) => (
+            <BiPagePreview
+              markdownContent={blockMd}
+              queryCache={{}}
+              queryStatuses={{}}
+            />
+          )}
+        />
+      </ThemeProvider>,
+    );
+
+    const dragHandle = screen.getByRole('button', {
+      name: 'Drag Divider to reorder',
+    });
+    fireEvent.dragStart(dragHandle, {
+      dataTransfer: { setData: jest.fn(), effectAllowed: '' },
+    });
+
+    const tabBody = screen.getByText('Content goes here.');
+    fireEvent.dragOver(tabBody, { dataTransfer: { dropEffect: '' } });
+    fireEvent.drop(tabBody, { dataTransfer: { getData: () => '0' } });
+
+    expect(onMarkdownChange).toHaveBeenCalled();
+    const next = onMarkdownChange.mock.calls[0][0] as string;
+    expect(next).toContain('  <Tab label="Tab 1">\n    <Divider />\n  </Tab>');
+    expect(next).not.toContain('Content goes here.');
   });
 });

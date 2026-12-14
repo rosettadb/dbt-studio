@@ -32,6 +32,7 @@ import {
   insertBlock,
   insertInside,
   moveBlock,
+  moveBlockInside,
   moveComponent,
   propValueFor,
   removeBlock,
@@ -300,6 +301,14 @@ const PALETTE_ITEMS: PaletteItem[] = [
 
 const PALETTE_MIME = 'application/x-rosetta-bi-element';
 const DEFAULT_DATA_QUERY = 'SELECT 1 AS value';
+const CONTAINER_TAGS = new Set([
+  'Row',
+  'Grid',
+  'Stack',
+  'Box',
+  'Tabs',
+  'Accordion',
+]);
 
 /**
  * Removes the placeholder `data` query a new chart starts with once nothing
@@ -379,6 +388,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     line: number;
     tag: string;
     props: RawProp[];
+    revertTo?: string;
   } | null>(null);
 
   // Undo and redo. Every edit made on the canvas goes through `commit`, so the
@@ -475,7 +485,8 @@ export const Canvas: React.FC<CanvasProps> = ({
     }
   };
 
-  const dragging = paletteDrag !== null || moveFrom !== null;
+  const dragging =
+    paletteDrag !== null || moveFrom !== null || dragFrom !== null;
 
   const firstDataName = (): { name: string; text: string } => {
     const sql = parsed.nodes.find((n) => n.type === 'sql');
@@ -491,7 +502,21 @@ export const Canvas: React.FC<CanvasProps> = ({
     if (!node || NO_EDITOR_AFTER_DROP.has(node.tag)) return;
     const spec = getComponentSpec(node.tag);
     if (!spec || (spec.props.length === 0 && node.tag !== 'Markdown')) return;
-    setEditing({ line, tag: node.tag, props: node.props });
+    setEditing({ line, tag: node.tag, props: node.props, revertTo: before });
+  };
+
+  const cancelEdit = () => {
+    if (editing?.revertTo !== undefined) {
+      const { revertTo } = editing;
+      const h = history.current;
+      if (h.past[h.past.length - 1] === revertTo) {
+        h.past = h.past.slice(0, -1);
+      }
+      h.expected = revertTo;
+      setHistoryVersion((v) => v + 1);
+      onMarkdownChange(revertTo);
+    }
+    setEditing(null);
   };
 
   /** Places an element before the block at `index` (past the end: at the end). */
@@ -592,7 +617,9 @@ export const Canvas: React.FC<CanvasProps> = ({
     lineOffset: block.startLine - prefixLines,
     rootLine: block.line,
     dragging,
-    movingLine: moveFrom?.line ?? null,
+    movingLine:
+      moveFrom?.line ??
+      (dragFrom !== null ? (blocks[dragFrom]?.line ?? null) : null),
     onEdit: (line: number, tag: string, props: RawProp[]) =>
       setEditing({ line, tag, props }),
     onRemove: (line: number, tag: string) =>
@@ -624,6 +651,33 @@ export const Canvas: React.FC<CanvasProps> = ({
             beforeLine,
           ),
         );
+        endDrag();
+      } else if (dragFrom !== null) {
+        const dragged = blocks[dragFrom];
+        if (dragged) {
+          if (dragged.kind === 'component' && dragged.tag) {
+            commit(
+              moveComponent(
+                markdown,
+                dragged.line,
+                dragged.tag,
+                parentLine,
+                parentTag,
+                beforeLine,
+              ),
+            );
+          } else {
+            commit(
+              moveBlockInside(
+                markdown,
+                dragFrom,
+                parentLine,
+                parentTag,
+                beforeLine,
+              ),
+            );
+          }
+        }
         endDrag();
       } else if (paletteDrag) {
         insertItemInside(paletteDrag, parentLine, parentTag, beforeLine);
@@ -848,6 +902,10 @@ export const Canvas: React.FC<CanvasProps> = ({
                 sx={{
                   position: 'relative',
                   minWidth: 0,
+                  // Reserve top space on container blocks so their hover toolbar stays reachable above child frames.
+                  ...(!readOnly && block.tag && CONTAINER_TAGS.has(block.tag)
+                    ? { pt: 4, px: 0.5, pb: 0.5 }
+                    : {}),
                   borderRadius: 1,
                   border: 1,
                   borderColor: 'transparent',
@@ -992,7 +1050,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           queries={pageQueries}
           queryRows={queryRows}
           tables={schemaTables}
-          onClose={() => setEditing(null)}
+          onClose={cancelEdit}
           bodyText={
             editing.tag === 'Markdown'
               ? (getBlockText(markdown, editing.line) ?? '')

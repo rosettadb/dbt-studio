@@ -16,12 +16,16 @@ import SettingsService from '../../../extensionApi/studioMain/settingsService';
 import { extractQueryReferences } from '../renderer/runtime/queryDependencyResolver';
 import DuckLakeService from '../../../extensionApi/studioMain/duckLakeService';
 import {
+  buildDiscreteCombinations,
   buildPageGraph,
   defaultFromOptions,
   defaultInputState,
   interpolateSql,
   parsePage,
+  queriesAffectedByInputs,
+  snapshotKey,
   type InputState,
+  type StaticQuerySnapshot,
 } from '../shared/analyticsBi';
 import {
   toSlug,
@@ -425,6 +429,97 @@ export class StaticSiteService {
           }
         }
 
+        // Pre-compute snapshots for discrete-option filters (single-select
+        // Dropdown, ButtonGroup, Checkbox) so they work interactively offline.
+        const { interactiveInputs, combinations } = buildDiscreteCombinations(
+          pageGraph.inputs,
+          queryResults,
+        );
+        const affectedNames =
+          interactiveInputs.length > 0
+            ? queriesAffectedByInputs(pageGraph, interactiveInputs)
+            : [];
+        let querySnapshots: Record<string, StaticQuerySnapshot> | undefined;
+
+        if (interactiveInputs.length > 0 && affectedNames.length > 0) {
+          querySnapshots = {};
+          const blockByName = new Map(orderedBlocks.map((b) => [b.name, b]));
+          const defaultKey = snapshotKey(interactiveInputs, exportInputs);
+
+          // Reuse the default pass results without re-querying.
+          const defaultSnap: StaticQuerySnapshot = {
+            queryResults: {},
+            queryStatuses: {},
+            queryErrors: {},
+          };
+          affectedNames.forEach((name) => {
+            defaultSnap.queryResults[name] = queryResults[name] ?? [];
+            defaultSnap.queryStatuses[name] = queryStatuses[name] ?? 'success';
+            defaultSnap.queryErrors[name] = queryErrors[name] ?? null;
+          });
+          querySnapshots[defaultKey] = defaultSnap;
+
+          for (let ci = 0; ci < combinations.length; ci += 1) {
+            const combo = combinations[ci];
+            if (combo.key === defaultKey) {
+              // eslint-disable-next-line no-continue
+              continue;
+            }
+            const comboInputs: InputState = {
+              ...exportInputs,
+              ...combo.values,
+            };
+            const comboResults: Record<string, any[]> = {};
+            const comboStatuses: Record<string, 'success' | 'error'> = {};
+            const comboErrors: Record<string, string | null> = {};
+            const mergedForRefs: Record<string, any[]> = { ...queryResults };
+
+            for (let ai = 0; ai < affectedNames.length; ai += 1) {
+              const qName = affectedNames[ai];
+              const block = blockByName.get(qName);
+              if (!block) {
+                // eslint-disable-next-line no-continue
+                continue;
+              }
+              let interpolatedSql: string;
+              try {
+                interpolatedSql = interpolateSql(
+                  block.sql,
+                  comboInputs,
+                  knownInputs,
+                );
+              } catch (err) {
+                comboResults[qName] = [];
+                comboStatuses[qName] = 'error';
+                comboErrors[qName] = (err as Error).message;
+                mergedForRefs[qName] = [];
+                // eslint-disable-next-line no-continue
+                continue;
+              }
+              const resolvedSql = substituteQueryRefs(
+                interpolatedSql,
+                mergedForRefs,
+              );
+              // eslint-disable-next-line no-await-in-loop
+              const result = await executeQueryInMain({
+                connectionId,
+                queryName: qName,
+                sql: resolvedSql,
+              });
+              comboResults[qName] = result.data;
+              comboStatuses[qName] = result.error ? 'error' : 'success';
+              comboErrors[qName] = result.error;
+              mergedForRefs[qName] = result.data;
+            }
+
+            querySnapshots[combo.key] = {
+              queryResults: comboResults,
+              queryStatuses: comboStatuses,
+              queryErrors: comboErrors,
+            };
+          }
+        }
+
         pageDataMap.set(meta.id, {
           pageTitle: meta.title,
           markdown: page.markdownContent ?? '',
@@ -435,6 +530,7 @@ export class StaticSiteService {
           builtAt: new Date().toISOString(),
           truncated,
           inputs: exportInputs,
+          ...(querySnapshots ? { interactiveInputs, querySnapshots } : {}),
         });
       }
 
