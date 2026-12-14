@@ -1,5 +1,6 @@
 import {
   appendBlock,
+  getBlockText,
   insertBlock,
   insertInside,
   moveBlock,
@@ -7,6 +8,7 @@ import {
   moveComponent,
   propValueFor,
   removeBlock,
+  setBlockText,
   setComponentProp,
   sqlBlock,
   topLevelBlocks,
@@ -336,6 +338,14 @@ describe('moveComponent', () => {
       value: 'C:\\path\\',
     });
     expect(withSlash).toContain('title={"C:\\\\path\\\\"}');
+  });
+
+  it('matches nested same-name tags in getBlockText and setBlockText', () => {
+    const md = '<Markdown>Outer <Markdown>inner</Markdown> tail</Markdown>';
+    expect(getBlockText(md, 1)).toBe('Outer <Markdown>inner</Markdown> tail');
+    expect(setBlockText(md, 1, 'Replaced')).toBe(
+      '<Markdown>Replaced</Markdown>',
+    );
   });
 });
 

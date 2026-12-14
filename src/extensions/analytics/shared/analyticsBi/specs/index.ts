@@ -1064,7 +1064,6 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'spacing',
         type: 'number',
-        min: 0,
         description: 'Space between children',
       },
     ],

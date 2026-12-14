@@ -241,8 +241,26 @@ function bodyRange(
     lineStart + tagMatch.index + 1 + tag.length,
   );
   if (!scan || scan.selfClosing) return null;
-  const close = markdown.indexOf(`</${tag}>`, scan.end);
-  return close < 0 ? null : { start: scan.end, end: close };
+  const openOrClose = new RegExp(`</?${tag}(?![\\w.])`, 'g');
+  openOrClose.lastIndex = scan.end;
+  let depth = 1;
+  let m = openOrClose.exec(markdown);
+  while (m !== null) {
+    if (m[0].startsWith('</')) {
+      const closeEnd = markdown.indexOf('>', m.index + m[0].length);
+      if (closeEnd < 0) return null;
+      depth -= 1;
+      if (depth === 0) return { start: scan.end, end: m.index };
+      openOrClose.lastIndex = closeEnd + 1;
+    } else {
+      const inner = scanTagAttributes(markdown, m.index + m[0].length);
+      if (!inner) return null;
+      if (!inner.selfClosing) depth += 1;
+      openOrClose.lastIndex = inner.end;
+    }
+    m = openOrClose.exec(markdown);
+  }
+  return null;
 }
 
 /** The text inside a block such as `<Markdown>…</Markdown>`, or null. */

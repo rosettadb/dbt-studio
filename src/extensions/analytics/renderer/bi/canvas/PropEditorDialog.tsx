@@ -9,7 +9,7 @@
  * queries and the connection's tables (the Data tab), and column fields offer
  * the columns of the chosen source.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Autocomplete,
   Box,
@@ -411,6 +411,7 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
   const [sections, setSections] = useState<ChildSectionItem[]>(
     () => childSections?.items ?? [],
   );
+  const lastNumberKeyRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     if (open) {
@@ -897,13 +898,22 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
           sx={CONTROL_SX}
           value={text}
           onKeyDown={(e) => {
-            if (
-              isNumber &&
-              p.min !== undefined &&
-              p.min >= 0 &&
-              e.key === '-'
-            ) {
-              e.preventDefault();
+            if (!isNumber) return;
+            const prevKey = lastNumberKeyRef.current[p.name];
+            lastNumberKeyRef.current[p.name] = e.key;
+            if (p.min !== undefined && p.min >= 0 && e.key === '-') {
+              const target = e.target as HTMLInputElement;
+              const pos = target.selectionStart;
+              const charBefore =
+                pos !== null && pos > 0 ? target.value[pos - 1] : undefined;
+              const afterExponent =
+                charBefore === 'e' ||
+                charBefore === 'E' ||
+                prevKey === 'e' ||
+                prevKey === 'E';
+              if (!afterExponent) {
+                e.preventDefault();
+              }
             }
           }}
           onBlur={() => {

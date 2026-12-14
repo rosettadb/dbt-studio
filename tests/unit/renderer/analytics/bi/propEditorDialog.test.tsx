@@ -206,6 +206,10 @@ describe('array and object values', () => {
     const level = screen.getAllByRole('spinbutton')[0];
     const notPrevented = fireEvent.keyDown(level, { key: '-' });
     expect(notPrevented).toBe(false);
+    // Allows '-' directly after 'e' for negative exponents (e.g. 1e-3).
+    fireEvent.keyDown(level, { key: 'e' });
+    const exponentMinus = fireEvent.keyDown(level, { key: '-' });
+    expect(exponentMinus).toBe(true);
   });
 
   it('validates min/max number pairs and blocks Save when inverted', () => {
