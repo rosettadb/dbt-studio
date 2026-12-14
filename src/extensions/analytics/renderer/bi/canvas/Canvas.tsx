@@ -310,6 +310,40 @@ const CONTAINER_TAGS = new Set([
   'Accordion',
 ]);
 
+function nodeReferencesQuery(nodes: PageNode[], queryName: string): boolean {
+  const identRe = new RegExp(`\\b${queryName}\\b`);
+  const exprRe = new RegExp(`\\{[^}]*\\b${queryName}\\b[^}]*\\}`);
+  return nodes.some((node) => {
+    if (node.type === 'component') {
+      const propHit = node.props.some((p) => {
+        if (p.name === 'data') {
+          if (p.value.kind === 'string')
+            return p.value.value.trim() === queryName;
+          if (p.value.kind === 'expr') return identRe.test(p.value.source);
+        }
+        return p.value.kind === 'expr' && identRe.test(p.value.source);
+      });
+      return propHit || nodeReferencesQuery(node.children, queryName);
+    }
+    if (node.type === 'markdown') {
+      return exprRe.test(node.source);
+    }
+    if (node.type === 'if') {
+      return node.branches.some(
+        (b) =>
+          (b.condition ? identRe.test(b.condition) : false) ||
+          nodeReferencesQuery(b.children, queryName),
+      );
+    }
+    if (node.type === 'each') {
+      return (
+        identRe.test(node.expr) || nodeReferencesQuery(node.children, queryName)
+      );
+    }
+    return false;
+  });
+}
+
 /**
  * Removes the placeholder `data` query a new chart starts with once nothing
  * on the page refers to it any more (for example after the chart was pointed
@@ -330,8 +364,7 @@ export function dropUnusedPlaceholderQuery(text: string): string {
   });
   if (idx < 0) return text;
   const without = removeBlock(text, idx);
-  const used =
-    /\bdata\s*=\s*(\{\s*data\s*\}|"data")|\{[^}]*\bdata\b[^}]*\}/.test(without);
+  const used = nodeReferencesQuery(parsePage(without).nodes, 'data');
   return used ? text : without;
 }
 const HISTORY_LIMIT = 100;
@@ -390,6 +423,9 @@ export const Canvas: React.FC<CanvasProps> = ({
     props: RawProp[];
     revertTo?: string;
   } | null>(null);
+  const editingOpenRef = useRef(false);
+  editingOpenRef.current = editing !== null;
+  const announceTimerRef = useRef<number | null>(null);
 
   // Undo and redo. Every edit made on the canvas goes through `commit`, so the
   // history holds the page as it was before each change. Edits made elsewhere
@@ -401,6 +437,12 @@ export const Canvas: React.FC<CanvasProps> = ({
     if (markdown !== history.current.expected) {
       history.current = { past: [], future: [], expected: markdown };
       setHistoryVersion((v) => v + 1);
+      // An external edit superseded any pending insertion; don't revert over it.
+      setEditing((prev) =>
+        prev?.revertTo !== undefined
+          ? { line: prev.line, tag: prev.tag, props: prev.props }
+          : prev,
+      );
     }
   }, [markdown]);
 
@@ -445,8 +487,9 @@ export const Canvas: React.FC<CanvasProps> = ({
       const target = e.target as HTMLElement | null;
       // Text fields, dialogs and the Markdown editor keep their own undo.
       if (
+        editingOpenRef.current ||
         target?.closest?.(
-          'input, textarea, select, [contenteditable="true"], .monaco-editor',
+          'input, textarea, select, [contenteditable="true"], [role="dialog"], .monaco-editor',
         )
       ) {
         return;
@@ -480,10 +523,26 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   /** Tells the page about new queries once the new Markdown has been rendered. */
   const announceQueries = (names: string[]) => {
+    if (announceTimerRef.current !== null) {
+      window.clearTimeout(announceTimerRef.current);
+      announceTimerRef.current = null;
+    }
     if (names.length > 0 && onQueriesAdded) {
-      window.setTimeout(() => onQueriesAdded(names), 100);
+      announceTimerRef.current = window.setTimeout(() => {
+        announceTimerRef.current = null;
+        onQueriesAdded(names);
+      }, 100);
     }
   };
+
+  useEffect(
+    () => () => {
+      if (announceTimerRef.current !== null) {
+        window.clearTimeout(announceTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const dragging =
     paletteDrag !== null || moveFrom !== null || dragFrom !== null;
@@ -502,10 +561,19 @@ export const Canvas: React.FC<CanvasProps> = ({
     if (!node || NO_EDITOR_AFTER_DROP.has(node.tag)) return;
     const spec = getComponentSpec(node.tag);
     if (!spec || (spec.props.length === 0 && node.tag !== 'Markdown')) return;
-    setEditing({ line, tag: node.tag, props: node.props, revertTo: before });
+    setEditing({
+      line,
+      tag: node.tag,
+      props: node.props,
+      revertTo: before,
+    });
   };
 
   const cancelEdit = () => {
+    if (announceTimerRef.current !== null) {
+      window.clearTimeout(announceTimerRef.current);
+      announceTimerRef.current = null;
+    }
     if (editing?.revertTo !== undefined) {
       const { revertTo } = editing;
       const h = history.current;
@@ -539,10 +607,16 @@ export const Canvas: React.FC<CanvasProps> = ({
     beforeLine: number | null,
   ) => {
     const data = item.needsData ? firstDataName() : undefined;
-    let next = markdown;
-    if (data?.text) next = appendBlock(next, data.text);
     const snippet = item.snippet(data?.name ?? '');
-    next = insertInside(next, parentLine, parentTag, beforeLine, snippet);
+    const placed = insertInside(
+      markdown,
+      parentLine,
+      parentTag,
+      beforeLine,
+      snippet,
+    );
+    if (placed === markdown) return;
+    const next = data?.text ? appendBlock(placed, data.text) : placed;
     commit(next);
     if (data?.text) announceQueries([data.name]);
     openEditorForNew(markdown, next, snippet);
@@ -635,6 +709,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           propValueFor('Col', 'span', String(span)),
         ),
       ),
+    clearDropAt: () => setDropAt(null),
     dropInside: (
       parentLine: number,
       parentTag: string,

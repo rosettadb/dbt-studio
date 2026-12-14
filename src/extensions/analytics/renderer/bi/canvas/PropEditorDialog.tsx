@@ -26,7 +26,10 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { getComponentSpec } from '../../../shared/analyticsBi/specs';
+import {
+  canonicalPropName,
+  getComponentSpec,
+} from '../../../shared/analyticsBi/specs';
 import type { PropSpec } from '../../../shared/analyticsBi/specs';
 import type { RawProp } from '../../../shared/analyticsBi/types';
 import { BUILT_IN_FORMATS } from '../../../shared/analyticsBi/format';
@@ -93,7 +96,12 @@ export function tableLabel(table: SchemaTableInfo): string {
 }
 
 function normalizeSql(sql: string): string {
-  return sql.replace(/\s+/g, ' ').trim().toLowerCase();
+  // Collapse whitespace and case outside double-quoted identifiers only.
+  return sql.trim().replace(/"(?:[^"]|"")*"|\s+|[^"\s]+/g, (tok) => {
+    if (tok.startsWith('"')) return tok;
+    if (/^\s+$/.test(tok)) return ' ';
+    return tok.toLowerCase();
+  });
 }
 
 /**
@@ -124,12 +132,16 @@ export function queryForTable(
 
 // ── Drafts ──────────────────────────────────────────────────────────────────
 
-/** Current attribute values as text, for the form. */
-function draftFromProps(props: RawProp[]): Record<string, PropDraft> {
+/** Current attribute values as text, for the form (canonicalizing aliases). */
+function draftFromProps(
+  tag: string,
+  props: RawProp[],
+): Record<string, PropDraft> {
   return props.reduce<Record<string, PropDraft>>((out, p) => {
-    if (p.value.kind === 'string') return { ...out, [p.name]: p.value.value };
-    if (p.value.kind === 'expr') return { ...out, [p.name]: p.value.source };
-    return { ...out, [p.name]: true };
+    const key = canonicalPropName(tag, p.name) ?? p.name;
+    if (p.value.kind === 'string') return { ...out, [key]: p.value.value };
+    if (p.value.kind === 'expr') return { ...out, [key]: p.value.source };
+    return { ...out, [key]: true };
   }, {});
 }
 
@@ -368,7 +380,7 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
   onSave,
 }) => {
   const spec = getComponentSpec(tag);
-  const initial = useMemo(() => draftFromProps(props), [props]);
+  const initial = useMemo(() => draftFromProps(tag, props), [tag, props]);
   const [draft, setDraft] =
     useState<Record<string, PropDraft | undefined>>(initial);
   // Tables picked as a source in this session, by the query name they will get.

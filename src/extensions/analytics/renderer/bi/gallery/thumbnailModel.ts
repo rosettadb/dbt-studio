@@ -60,9 +60,10 @@ function blocksFor(nodes: PageNode[], depth: number): ThumbBlock[] {
   const out: ThumbBlock[] = [];
   const push = (block: ThumbBlock) => {
     const last = out[out.length - 1];
-    if (block.kind === 'kpis' && last?.kind === 'kpis') last.count += 1;
+    if (block.kind === 'kpis' && last?.kind === 'kpis')
+      last.count += block.count;
     else if (block.kind === 'filters' && last?.kind === 'filters')
-      last.count += 1;
+      last.count += block.count;
     else out.push(block);
   };
 

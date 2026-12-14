@@ -8,7 +8,7 @@
 import { parsePage } from '../parser';
 import { scanTagAttributes } from '../parser/props';
 import type { PageNode, RawProp, RawPropValue } from '../types';
-import { getComponentSpec } from '../specs';
+import { canonicalPropName, getComponentSpec } from '../specs';
 
 /** One top-level block of a page, as the canvas shows it. */
 export interface CanvasBlock {
@@ -130,7 +130,7 @@ export function moveBlock(markdown: string, from: number, to: number): string {
 export function serializeProp(name: string, value: RawPropValue): string {
   if (value.kind === 'flag') return name;
   if (value.kind === 'expr') return `${name}={${value.source}}`;
-  if (!value.value.includes('"')) return `${name}="${value.value}"`;
+  if (!/["\\]/.test(value.value)) return `${name}="${value.value}"`;
   return `${name}={${JSON.stringify(value.value)}}`;
 }
 
@@ -209,7 +209,10 @@ export function setComponentProp(
   const scan = scanTagAttributes(markdown, tagOpen + 1 + tag.length);
   if (!scan) return markdown;
 
-  const props: RawProp[] = scan.props.filter((p) => p.name !== name);
+  const canonicalTarget = canonicalPropName(tag, name) ?? name;
+  const props: RawProp[] = scan.props.filter(
+    (p) => (canonicalPropName(tag, p.name) ?? p.name) !== canonicalTarget,
+  );
   if (value !== undefined) props.push({ name, value });
   const attrs = props.map((p) => ` ${serializeProp(p.name, p.value)}`).join('');
   // Keep the closing form the author used: `/>` for self-closing, `>` otherwise.
@@ -509,10 +512,25 @@ export function moveBlockInside(
   if (!spot) return markdown;
 
   const at = stripDirectPlaceholders(rest, shiftedParent, spot.end, spot.at);
+  const nonEmptyIndents = moved
+    .filter((line) => line.trim() !== '')
+    .map((line) => leadingSpace(line).length);
+  const commonIndent =
+    nonEmptyIndents.length > 0 ? Math.min(...nonEmptyIndents) : 0;
   const body = moved.map((line) =>
-    line.trim() === '' ? '' : spot.indent + line.trimStart(),
+    line.trim() === '' ? '' : spot.indent + line.slice(commonIndent),
   );
-  rest.splice(at, 0, ...body);
+  // Keep dropped prose as its own Markdown paragraph when adjacent to existing prose.
+  const isProseLine = (line: string | undefined): boolean => {
+    if (!line) return false;
+    const trimmed = line.trim();
+    return trimmed !== '' && !trimmed.startsWith('<');
+  };
+  const beforeLineText = at > shiftedParent + 1 ? rest[at - 1] : undefined;
+  const afterLineText = at < spot.end ? rest[at] : undefined;
+  const lead = isProseLine(beforeLineText) ? [''] : [];
+  const trail = isProseLine(afterLineText) ? [''] : [];
+  rest.splice(at, 0, ...lead, ...body, ...trail);
   return rest.join('\n');
 }
 

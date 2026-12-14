@@ -41,6 +41,8 @@ interface AnalyticsPreviewProps extends LegacyPreviewProps {
   onInputChange?: (name: string, value: InputValue) => void;
   /** When set (static export), only these input names are editable. */
   interactiveInputs?: string[];
+  /** Debounce re-parsing while typing (0 for immediate canvas block renders). */
+  parseDelayMs?: number;
   /** Plan 97 engine: show attribute warnings (editor only). */
   showWarnings?: boolean;
 }
@@ -190,6 +192,7 @@ export const AnalyticsPreview: React.FC<AnalyticsPreviewProps> = ({
   inputs,
   onInputChange,
   interactiveInputs,
+  parseDelayMs,
   showWarnings,
 }) => {
   if (usesLegacyEngine(markdownContent)) {
@@ -217,6 +220,7 @@ export const AnalyticsPreview: React.FC<AnalyticsPreviewProps> = ({
       inputs={inputs}
       onInputChange={onInputChange}
       interactiveInputs={interactiveInputs}
+      parseDelayMs={parseDelayMs}
       showWarnings={showWarnings}
     />
   );

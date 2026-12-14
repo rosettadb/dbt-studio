@@ -429,11 +429,24 @@ export class StaticSiteService {
           }
         }
 
-        // Pre-compute snapshots for discrete-option filters (single-select
-        // Dropdown, ButtonGroup, Checkbox) so they work interactively offline.
+        // Pre-compute snapshots for independent discrete-option filters
+        // (single-select Dropdown, ButtonGroup, Checkbox) so they work offline.
+        // Inputs whose optionsQuery depends on another input stay read-only.
+        const inputDependentQueries = new Set(
+          queriesAffectedByInputs(
+            pageGraph,
+            pageGraph.inputs.map((i) => i.name),
+          ),
+        );
+        const independentInputs = pageGraph.inputs.filter(
+          (def) =>
+            !def.optionsQuery || !inputDependentQueries.has(def.optionsQuery),
+        );
         const { interactiveInputs, combinations } = buildDiscreteCombinations(
-          pageGraph.inputs,
+          independentInputs,
           queryResults,
+          undefined,
+          exportInputs,
         );
         const affectedNames =
           interactiveInputs.length > 0
@@ -465,10 +478,11 @@ export class StaticSiteService {
               // eslint-disable-next-line no-continue
               continue;
             }
-            const comboInputs: InputState = {
-              ...exportInputs,
-              ...combo.values,
-            };
+            const comboInputs: InputState = { ...exportInputs };
+            Object.entries(combo.values).forEach(([k, v]) => {
+              if (v === undefined) delete comboInputs[k];
+              else comboInputs[k] = v;
+            });
             const comboResults: Record<string, any[]> = {};
             const comboStatuses: Record<string, 'success' | 'error'> = {};
             const comboErrors: Record<string, string | null> = {};

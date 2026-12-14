@@ -92,12 +92,20 @@ export const StaticAnalyticsPage: React.FC<{ data: StaticPageData }> = ({
   );
 
   const handleInputChange = useMemo(() => {
-    if (!hasSnapshots || !interactiveSet) return undefined;
+    if (!hasSnapshots || !interactiveSet || !interactiveInputs) {
+      return undefined;
+    }
     return (name: string, value: InputValue) => {
       if (!interactiveSet.has(name)) return;
-      setInputs((prev) => ({ ...prev, [name]: value }));
+      setInputs((prev) => {
+        const next = { ...prev, [name]: value };
+        const nextKey = snapshotKey(interactiveInputs, next);
+        return data.querySnapshots && nextKey in data.querySnapshots
+          ? next
+          : prev;
+      });
     };
-  }, [hasSnapshots, interactiveSet]);
+  }, [hasSnapshots, interactiveSet, interactiveInputs, data.querySnapshots]);
 
   return (
     <AnalyticsPreview

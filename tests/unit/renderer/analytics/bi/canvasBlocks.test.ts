@@ -306,6 +306,37 @@ describe('moveComponent', () => {
     expect(next).not.toContain('Content goes here.');
     expect(next).toContain('<Box p={2}>\n  Hello world.\n</Box>');
   });
+
+  it('preserves relative indentation and separates adjacent paragraphs in moveBlockInside', () => {
+    const md = [
+      '- parent',
+      '  - child',
+      '',
+      '<Box p={2}>',
+      '  Existing paragraph.',
+      '</Box>',
+    ].join('\n');
+    const next = moveBlockInside(md, 0, 4, 'Box', null);
+    expect(next).toContain(
+      '<Box p={2}>\n  Existing paragraph.\n\n  - parent\n    - child\n</Box>',
+    );
+  });
+
+  it('escapes backslashes and removes aliases in setComponentProp', () => {
+    const md = '<BarChart data={d} height={200} title="ok" />';
+    const withHeight = setComponentProp(md, 1, 'chartAreaHeight', {
+      kind: 'expr',
+      source: '300',
+    });
+    expect(withHeight).not.toContain('height={200}');
+    expect(withHeight).toContain('chartAreaHeight={300}');
+
+    const withSlash = setComponentProp(md, 1, 'title', {
+      kind: 'string',
+      value: 'C:\\path\\',
+    });
+    expect(withSlash).toContain('title={"C:\\\\path\\\\"}');
+  });
 });
 
 describe('removeBlock on a single-line tag followed by markdown', () => {

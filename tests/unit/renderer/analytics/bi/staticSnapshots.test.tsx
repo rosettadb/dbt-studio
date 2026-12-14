@@ -53,12 +53,9 @@ describe('static site discrete filter snapshots', () => {
     expect(interactiveInputs).toEqual(['status', 'vip']);
     // 3 status options (All, completed, placed) x 2 checkbox values = 6 combos
     expect(combinations).toHaveLength(6);
-    expect(combinations.map((c) => c.values.status.value).slice(0, 4)).toEqual([
-      'All',
-      'All',
-      'completed',
-      'completed',
-    ]);
+    expect(combinations.map((c) => c.values.status?.value).slice(0, 4)).toEqual(
+      ['All', 'All', 'completed', 'completed'],
+    );
   });
 
   it('caps combinations so high-cardinality dropdowns are skipped', () => {
@@ -117,12 +114,16 @@ describe('static site discrete filter snapshots', () => {
       },
       interactiveInputs,
       querySnapshots: {
-        [snapshotKey(interactiveInputs, { status: { value: 'All' } })]: {
+        [snapshotKey(interactiveInputs, {
+          status: { value: 'All', label: 'All' },
+        })]: {
           queryResults: { kpis: [{ revenue: 262 }] },
           queryStatuses: { kpis: 'success' },
           queryErrors: { kpis: null },
         },
-        [snapshotKey(interactiveInputs, { status: { value: 'completed' } })]: {
+        [snapshotKey(interactiveInputs, {
+          status: { value: 'completed', label: 'completed' },
+        })]: {
           queryResults: { kpis: [{ revenue: 180 }] },
           queryStatuses: { kpis: 'success' },
           queryErrors: { kpis: null },

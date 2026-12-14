@@ -53,12 +53,12 @@ function startsWithSameTitle(nodes: PageNode[], title: string): boolean {
   if (!first) return false;
   const norm = title.trim().toLowerCase();
   if (first.type === 'markdown') {
-    const firstLine = first.source
-      .split('\n')
-      .map((l) => l.trim())
-      .find(Boolean);
-    const match = firstLine?.match(/^#{1,2}\s+(.+)$/);
-    return Boolean(match && match[1].trim().toLowerCase() === norm);
+    const rawLine = first.source.split('\n').find((l) => l.trim() !== '');
+    if (!rawLine || /^\s{4}/.test(rawLine)) return false;
+    const match = rawLine.trim().match(/^#{1,2}\s+(.+)$/);
+    if (!match) return false;
+    const heading = match[1].replace(/\s+#+\s*$/, '').trim();
+    return heading.toLowerCase() === norm;
   }
   if (
     first.type === 'component' &&

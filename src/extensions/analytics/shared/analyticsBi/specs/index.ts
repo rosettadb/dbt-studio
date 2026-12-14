@@ -362,7 +362,6 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'row',
         type: 'number',
-        min: 0,
         integer: true,
         description: 'Row index (default 0)',
       },
@@ -473,7 +472,6 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'row',
         type: 'number',
-        min: 0,
         integer: true,
         description: 'Row index (default 0)',
       },
@@ -1045,7 +1043,6 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'm',
         type: 'number',
-        min: 0,
         description: 'Margin (theme units)',
       },
     ],

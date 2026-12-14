@@ -23,6 +23,8 @@ export interface CanvasEditApi {
   endMove: () => void;
   /** Sets the span of the Col whose opening tag is on `line`. */
   resizeColumn: (line: number, span: number) => void;
+  /** Clears any outer block reorder line when a nested/section target takes over. */
+  clearDropAt?: () => void;
   /**
    * Puts the dragged panel element inside the container whose opening tag is on
    * `parentLine`, before the child on `beforeLine` (null: at the end).

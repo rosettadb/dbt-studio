@@ -63,14 +63,16 @@ export function discreteOptionsFor(
   return out.length >= 2 ? out : null;
 }
 
-/** Deterministic lookup key for a set of interactive input values. */
+/** Deterministic lookup key for a set of interactive input values (and labels). */
 export function snapshotKey(inputNames: string[], inputs: InputState): string {
-  return JSON.stringify(inputNames.map((n) => inputs[n]?.value ?? null));
+  return JSON.stringify(
+    inputNames.map((n) => [inputs[n]?.value ?? null, inputs[n]?.label ?? null]),
+  );
 }
 
 export interface DiscreteCombination {
   key: string;
-  values: Record<string, InputValue>;
+  values: Record<string, InputValue | undefined>;
 }
 
 /**
@@ -81,18 +83,35 @@ export interface DiscreteCombination {
 export function buildDiscreteCombinations(
   defs: InputDefinition[],
   queryResults: Record<string, Array<Record<string, unknown>>>,
-  maxCombinations = MAX_STATIC_FILTER_COMBINATIONS,
+  maxCombinations?: number,
+  initialInputs?: InputState,
 ): { interactiveInputs: string[]; combinations: DiscreteCombination[] } {
-  const chosen: Array<{ name: string; options: InputValue[] }> = [];
+  const limit = maxCombinations ?? MAX_STATIC_FILTER_COMBINATIONS;
+  const chosen: Array<{
+    name: string;
+    options: Array<InputValue | undefined>;
+  }> = [];
   let product = 1;
 
   defs.forEach((def) => {
     const rows = def.optionsQuery ? queryResults[def.optionsQuery] : undefined;
     const options = discreteOptionsFor(def, rows);
     if (!options) return;
-    if (product * options.length > maxCombinations) return;
-    chosen.push({ name: def.name, options });
-    product *= options.length;
+    const domain: Array<InputValue | undefined> = [...options];
+    if (initialInputs) {
+      const init = initialInputs[def.name];
+      const initKey = JSON.stringify([
+        init?.value ?? null,
+        init?.label ?? null,
+      ]);
+      const hasInit = domain.some(
+        (o) => JSON.stringify([o?.value ?? null, o?.label ?? null]) === initKey,
+      );
+      if (!hasInit) domain.unshift(init);
+    }
+    if (product * domain.length > limit) return;
+    chosen.push({ name: def.name, options: domain });
+    product *= domain.length;
   });
 
   if (chosen.length === 0) {
@@ -100,9 +119,9 @@ export function buildDiscreteCombinations(
   }
 
   const interactiveInputs = chosen.map((c) => c.name);
-  let combos: Array<Record<string, InputValue>> = [{}];
+  let combos: Array<Record<string, InputValue | undefined>> = [{}];
   chosen.forEach(({ name, options }) => {
-    const next: Array<Record<string, InputValue>> = [];
+    const next: Array<Record<string, InputValue | undefined>> = [];
     combos.forEach((base) => {
       options.forEach((opt) => {
         next.push({ ...base, [name]: opt });
@@ -113,9 +132,15 @@ export function buildDiscreteCombinations(
 
   return {
     interactiveInputs,
-    combinations: combos.map((values) => ({
-      key: snapshotKey(interactiveInputs, values),
-      values,
-    })),
+    combinations: combos.map((values) => {
+      const state: InputState = {};
+      Object.entries(values).forEach(([k, v]) => {
+        if (v !== undefined) state[k] = v;
+      });
+      return {
+        key: snapshotKey(interactiveInputs, state),
+        values,
+      };
+    }),
   };
 }

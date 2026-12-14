@@ -674,6 +674,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
             inputs={runtime.inputs}
             onInputChange={runtime.setInput}
             showWarnings={!example}
+            parseDelayMs={0}
           />
         </AnalyticsPreviewErrorBoundary>
       )}

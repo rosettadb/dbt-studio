@@ -97,9 +97,13 @@ export function useCanvasDrop(node: ComponentNode) {
     onDragOver: (e: React.DragEvent) => {
       if (!dragging) return;
       const drop = locate(e);
-      if (!drop) return;
+      if (!drop) {
+        setZone(null);
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
+      edit?.clearDropAt?.();
       setZone(drop.zone);
     },
     onDragLeave: (e: React.DragEvent) => {
