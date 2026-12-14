@@ -368,6 +368,21 @@ describe('starting a conversation', () => {
     );
   });
 
+  it('starts a global one, of no project, for null, even with a project selected', async () => {
+    mockSelectedProject = lake;
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() => result.current.startConversation(null));
+
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(101));
+    expect(mockChatService.createSession).toHaveBeenCalledWith(
+      'New Chat',
+      undefined,
+      'studio',
+    );
+  });
+
   it('shows a conversation of that project nothing was done with yet, and starts no other', async () => {
     mockDb.push(untouched(4, 1, 2), untouched(5, 2, 2));
     const { result } = renderWorkspace();

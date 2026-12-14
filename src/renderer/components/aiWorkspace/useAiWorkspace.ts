@@ -72,11 +72,12 @@ export interface AiWorkspace {
   selectedSession: ChatSession | undefined;
   selectSession: (sessionId: number) => void;
   /**
-   * Starts a conversation in a project: the given one, or the project that
-   * is selected in Studio when none is given. A conversation nothing was
-   * done with yet is shown again instead of starting another.
+   * Starts a conversation in a project: the given one, the project that is
+   * selected in Studio when none is given, or no project at all for `null`
+   * (a global conversation). A conversation nothing was done with yet is
+   * shown again instead of starting another.
    */
-  startConversation: (projectId?: number) => void;
+  startConversation: (projectId?: number | null) => void;
   isStarting: boolean;
   renameSession: (sessionId: number, title: string) => void;
   deleteSession: (sessionId: number) => void;
@@ -217,9 +218,10 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
   const selectedProjectId = projectIdOf(selectedProject);
 
   const startConversation = React.useCallback(
-    (projectId?: number) => {
+    (projectId?: number | null) => {
       if (isStarting) return;
-      const targetProjectId = projectId ?? selectedProjectId;
+      const targetProjectId =
+        projectId === null ? undefined : (projectId ?? selectedProjectId);
       const untouched = sessions.find(
         (session) =>
           isUntouchedSession(session) &&

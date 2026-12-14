@@ -1,6 +1,6 @@
 import React from 'react';
 import styled from '@mui/material/styles/styled';
-import { useTheme } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
@@ -30,6 +30,7 @@ import { ImageLightbox } from './ImageLightbox';
 import { isVisibleUserContextItem } from './userContextVisibility';
 import { detectCodeBlockMeta } from './codeBlockMeta';
 import { useChatLook } from './chatLook';
+import { rosettaIcon } from '../../../../assets';
 import {
   findCodeBlockRenderer,
   useChatCodeBlockRenderers,
@@ -769,6 +770,52 @@ const markdownComponents = {
   a: MarkdownA,
 };
 
+/**
+ * The small mark above a reply in the AI workspace: the Studio logo on a
+ * soft tile and "AI", quiet enough to only say who speaks.
+ */
+const AssistantMark: React.FC = () => (
+  <Box
+    aria-hidden
+    sx={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: 0.75,
+      mb: 0.75,
+      userSelect: 'none',
+    }}
+  >
+    <Box
+      sx={(theme) => ({
+        width: 22,
+        height: 22,
+        borderRadius: '7px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        bgcolor: alpha(
+          theme.palette.primary.main,
+          theme.palette.mode === 'dark' ? 0.16 : 0.07,
+        ),
+        border: '1px solid',
+        borderColor: alpha(theme.palette.primary.main, 0.12),
+      })}
+    >
+      <img
+        src={rosettaIcon}
+        alt=""
+        style={{ width: 13, height: 13, display: 'block' }}
+      />
+    </Box>
+    <Typography
+      component="span"
+      sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary' }}
+    >
+      AI
+    </Typography>
+  </Box>
+);
+
 export const MessageRenderer: React.FC<MessageRendererProps> = ({
   content,
   role,
@@ -880,6 +927,7 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
     </Box>
   ) : (
     <Container>
+      {isWorkspaceLook && <AssistantMark />}
       {/* Thinking row for assistant */}
       {reasoning?.text?.trim() && (
         <ThinkingRow

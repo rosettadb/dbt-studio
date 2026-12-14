@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Box, Typography } from '@mui/material';
+import { alpha, Box, Typography } from '@mui/material';
+import { TableChartOutlined, ViewSidebarOutlined } from '@mui/icons-material';
 import type { ChatContext } from './contributions/types';
 
 /**
@@ -95,20 +96,75 @@ export const ChatPreviewPanel: React.FC<ChatContext> = () => {
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       {!ownerKey && (
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ p: 2, fontSize: '0.8rem' }}
+        <Box
+          sx={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            textAlign: 'center',
+            gap: 1.25,
+            px: 4,
+            pb: 6,
+          }}
         >
-          Nothing is shown here yet. Use &quot;Show in side panel&quot; on a
-          query or a notebook cell of the conversation to keep its result in
-          view.
-        </Typography>
+          <Box
+            sx={(theme) => ({
+              width: 48,
+              height: 48,
+              borderRadius: '14px',
+              display: 'grid',
+              placeItems: 'center',
+              color: 'primary.main',
+              bgcolor: alpha(theme.palette.primary.main, 0.07),
+              mb: 0.5,
+            })}
+          >
+            <TableChartOutlined sx={{ fontSize: 24 }} />
+          </Box>
+          <Typography
+            sx={{ fontSize: '15px', fontWeight: 600, letterSpacing: '-0.01em' }}
+          >
+            Nothing to preview yet
+          </Typography>
+          <Typography
+            color="text.secondary"
+            sx={{ fontSize: '13px', lineHeight: 1.55, maxWidth: 280 }}
+          >
+            Results you pin from the chat show up here, so they stay in view
+            while you keep reading.
+          </Typography>
+          <Box
+            sx={(theme) => ({
+              mt: 1,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.75,
+              px: 1.25,
+              py: 0.5,
+              borderRadius: '999px',
+              fontSize: '12px',
+              color: 'text.secondary',
+              bgcolor:
+                theme.palette.mode === 'dark'
+                  ? 'rgba(255, 255, 255, 0.05)'
+                  : 'rgba(16, 24, 40, 0.04)',
+            })}
+          >
+            <ViewSidebarOutlined sx={{ fontSize: 14 }} />
+            Use it on a query result
+          </Box>
+        </Box>
       )}
       <Box
         ref={setTarget}
         data-testid="chat-preview-panel"
-        sx={{ flex: 1, minHeight: 0, p: ownerKey ? 1.5 : 0 }}
+        sx={{
+          flex: ownerKey ? 1 : 0,
+          minHeight: 0,
+          p: ownerKey ? 2 : 0,
+        }}
       />
     </Box>
   );

@@ -21,6 +21,7 @@ import { RunElapsed } from './RunDuration';
 import { useChatLook } from './chatLook';
 import { subscribeToContextCompacted } from '../../services/agentEvents.service';
 import { useChatScope, type ChatEmptyState } from './contributions';
+import { WorkspaceEmptyState } from './WorkspaceEmptyState';
 import type {
   AgentStreamState,
   ToolCallContentPart,
@@ -48,6 +49,9 @@ interface ChatMessageListProps {
     onDecline: () => void;
   };
 }
+
+/** The width of the conversation column in the AI workspace. */
+const WORKSPACE_MESSAGE_COLUMN = 1040;
 
 /** The empty chat of the project screen, and of a scope without its own. */
 const DEFAULT_EMPTY_STATE: ChatEmptyState = {
@@ -238,6 +242,28 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
         overflowY: 'auto',
         gap: 1,
         backgroundColor: 'background.paper',
+        // In the AI workspace the list scrolls over the whole pane (its
+        // scrollbar at the pane's edge) and the conversation keeps a
+        // readable column in the middle of it.
+        ...(isWorkspaceLook
+          ? {
+              '& > *': {
+                width: '100%',
+                maxWidth: WORKSPACE_MESSAGE_COLUMN,
+                alignSelf: 'center',
+                boxSizing: 'border-box',
+              },
+              scrollbarWidth: 'thin',
+              '&::-webkit-scrollbar': { width: 10 },
+              '&::-webkit-scrollbar-track': { background: 'transparent' },
+              '&::-webkit-scrollbar-thumb': {
+                backgroundColor: 'action.disabled',
+                borderRadius: 999,
+                border: '3px solid transparent',
+                backgroundClip: 'content-box',
+              },
+            }
+          : null),
       }}
     >
       {isLoading && (
@@ -249,84 +275,96 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       messages.length === 0 &&
       !isAgentRunning &&
       !projectMemoryPrompt ? (
-        <Box
-          sx={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            px: 3,
-            textAlign: 'center',
-          }}
-        >
-          <Stack
-            spacing={isWorkspaceLook ? 1.5 : 1}
-            sx={{ maxWidth: isWorkspaceLook ? 520 : 420, alignItems: 'center' }}
-          >
-            <Typography
-              variant="body2"
+        <>
+          {isWorkspaceLook && <WorkspaceEmptyState emptyState={emptyState} />}
+          {!isWorkspaceLook && (
+            <Box
               sx={{
-                fontWeight: 600,
-                color: 'text.primary',
-                ...(isWorkspaceLook ? { fontSize: 22 } : null),
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                px: 3,
+                textAlign: 'center',
               }}
             >
-              {emptyState.title}
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{
-                color: 'text.secondary',
-                lineHeight: 1.5,
-                ...(isWorkspaceLook ? { fontSize: 13.5 } : null),
-              }}
-            >
-              {emptyState.subtitle}
-            </Typography>
-            <Stack
-              spacing={0.75}
-              sx={{
-                alignItems: 'flex-start',
-                ...(isWorkspaceLook
-                  ? { '& .MuiTypography-caption': { fontSize: 13 } }
-                  : null),
-              }}
-            >
-              {emptyState.bullets.map((item) => (
-                <Box
-                  key={item.text}
+              <Stack
+                spacing={isWorkspaceLook ? 1.5 : 1}
+                sx={{
+                  maxWidth: isWorkspaceLook ? 520 : 420,
+                  alignItems: 'center',
+                }}
+              >
+                <Typography
+                  variant="body2"
                   sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1,
-                    color: 'text.secondary',
-                    textAlign: 'left',
+                    fontWeight: 600,
+                    color: 'text.primary',
+                    ...(isWorkspaceLook ? { fontSize: 22 } : null),
                   }}
                 >
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      color: 'primary.main',
-                      opacity: 0.8,
-                    }}
-                  >
-                    <item.icon sx={{ fontSize: '0.9rem' }} />
-                  </Box>
-                  <Typography variant="caption" sx={{ lineHeight: 1.45 }}>
-                    {item.text}
-                  </Typography>
-                </Box>
-              ))}
-            </Stack>
-          </Stack>
-        </Box>
+                  {emptyState.title}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    color: 'text.secondary',
+                    lineHeight: 1.5,
+                    ...(isWorkspaceLook ? { fontSize: 13.5 } : null),
+                  }}
+                >
+                  {emptyState.subtitle}
+                </Typography>
+                <Stack
+                  spacing={0.75}
+                  sx={{
+                    alignItems: 'flex-start',
+                    ...(isWorkspaceLook
+                      ? { '& .MuiTypography-caption': { fontSize: 13 } }
+                      : null),
+                  }}
+                >
+                  {emptyState.bullets.map((item) => (
+                    <Box
+                      key={item.text}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        color: 'text.secondary',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          color: 'primary.main',
+                          opacity: 0.8,
+                        }}
+                      >
+                        <item.icon sx={{ fontSize: '0.9rem' }} />
+                      </Box>
+                      <Typography variant="caption" sx={{ lineHeight: 1.45 }}>
+                        {item.text}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              </Stack>
+            </Box>
+          )}
+        </>
       ) : (
         <Stack
           spacing={0.25}
           sx={{
             minWidth: 0,
             overflowX: 'hidden',
+            // In the AI workspace the list keeps its full height, so the
+            // pane around it scrolls (scrollbar at the pane's edge) and not
+            // this column: `overflowX: hidden` would let it scroll itself.
+            ...(isWorkspaceLook ? { flexShrink: 0 } : null),
             px: 1.5,
             pb: '50px',
             // Larger type in the AI workspace. The markdown parts set
@@ -334,15 +372,97 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
             ...(isWorkspaceLook
               ? {
                   pt: 1.5,
+                  // New messages ease in.
+                  '@keyframes chatMessageIn': {
+                    from: { opacity: 0, transform: 'translateY(4px)' },
+                    to: { opacity: 1, transform: 'none' },
+                  },
+                  '& > *': { animation: 'chatMessageIn 0.28s ease-out' },
                   '& .markdown-content': {
                     '& p, & li, & ul, & ol': {
                       fontSize: '14px !important',
-                      lineHeight: '1.6 !important',
+                      lineHeight: '1.65 !important',
                     },
-                    '& h1': { fontSize: '1.25rem !important' },
-                    '& h2': { fontSize: '1.1rem !important' },
-                    '& h3': { fontSize: '1rem !important' },
-                    '& h4, & h5, & h6': { fontSize: '0.9rem !important' },
+                    // A little air between paragraphs and lists.
+                    '& p:not(:last-child)': { marginBottom: '10px !important' },
+                    '& ul, & ol': {
+                      margin: '8px 0 !important',
+                      paddingLeft: '22px !important',
+                      listStylePosition: 'outside !important',
+                    },
+                    '& li': { margin: '4px 0 !important', paddingLeft: '2px' },
+                    '& li::marker': { color: 'text.disabled' },
+                    // Headings: a touch larger, with room above them.
+                    '& h1, & h2, & h3, & h4, & h5, & h6': {
+                      fontWeight: '650 !important',
+                      letterSpacing: '-0.01em',
+                      margin: '18px 0 6px !important',
+                      lineHeight: 1.35,
+                    },
+                    '& > :first-child, & > :first-child > :first-child': {
+                      marginTop: '0 !important',
+                    },
+                    '& h1': { fontSize: '1.3rem !important' },
+                    '& h2': { fontSize: '1.15rem !important' },
+                    '& h3': { fontSize: '1.02rem !important' },
+                    '& h4, & h5, & h6': { fontSize: '0.92rem !important' },
+                    // Inline code: a soft grey pill, not red text.
+                    '& code.inline-code': {
+                      fontFamily:
+                        'ui-monospace, SFMono-Regular, Menlo, monospace !important',
+                      fontSize: '12.5px !important',
+                      fontWeight: '500 !important',
+                      color: (theme: any) =>
+                        `${theme.palette.text.primary} !important`,
+                      padding: '1px 6px !important',
+                      borderRadius: '6px !important',
+                      border: '1px solid',
+                      borderColor: (theme: any) =>
+                        theme.palette.mode === 'dark'
+                          ? 'rgba(255, 255, 255, 0.08)'
+                          : 'rgba(16, 24, 40, 0.08)',
+                    },
+                    '& a': {
+                      color: 'primary.main',
+                      textUnderlineOffset: '3px',
+                      textDecorationThickness: '1px',
+                    },
+                    '& blockquote': {
+                      margin: '10px 0',
+                      padding: '2px 0 2px 14px',
+                      borderLeft: '3px solid',
+                      borderColor: 'divider',
+                      color: 'text.secondary',
+                    },
+                    '& hr': {
+                      border: 0,
+                      height: '1px',
+                      margin: '18px 0',
+                      bgcolor: 'divider',
+                    },
+                    // Tables: a soft rounded frame, quiet header row.
+                    '& table': {
+                      borderCollapse: 'separate',
+                      borderSpacing: 0,
+                      margin: '10px 0',
+                      fontSize: '13px',
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                    },
+                    '& th': {
+                      fontWeight: 600,
+                      textAlign: 'left',
+                      color: 'text.secondary',
+                      bgcolor: 'action.hover',
+                    },
+                    '& th, & td': {
+                      padding: '7px 12px',
+                      borderBottom: '1px solid',
+                      borderColor: 'divider',
+                    },
+                    '& tr:last-child td': { borderBottom: 0 },
                   },
                 }
               : null),

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Tooltip, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import BoltIcon from '@mui/icons-material/Bolt';
 import { toast } from 'react-toastify';
 import { useAutopilot } from '../../controllers/agent.controller';
@@ -33,6 +34,13 @@ export const AutopilotToggle: React.FC<AutopilotToggleProps> = ({
   });
   const unusable = disabled || conversationId == null || isSaving;
 
+  const onColorOf = (mode: 'light' | 'dark') =>
+    mode === 'dark' ? 'warning.light' : 'warning.dark';
+  const hoverBgOf = (warning: string) => {
+    if (unusable) return undefined;
+    return enabled ? alpha(warning, 0.18) : 'action.hover';
+  };
+
   const toggle = () => {
     if (!unusable) setEnabled(!enabled);
   };
@@ -57,19 +65,30 @@ export const AutopilotToggle: React.FC<AutopilotToggleProps> = ({
             toggle();
           }
         }}
-        sx={{
+        sx={(theme) => ({
           display: 'flex',
           alignItems: 'center',
           position: 'relative',
           border: '1px solid',
-          borderColor: enabled ? 'primary.main' : 'divider',
-          color: enabled ? 'primary.main' : 'text.primary',
+          // Amber while on: everything runs without asking, and that should
+          // be seen at a glance.
+          borderColor: enabled
+            ? alpha(theme.palette.warning.main, 0.6)
+            : 'divider',
+          bgcolor: enabled
+            ? alpha(
+                theme.palette.warning.main,
+                theme.palette.mode === 'dark' ? 0.16 : 0.1,
+              )
+            : 'transparent',
+          color: enabled ? onColorOf(theme.palette.mode) : 'text.primary',
+          transition: 'background-color 0.15s ease, border-color 0.15s ease',
           opacity: disabled || conversationId == null ? 0.6 : 1,
           cursor: unusable ? 'default' : 'pointer',
           userSelect: 'none',
           flexShrink: 0,
           '&:hover': {
-            bgcolor: unusable ? 'transparent' : 'action.hover',
+            bgcolor: hoverBgOf(theme.palette.warning.main),
           },
           '&:focus-visible': {
             outline: '2px solid',
@@ -79,12 +98,12 @@ export const AutopilotToggle: React.FC<AutopilotToggleProps> = ({
           ...(isWorkspaceLook
             ? { gap: 0.5, height: 28, px: 1.25, borderRadius: 999 }
             : { gap: 0.25, borderRadius: 0.5, px: 0.5, py: 0.125 }),
-        }}
+        })}
       >
         <BoltIcon
           sx={{
             fontSize: isWorkspaceLook ? 16 : 14,
-            color: enabled ? 'primary.main' : 'text.secondary',
+            color: enabled ? 'inherit' : 'text.secondary',
           }}
         />
         <Typography
