@@ -854,7 +854,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       DEFAULT_VALUE,
       { name: 'min', type: 'number', description: 'Minimum' },
       { name: 'max', type: 'number', description: 'Maximum' },
-      { name: 'step', type: 'number', description: 'Step' },
+      { name: 'step', type: 'number', min: 0, description: 'Step' },
       {
         name: 'label',
         type: 'string',
@@ -884,7 +884,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       TITLE,
       { name: 'min', type: 'number', description: 'Minimum (default 0)' },
       { name: 'max', type: 'number', description: 'Maximum (default 100)' },
-      { name: 'step', type: 'number', description: 'Step (default 1)' },
+      { name: 'step', type: 'number', min: 0, description: 'Step (default 1)' },
       DEFAULT_VALUE,
       { name: 'fmt', type: 'fmt', description: 'Format for the shown value' },
     ],

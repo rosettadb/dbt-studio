@@ -218,6 +218,47 @@ export function clampNumber(
   return String(n);
 }
 
+const NUMBER_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['yMin', 'yMax'],
+  ['neutralMin', 'neutralMax'],
+  ['min', 'max'],
+];
+
+function parseFiniteNumber(value: PropDraft | undefined): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (trimmed === '') return undefined;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+export function rangeErrorFor(
+  name: string,
+  draft: Record<string, PropDraft | undefined>,
+): string | undefined {
+  const pair = NUMBER_PAIRS.find(([lo, hi]) => name === lo || name === hi);
+  if (!pair) return undefined;
+  const [minName, maxName] = pair;
+  const minVal = parseFiniteNumber(draft[minName]);
+  const maxVal = parseFiniteNumber(draft[maxName]);
+  if (minVal !== undefined && maxVal !== undefined && minVal > maxVal) {
+    return name === maxName ? `Must be ≥ ${minName}` : `Must be ≤ ${maxName}`;
+  }
+  return undefined;
+}
+
+function pairBoundsFor(
+  name: string,
+  draft: Record<string, PropDraft | undefined>,
+): { min?: number; max?: number } {
+  const pair = NUMBER_PAIRS.find(([lo, hi]) => name === lo || name === hi);
+  if (!pair) return {};
+  const [minName, maxName] = pair;
+  return name === maxName
+    ? { min: parseFiniteNumber(draft[minName]) }
+    : { max: parseFiniteNumber(draft[maxName]) };
+}
+
 /** Columns each field spans in the 12-column grid. */
 function spanFor(p: PropSpec): number {
   switch (p.type) {
@@ -426,7 +467,12 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
       : value;
   };
 
+  const hasValidationError = spec.props.some(
+    (p) => p.type === 'number' && Boolean(rangeErrorFor(p.name, draft)),
+  );
+
   const save = () => {
+    if (hasValidationError) return;
     const changes = spec.props
       .filter((p) => initial[p.name] !== draft[p.name])
       .reduce<Record<string, PropDraft>>(
@@ -770,6 +816,12 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
       );
     }
 
+    const isNumber = p.type === 'number';
+    const pairBounds = isNumber ? pairBoundsFor(p.name, draft) : {};
+    const effectiveMin = p.min ?? pairBounds.min;
+    const effectiveMax = p.max ?? pairBounds.max;
+    const errorText = isNumber ? rangeErrorFor(p.name, draft) : undefined;
+
     return (
       <Field
         key={p.name}
@@ -782,20 +834,33 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
           hiddenLabel
           size="small"
           fullWidth
-          type={p.type === 'number' ? 'number' : 'text'}
+          type={isNumber ? 'number' : 'text'}
+          error={Boolean(errorText)}
+          helperText={errorText}
+          FormHelperTextProps={{ sx: { fontSize: 11, mx: 0, mt: 0.25 } }}
           inputProps={
-            p.type === 'number'
+            isNumber
               ? {
-                  min: p.min,
-                  max: p.max,
+                  min: effectiveMin,
+                  max: effectiveMax,
                   step: p.integer ? 1 : 'any',
                 }
               : undefined
           }
           sx={CONTROL_SX}
           value={text}
+          onKeyDown={(e) => {
+            if (
+              isNumber &&
+              p.min !== undefined &&
+              p.min >= 0 &&
+              e.key === '-'
+            ) {
+              e.preventDefault();
+            }
+          }}
           onBlur={() => {
-            if (p.type === 'number') {
+            if (isNumber) {
               setField(p.name, clampNumber(text, p));
             }
           }}
@@ -952,7 +1017,13 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
         >
           Cancel
         </Button>
-        <Button size="small" variant="contained" sx={BUTTON_SX} onClick={save}>
+        <Button
+          size="small"
+          variant="contained"
+          sx={BUTTON_SX}
+          disabled={hasValidationError}
+          onClick={save}
+        >
           Save
         </Button>
       </DialogActions>

@@ -169,4 +169,51 @@ describe('pages gallery', () => {
     expect(kinds).toEqual(expect.arrayContaining(['filters', 'kpis', 'chart']));
     expect(blocks.find((b) => b.kind === 'kpis')).toMatchObject({ count: 3 });
   });
+
+  it('draws wireframes for pages built with Row, Col, Header, Divider, and Markdown', () => {
+    const md = [
+      '<Header title="Dashboard" level={1} />',
+      '<Markdown>',
+      'Overview summary paragraph.',
+      '</Markdown>',
+      '<Divider />',
+      '<Row>',
+      '  <Col span={4}>',
+      '    <BigValue data={k} value="a" />',
+      '  </Col>',
+      '  <Col span={4}>',
+      '    <BigValue data={k} value="b" />',
+      '  </Col>',
+      '  <Col span={4}>',
+      '    <BigValue data={k} value="c" />',
+      '  </Col>',
+      '</Row>',
+      '<Row>',
+      '  <Col span={6}>',
+      '    <BarChart data={d} x="m" y="v" />',
+      '  </Col>',
+      '  <Col span={6}>',
+      '    <LineChart data={d} x="m" y="v" />',
+      '  </Col>',
+      '</Row>',
+      '<Row>',
+      '  <Col span={12}>',
+      '    <DataTable data={d} />',
+      '  </Col>',
+      '</Row>',
+    ].join('\n');
+    const blocks = buildThumbnail(md, 20);
+    expect(blocks).toEqual([
+      { kind: 'text', lines: 1 },
+      { kind: 'kpis', count: 3 },
+      {
+        kind: 'columns',
+        cells: [
+          [{ kind: 'chart', glyph: 'bar' }],
+          [{ kind: 'chart', glyph: 'line' }],
+        ],
+      },
+      { kind: 'table', rows: 4 },
+    ]);
+  });
 });

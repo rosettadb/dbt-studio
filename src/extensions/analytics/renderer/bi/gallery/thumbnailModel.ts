@@ -95,7 +95,35 @@ function blocksFor(nodes: PageNode[], depth: number): ThumbBlock[] {
     else if (INPUTS.has(name)) push({ kind: 'filters', count: 1 });
     else if (name === 'DataTable') push({ kind: 'table', rows: 4 });
     else if (name === 'Alert') push({ kind: 'alert' });
-    else if (name === 'Grid' && depth < 1) {
+    else if (name === 'Header') push({ kind: 'heading' });
+    else if (name === 'Row') {
+      const cols = node.children.filter(
+        (c): c is ComponentNode =>
+          c.type === 'component' && canonicalComponentName(c.tag) === 'Col',
+      );
+      const sources = cols.length
+        ? cols.map((c) => c.children)
+        : node.children.filter((c) => c.type !== 'sql').map((c) => [c]);
+      const cells = sources
+        .map((children) => blocksFor(children, depth + 1))
+        .filter((c) => c.length > 0);
+      const allSameStrip =
+        cells.length > 1 &&
+        (cells.every((c) => c.length === 1 && c[0].kind === 'kpis') ||
+          cells.every((c) => c.length === 1 && c[0].kind === 'filters'));
+      if (cells.length === 1 || allSameStrip || depth >= 1) {
+        cells.forEach((c) => c.forEach(push));
+      } else if (cells.length > 1) {
+        push({ kind: 'columns', cells });
+      }
+    } else if (
+      name === 'Col' ||
+      name === 'Box' ||
+      name === 'Stack' ||
+      name === 'Markdown'
+    ) {
+      blocksFor(node.children, depth).forEach(push);
+    } else if (name === 'Grid' && depth < 1) {
       const cells = node.children
         .filter((c) => c.type !== 'sql')
         .map((c) => blocksFor([c], depth + 1))
