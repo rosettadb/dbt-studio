@@ -37,6 +37,10 @@ export interface PropSpec {
   values?: string[];
   required?: boolean;
   default?: string;
+  /** Bounds and whole-number rule for number props (used by the edit form). */
+  min?: number;
+  max?: number;
+  integer?: boolean;
 }
 
 export interface ComponentSpec {
@@ -157,10 +161,17 @@ const CHART_PROPS: PropSpec[] = [
   {
     name: 'chartAreaHeight',
     type: 'number',
+    min: 0,
     description: 'Chart height in pixels',
     aliases: ['height'],
   },
-  { name: 'limit', type: 'number', description: 'Only plot the first N rows' },
+  {
+    name: 'limit',
+    type: 'number',
+    min: 0,
+    integer: true,
+    description: 'Only plot the first N rows',
+  },
   {
     name: 'xAxisOptions',
     type: 'object',
@@ -261,6 +272,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'pointSize',
         type: 'number',
+        min: 0,
         description: 'Point size in pixels',
       },
     ],
@@ -301,18 +313,23 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'innerRadius',
         type: 'number',
+        min: 0,
+        max: 100,
         description: 'Inner radius in % (makes a donut)',
       },
       { name: 'donut', type: 'boolean', description: 'Draw as a donut' },
       {
         name: 'chartAreaHeight',
         type: 'number',
+        min: 0,
         description: 'Chart height in pixels',
         aliases: ['height'],
       },
       {
         name: 'limit',
         type: 'number',
+        min: 0,
+        integer: true,
         description: 'Only plot the first N rows',
       },
     ],
@@ -342,7 +359,13 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
         description: 'Column to show (default: first column)',
         aliases: ['value'],
       },
-      { name: 'row', type: 'number', description: 'Row index (default 0)' },
+      {
+        name: 'row',
+        type: 'number',
+        min: 0,
+        integer: true,
+        description: 'Row index (default 0)',
+      },
       { name: 'fmt', type: 'fmt', description: 'Format, e.g. "usd" or "pct1"' },
       {
         name: 'placeholder',
@@ -447,7 +470,13 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
         description: 'Column with the change',
         aliases: ['value'],
       },
-      { name: 'row', type: 'number', description: 'Row index (default 0)' },
+      {
+        name: 'row',
+        type: 'number',
+        min: 0,
+        integer: true,
+        description: 'Row index (default 0)',
+      },
       {
         name: 'comparison',
         type: 'column',
@@ -512,6 +541,8 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'rows',
         type: 'number',
+        min: 1,
+        integer: true,
         description: 'Rows per page (default 10)',
         aliases: ['pageSize'],
       },
@@ -552,6 +583,8 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'limit',
         type: 'number',
+        min: 0,
+        integer: true,
         description: 'Only show the first N rows',
       },
       {
@@ -868,6 +901,9 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'cols',
         type: 'number',
+        min: 1,
+        max: 6,
+        integer: true,
         description: 'Number of columns (default 2)',
         aliases: ['columns'],
       },
@@ -1000,8 +1036,18 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       { name: 'width', type: 'string', description: 'Width' },
       { name: 'height', type: 'string', description: 'Height' },
       { name: 'bgcolor', type: 'color', description: 'Background color' },
-      { name: 'p', type: 'number', description: 'Padding (theme units)' },
-      { name: 'm', type: 'number', description: 'Margin (theme units)' },
+      {
+        name: 'p',
+        type: 'number',
+        min: 0,
+        description: 'Padding (theme units)',
+      },
+      {
+        name: 'm',
+        type: 'number',
+        min: 0,
+        description: 'Margin (theme units)',
+      },
     ],
     children: 'markdown',
     example: '<Box p={2}>Content</Box>',
@@ -1021,6 +1067,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'spacing',
         type: 'number',
+        min: 0,
         description: 'Space between children',
       },
     ],
@@ -1054,6 +1101,9 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'span',
         type: 'number',
+        min: 1,
+        max: 12,
+        integer: true,
         description: 'Grid columns to span, 1 to 12 (default 12)',
       },
     ],
@@ -1076,6 +1126,9 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'level',
         type: 'number',
+        min: 1,
+        max: 4,
+        integer: true,
         description: 'Heading level, 1 to 4 (default 2)',
       },
     ],

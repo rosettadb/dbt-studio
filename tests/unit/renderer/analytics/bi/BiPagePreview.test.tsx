@@ -119,6 +119,8 @@ describe('BiPagePreview', () => {
     });
     expect(within(table).queryByText('Acme')).toBeNull();
     expect(within(table).getByText('Globex')).toBeTruthy();
+    fireEvent.click(within(table).getByLabelText('Clear search'));
+    expect(within(table).getByText('Acme')).toBeTruthy();
   });
 
   it('sends input changes and shows read-only inputs without a handler', () => {

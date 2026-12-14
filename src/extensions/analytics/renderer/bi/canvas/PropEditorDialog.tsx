@@ -201,6 +201,23 @@ export function dialogWidthFor(
   return '80%';
 }
 
+/**
+ * Keeps a typed number inside the prop's bounds (and whole when required).
+ * Text that is not a plain number, such as `{expr}`, is left alone.
+ */
+export function clampNumber(
+  text: string,
+  p: Pick<PropSpec, 'min' | 'max' | 'integer'>,
+): string {
+  const trimmed = text.trim();
+  if (trimmed === '' || Number.isNaN(Number(trimmed))) return text;
+  let n = Number(trimmed);
+  if (p.integer) n = Math.round(n);
+  if (p.min !== undefined && n < p.min) n = p.min;
+  if (p.max !== undefined && n > p.max) n = p.max;
+  return String(n);
+}
+
 /** Columns each field spans in the 12-column grid. */
 function spanFor(p: PropSpec): number {
   switch (p.type) {
@@ -399,14 +416,23 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
     setField(propName, query.name);
   };
 
+  const numberOrDraft = (
+    p: PropSpec,
+    value: PropDraft | undefined,
+  ): PropDraft => {
+    if (value === undefined) return '';
+    return p.type === 'number' && typeof value === 'string'
+      ? clampNumber(value, p)
+      : value;
+  };
+
   const save = () => {
     const changes = spec.props
       .filter((p) => initial[p.name] !== draft[p.name])
       .reduce<Record<string, PropDraft>>(
         (acc, p) => ({
           ...acc,
-          [p.name]:
-            draft[p.name] === undefined ? '' : (draft[p.name] as PropDraft),
+          [p.name]: numberOrDraft(p, draft[p.name]),
         }),
         {},
       );
@@ -757,8 +783,22 @@ export const PropEditorDialog: React.FC<PropEditorDialogProps> = ({
           size="small"
           fullWidth
           type={p.type === 'number' ? 'number' : 'text'}
+          inputProps={
+            p.type === 'number'
+              ? {
+                  min: p.min,
+                  max: p.max,
+                  step: p.integer ? 1 : 'any',
+                }
+              : undefined
+          }
           sx={CONTROL_SX}
           value={text}
+          onBlur={() => {
+            if (p.type === 'number') {
+              setField(p.name, clampNumber(text, p));
+            }
+          }}
           // Starter text such as "New section" is replaced when typing.
           onFocus={(e) => e.target.select()}
           onChange={(e) => setField(p.name, e.target.value)}

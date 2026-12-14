@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import {
   PropEditorDialog,
+  clampNumber,
   queryForTable,
 } from '../../../../../src/extensions/analytics/renderer/bi/canvas/PropEditorDialog';
 import type { RawProp } from '../../../../../src/extensions/analytics/shared/analyticsBi/types';
@@ -163,5 +164,31 @@ describe('array and object values', () => {
     );
     const paper = document.querySelector('.MuiDialog-paper') as HTMLElement;
     expect(paper).toHaveStyle({ width: '560px', maxWidth: '80%' });
+  });
+
+  it('keeps number fields inside their bounds', () => {
+    expect(clampNumber('-2', { min: 1, max: 4, integer: true })).toBe('1');
+    expect(clampNumber('0', { min: 1, max: 12, integer: true })).toBe('1');
+    expect(clampNumber('123', { min: 1, max: 12, integer: true })).toBe('12');
+    expect(clampNumber('2.6', { min: 1, max: 4, integer: true })).toBe('3');
+    expect(clampNumber('{n}', { min: 1, max: 4 })).toBe('{n}');
+    expect(clampNumber('', { min: 1 })).toBe('');
+  });
+
+  it('clamps a Header level on save', () => {
+    const onSave = jest.fn();
+    render(
+      <PropEditorDialog
+        open
+        tag="Header"
+        props={[]}
+        onClose={() => undefined}
+        onSave={onSave}
+      />,
+    );
+    const level = screen.getAllByRole('spinbutton')[0];
+    fireEvent.change(level, { target: { value: '-2' } });
+    fireEvent.click(screen.getByText('Save'));
+    expect(onSave.mock.calls[0][0]).toEqual({ level: '1' });
   });
 });
