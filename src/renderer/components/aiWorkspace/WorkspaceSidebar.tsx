@@ -17,9 +17,11 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import {
   Add,
   ArrowBack,
+  ChevronLeft,
   Check,
   ChevronRight,
   Close,
@@ -52,6 +54,72 @@ import {
 export type WorkspaceView = 'chat' | 'plugins' | 'settings';
 
 export const WORKSPACE_SIDEBAR_WIDTH = 268;
+/** How narrow and how wide the sidebar can be dragged. */
+export const WORKSPACE_SIDEBAR_MIN_WIDTH = 220;
+export const WORKSPACE_SIDEBAR_MAX_WIDTH = 440;
+const SIDEBAR_WIDTH_KEY = 'aiWorkspace:sidebarWidth';
+
+const clampWidth = (width: number) =>
+  Math.min(
+    WORKSPACE_SIDEBAR_MAX_WIDTH,
+    Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, Math.round(width)),
+  );
+
+const readStoredWidth = (): number => {
+  try {
+    const value = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return Number.isFinite(value) && value > 0
+      ? clampWidth(value)
+      : WORKSPACE_SIDEBAR_WIDTH;
+  } catch {
+    return WORKSPACE_SIDEBAR_WIDTH;
+  }
+};
+
+/**
+ * The width of the sidebar, dragged on its right edge and remembered.
+ * Double-clicking the edge puts it back to the default width.
+ */
+const useSidebarWidth = () => {
+  const [width, setWidth] = React.useState(readStoredWidth);
+  const [isResizing, setIsResizing] = React.useState(false);
+  const save = (next: number) => {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next));
+    } catch {
+      // Still holds until the window is closed.
+    }
+  };
+  const startResize = (event: React.PointerEvent) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = width;
+    let latest = startWidth;
+    setIsResizing(true);
+    const { cursor, userSelect } = document.body.style;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (move: PointerEvent) => {
+      latest = clampWidth(startWidth + move.clientX - startX);
+      setWidth(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = cursor;
+      document.body.style.userSelect = userSelect;
+      setIsResizing(false);
+      save(latest);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+  const resetWidth = () => {
+    setWidth(WORKSPACE_SIDEBAR_WIDTH);
+    save(WORKSPACE_SIDEBAR_WIDTH);
+  };
+  return { width, isResizing, startResize, resetWidth };
+};
 
 interface WorkspaceSidebarProps {
   workspace: AiWorkspace;
@@ -61,6 +129,8 @@ interface WorkspaceSidebarProps {
   onOpenPlugins: () => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
+  /** Hides the sidebar (the top bar brings it back). */
+  onCollapse?: () => void;
   /** The list of settings pages, while the settings are shown. */
   settingsContent?: React.ReactNode;
 }
@@ -70,15 +140,15 @@ const rowSx = {
   alignItems: 'center',
   gap: 1,
   width: '100%',
-  minHeight: 30,
+  minHeight: 32,
   px: 1,
   py: 0.25,
   border: 0,
-  borderRadius: 2,
+  borderRadius: '10px',
   bgcolor: 'transparent',
   color: 'text.primary',
   font: 'inherit',
-  fontSize: 13,
+  fontSize: 13.5,
   textAlign: 'left',
   cursor: 'pointer',
   transition: 'background-color 0.12s ease',
@@ -94,10 +164,11 @@ const rowSx = {
 const iconSx = { fontSize: 17, color: 'text.secondary', flexShrink: 0 };
 
 const sectionTitleSx = {
-  fontSize: 11.5,
+  fontSize: 11,
   fontWeight: 600,
-  color: 'text.secondary',
-  letterSpacing: '0.02em',
+  color: 'text.disabled',
+  letterSpacing: '0.06em',
+  textTransform: 'uppercase',
   flex: 1,
   minWidth: 0,
 };
@@ -221,10 +292,23 @@ const SessionRow: React.FC<SessionRowProps> = ({
         sx={{
           ...rowSx,
           pl: 1.25,
-          bgcolor: isSelected ? 'action.selected' : 'transparent',
-          '&:hover': {
-            bgcolor: isSelected ? 'action.selected' : 'action.hover',
-          },
+          // The open conversation: a soft tint of the brand colour.
+          ...(isSelected
+            ? {
+                bgcolor: (theme) =>
+                  alpha(
+                    theme.palette.primary.main,
+                    theme.palette.mode === 'dark' ? 0.18 : 0.08,
+                  ),
+                '&:hover': {
+                  bgcolor: (theme) =>
+                    alpha(
+                      theme.palette.primary.main,
+                      theme.palette.mode === 'dark' ? 0.22 : 0.11,
+                    ),
+                },
+              }
+            : {}),
         }}
       >
         <Box
@@ -315,8 +399,105 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onOpenPlugins,
   onOpenSettings,
   onCloseSettings,
+  onCollapse,
   settingsContent,
 }) => {
+  const { width, isResizing, startResize, resetWidth } = useSidebarWidth();
+  const navSx = {
+    width,
+    flexShrink: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: 0,
+    position: 'relative',
+    bgcolor: 'background.paper',
+    borderRight: '1px solid',
+    // A barely-there hairline, not a hard dark line.
+    borderColor: (theme: any) =>
+      theme.palette.mode === 'dark'
+        ? 'rgba(255, 255, 255, 0.06)'
+        : 'rgba(16, 24, 40, 0.07)',
+    '&:hover .workspace-sidebar-collapse': { opacity: 1 },
+  } as const;
+  // The right edge: drag it to resize; on hover it shows a line and the
+  // button that hides the sidebar.
+  const edge = (
+    <>
+      <Box
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the sidebar"
+        aria-valuemin={WORKSPACE_SIDEBAR_MIN_WIDTH}
+        aria-valuemax={WORKSPACE_SIDEBAR_MAX_WIDTH}
+        aria-valuenow={width}
+        onPointerDown={startResize}
+        onDoubleClick={resetWidth}
+        sx={(theme) => ({
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          right: -4,
+          width: 8,
+          zIndex: 3,
+          cursor: 'col-resize',
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: 3,
+            width: 2,
+            borderRadius: 1,
+            bgcolor: isResizing
+              ? alpha(theme.palette.primary.main, 0.5)
+              : 'transparent',
+            transition: 'background-color 0.15s ease',
+          },
+          '&:hover::after': {
+            bgcolor: alpha(theme.palette.primary.main, 0.35),
+          },
+        })}
+      />
+      {onCollapse && (
+        <Tooltip title="Hide the sidebar" placement="right">
+          <IconButton
+            className="workspace-sidebar-collapse"
+            size="small"
+            aria-label="Hide the sidebar"
+            onClick={onCollapse}
+            sx={(theme) => ({
+              position: 'absolute',
+              top: '50%',
+              marginTop: '-12px',
+              right: -12,
+              zIndex: 4,
+              width: 24,
+              height: 24,
+              p: 0,
+              opacity: 0,
+              transition: 'opacity 0.15s ease, background-color 0.15s ease',
+              color: 'text.secondary',
+              bgcolor: 'background.paper',
+              border: '1px solid',
+              borderColor: 'divider',
+              boxShadow:
+                theme.palette.mode === 'dark'
+                  ? '0 2px 8px rgba(0, 0, 0, 0.4)'
+                  : '0 2px 8px rgba(16, 24, 40, 0.08)',
+              '&:hover': {
+                color: 'text.primary',
+                bgcolor: 'background.paper',
+              },
+              '&:focus-visible': { opacity: 1 },
+            })}
+          >
+            <ChevronLeft sx={{ fontSize: 17 }} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </>
+  );
+
   const {
     sessions,
     isLoading,
@@ -370,7 +551,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     onShowChat();
   };
 
-  const startIn = (projectId?: number) => {
+  const hasProjects = projects.length > 0;
+
+  const startIn = (projectId?: number | null) => {
     startConversation(projectId);
     onShowChat();
   };
@@ -630,26 +813,22 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
   if (view === 'settings') {
     return (
-      <Box
-        component="nav"
-        aria-label="Settings"
-        sx={{
-          width: WORKSPACE_SIDEBAR_WIDTH,
-          flexShrink: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          minHeight: 0,
-          bgcolor: 'background.paper',
-          borderRight: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <Box sx={{ p: 1, pb: 0.5 }}>
+      <Box component="nav" aria-label="Settings" sx={navSx}>
+        {edge}
+        <Box
+          sx={{
+            p: 1,
+            pb: 0.5,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.5,
+          }}
+        >
           <Box
             component="button"
             type="button"
             onClick={onCloseSettings}
-            sx={rowSx}
+            sx={{ ...rowSx, flex: 1, minWidth: 0 }}
           >
             <ArrowBack sx={iconSx} />
             <Box component="span" sx={{ fontWeight: 500 }}>
@@ -665,65 +844,64 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   }
 
   return (
-    <Box
-      component="nav"
-      aria-label="Conversations"
-      sx={{
-        width: WORKSPACE_SIDEBAR_WIDTH,
-        flexShrink: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        bgcolor: 'background.paper',
-        borderRight: '1px solid',
-        borderColor: 'divider',
-      }}
-    >
+    <Box component="nav" aria-label="Conversations" sx={navSx}>
+      {edge}
       <Box sx={{ p: 1, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 0.75,
-            px: 1,
-            mb: 0.5,
-            height: 30,
-            borderRadius: 2,
-            border: '1px solid',
-            borderColor: 'divider',
-            bgcolor: 'background.default',
-            '&:focus-within': { borderColor: 'text.disabled' },
-          }}
-        >
-          <Search sx={{ ...iconSx, fontSize: 16 }} />
-          <InputBase
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') setQuery('');
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.75 }}>
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.75,
+              flex: 1,
+              minWidth: 0,
+              px: 1.25,
+              height: 34,
+              borderRadius: '10px',
+              border: '1px solid',
+              borderColor: 'transparent',
+              bgcolor: 'action.hover',
+              transition:
+                'border-color 0.15s ease, background-color 0.15s ease',
+              '&:focus-within': {
+                borderColor: (theme) => alpha(theme.palette.primary.main, 0.4),
+                bgcolor: 'background.paper',
+              },
             }}
-            placeholder="Search conversations"
-            inputProps={{ 'aria-label': 'Search conversations by name' }}
-            sx={{ flex: 1, minWidth: 0, fontSize: 13 }}
-          />
-          {query && (
-            <IconButton
-              size="small"
-              aria-label="Clear search"
-              onClick={() => setQuery('')}
-              sx={smallButtonSx}
-            >
-              <Close sx={{ fontSize: 14 }} />
-            </IconButton>
-          )}
+          >
+            <Search sx={{ ...iconSx, fontSize: 16 }} />
+            <InputBase
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setQuery('');
+              }}
+              placeholder="Search conversations"
+              inputProps={{ 'aria-label': 'Search conversations by name' }}
+              sx={{ flex: 1, minWidth: 0, fontSize: 13 }}
+            />
+            {query && (
+              <IconButton
+                size="small"
+                aria-label="Clear search"
+                onClick={() => setQuery('')}
+                sx={smallButtonSx}
+              >
+                <Close sx={{ fontSize: 14 }} />
+              </IconButton>
+            )}
+          </Box>
         </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+          {/* A global conversation, of no project: it is listed under
+              "Conversations". The arrow and the "+" of a project group
+              start one in a project. */}
           <Box
             component="button"
             type="button"
             disabled={isStarting}
-            onClick={() => startIn()}
+            onClick={() => startIn(null)}
             sx={rowSx}
           >
             <Add sx={iconSx} />
@@ -731,7 +909,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               New Conversation
             </Box>
           </Box>
-          {projects.length > 0 && (
+          {hasProjects && (
             <>
               <Tooltip title="New conversation in a project">
                 {/* The span keeps the tooltip working on a disabled button. */}
@@ -753,9 +931,12 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 anchorEl={projectMenuAnchor}
                 open={Boolean(projectMenuAnchor)}
                 onClose={() => setProjectMenuAnchor(null)}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                transformOrigin={{ vertical: 'top', horizontal: 'left' }}
                 slotProps={{
                   paper: {
                     sx: {
+                      mt: 0.5,
                       minWidth: 220,
                       maxWidth: 340,
                       maxHeight: 360,
@@ -824,7 +1005,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         {renderHistory()}
       </Box>
 
-      <Box sx={{ p: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+      <Box
+        sx={{
+          p: 1,
+          // A barely-there hairline above Settings, like the sidebar's edge.
+          borderTop: '1px solid',
+          borderColor: (theme) =>
+            theme.palette.mode === 'dark'
+              ? 'rgba(255, 255, 255, 0.06)'
+              : 'rgba(16, 24, 40, 0.06)',
+        }}
+      >
         <Box
           component="button"
           type="button"

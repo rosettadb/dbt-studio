@@ -31,9 +31,7 @@ const session = (
     projectId,
     scope: 'studio',
     createdAt: '2026-01-01 10:00:00',
-    updatedAt: new Date(
-      Date.now() - minutesAgo * MINUTE - 5_000,
-    ).toISOString(),
+    updatedAt: new Date(Date.now() - minutesAgo * MINUTE - 5_000).toISOString(),
   }) as ChatSession;
 
 const shop = { id: 1, name: 'Shop', path: '/projects/shop' };
@@ -169,12 +167,8 @@ describe('the conversations in the sidebar', () => {
       within(running).getByLabelText('The assistant is working'),
     ).toBeInTheDocument();
     expect(within(running).queryByText('3h')).toBeNull();
-    expect(
-      rowAction('Delete Churn model'),
-    ).toBeDisabled();
-    expect(
-      rowAction('Delete Orders by month'),
-    ).toBeEnabled();
+    expect(rowAction('Delete Churn model')).toBeDisabled();
+    expect(rowAction('Delete Orders by month')).toBeEnabled();
   });
 
   it('closes and opens a group', () => {
@@ -203,7 +197,9 @@ describe('the conversations in the sidebar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
     expect(rowTitles()).toHaveLength(18);
-    expect(screen.queryByRole('button', { name: /^Show \d+ more$/u })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /^Show \d+ more$/u }),
+    ).toBeNull();
   });
 
   it('shows the first ten of the ones without a group', () => {
@@ -225,7 +221,11 @@ describe('the conversations in the sidebar', () => {
 
   it('says so while they are loaded, and when there are none', () => {
     const { rerender, on } = renderSidebar(
-      makeWorkspace({ sessions: [], selectedSession: undefined, isLoading: true }),
+      makeWorkspace({
+        sessions: [],
+        selectedSession: undefined,
+        isLoading: true,
+      }),
     );
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
 
@@ -267,7 +267,9 @@ describe('searching the conversations by name', () => {
     fireEvent.change(search(), { target: { value: 'shop chat' } });
 
     expect(rowTitles()).toHaveLength(8);
-    expect(screen.queryByRole('button', { name: /^Show \d+ more$/u })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /^Show \d+ more$/u }),
+    ).toBeNull();
   });
 
   it('says so when nothing has that name, and is cleared with its button or Escape', () => {
@@ -291,12 +293,13 @@ describe('searching the conversations by name', () => {
 });
 
 describe('starting a conversation', () => {
-  it('starts one in the project that is selected in Studio', () => {
+  it('starts a global one, of no project, with New Conversation', () => {
     const { on, workspace } = renderSidebar();
 
     fireEvent.click(screen.getByRole('button', { name: 'New Conversation' }));
 
-    expect(workspace.startConversation).toHaveBeenCalledWith(undefined);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(workspace.startConversation).toHaveBeenCalledWith(null);
     expect(on.onShowChat).toHaveBeenCalledTimes(1);
   });
 
@@ -322,9 +325,7 @@ describe('starting a conversation', () => {
   it('starts one in the project of a group from the group', () => {
     const { on, workspace } = renderSidebar();
 
-    fireEvent.click(
-      rowAction('New conversation in Lake'),
-    );
+    fireEvent.click(rowAction('New conversation in Lake'));
 
     expect(workspace.startConversation).toHaveBeenCalledWith(2);
     expect(on.onShowChat).toHaveBeenCalledTimes(1);
@@ -355,17 +356,13 @@ describe('starting a conversation', () => {
     expect(
       screen.getByRole('button', { name: 'New conversation in a project' }),
     ).toBeDisabled();
-    expect(
-      rowAction('New conversation in Shop'),
-    ).toBeDisabled();
+    expect(rowAction('New conversation in Shop')).toBeDisabled();
   });
 });
 
 describe('renaming a conversation', () => {
   const startRename = () => {
-    fireEvent.click(
-      rowAction('Rename Orders by month'),
-    );
+    fireEvent.click(rowAction('Rename Orders by month'));
     return screen.getByRole('textbox', { name: 'Conversation name' });
   };
 

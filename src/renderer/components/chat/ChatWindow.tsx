@@ -13,6 +13,7 @@ import {
   Menu,
   MenuItem,
 } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import { Close, MoreHoriz, Add as AddIcon, Tag } from '@mui/icons-material';
 import { useQueryClient } from 'react-query';
 import { useNavigate } from 'react-router-dom';
@@ -61,6 +62,7 @@ import {
   useGetAgentContextOverhead,
   useOnStreamChunk,
   useOnContextUsage,
+  useAutopilot,
 } from '../../controllers/agent.controller';
 import { useGetFileContent } from '../../controllers/projects.controller';
 import { projectsServices } from '../../services';
@@ -125,7 +127,7 @@ export interface ChatWindowProps {
 }
 
 /** The widest the conversation of the full-window chat gets, in pixels. */
-const WORKSPACE_COLUMN_WIDTH = 920;
+const WORKSPACE_COLUMN_WIDTH = 1040;
 
 const estimateTokens = (input: unknown): number => {
   if (input == null) return 0;
@@ -226,6 +228,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   // The model picked for the conversation (AI workspace only); next to a
   // screen every chat runs on the active provider.
   const sessionModel = useSessionModel(
+    isWorkspace ? selectedSessionId : undefined,
+  );
+  // Autopilot of the conversation, for the frame of the input: it is
+  // tinted while everything runs without asking.
+  const { enabled: isAutopilotOn } = useAutopilot(
     isWorkspace ? selectedSessionId : undefined,
   );
   const previousScopeKeyRef = React.useRef<string | null>(null);
@@ -356,6 +363,34 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         alignSelf: 'center',
       }
     : null;
+
+  // The frame of the workspace input: a soft ring in amber while Autopilot
+  // is on, in the primary colour while the assistant works or the input has
+  // focus, and a quiet border otherwise.
+  const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
+  const restShadow = isDark
+    ? '0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25)'
+    : '0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 20px rgba(16, 24, 40, 0.06)';
+  const ringOf = (color: string) =>
+    `0 0 0 3px ${alpha(color, isDark ? 0.22 : 0.14)}, ${restShadow}`;
+  const inputFrameSx = isAutopilotOn
+    ? {
+        borderColor: alpha(theme.palette.warning.main, 0.7),
+        boxShadow: ringOf(theme.palette.warning.main),
+      }
+    : {
+        borderColor: streamState.isStreaming
+          ? alpha(theme.palette.primary.main, 0.45)
+          : 'divider',
+        boxShadow: streamState.isStreaming
+          ? ringOf(theme.palette.primary.main)
+          : restShadow,
+        '&:focus-within': {
+          borderColor: alpha(theme.palette.primary.main, 0.45),
+          boxShadow: ringOf(theme.palette.primary.main),
+        },
+      };
 
   // Load canonical project-specific AI context on the project screen only.
   const projectAgentContextPath =
@@ -1010,7 +1045,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         />
 
         {changedFiles.length > 0 && (
-          <Box sx={{ px: 2, pb: 2 }}>
+          <Box sx={{ px: 2, pb: 2, boxSizing: 'border-box', ...columnSx }}>
             <FilesChangedBlock
               files={changedFiles}
               onOpenFile={handleOpenFile}
@@ -1201,7 +1236,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       <ChatPreviewProvider value={previewHost}>
         <ChatLookProvider value={isWorkspace ? 'workspace' : 'panel'}>
           <Paper
-            elevation={1}
+            // No shadow in the AI workspace: it drew dark lines along the
+            // sidebar and the status bar.
+            elevation={isWorkspace ? 0 : 1}
             sx={{
               height: '100%',
               minHeight: 0, // allow children to shrink and scroll
@@ -1421,14 +1458,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   flexDirection: 'column',
                 }}
               >
-                {/* Messages Area */}
+                {/* Messages Area: as wide as the pane, so its scrollbar
+                    sits at the pane's edge; the conversation itself keeps
+                    a readable column inside it. */}
                 <Box
                   sx={{
                     flex: 1,
                     minHeight: 0,
                     display: 'flex',
                     flexDirection: 'column',
-                    ...columnSx,
                   }}
                 >
                   {renderMessages()}
@@ -1439,27 +1477,33 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   sx={
                     isWorkspace
                       ? {
-                          // One rounded card, in the look of the settings
-                          // sections: the page colour inside a soft border.
+                          // One soft rounded card that floats over the
+                          // conversation. Its frame says what is going on:
+                          // amber while Autopilot is on, the primary colour
+                          // while the assistant works or the input has focus.
                           ...columnSx,
                           // Clear of the window's edges when it is narrow.
                           width: 'calc(100% - 32px)',
                           boxSizing: 'border-box',
                           mb: 2.5,
                           border: '1px solid',
-                          borderColor: 'divider',
-                          borderRadius: 4,
-                          bgcolor: 'background.default',
-                          boxShadow: '0 2px 12px rgba(0, 0, 0, 0.12)',
+                          borderRadius: '20px',
+                          bgcolor: 'background.paper',
                           overflow: 'hidden',
-                          transition: 'border-color 0.15s ease',
-                          '&:focus-within': { borderColor: 'text.disabled' },
+                          // Above the messages (a positioned box), so the
+                          // top of its ring and shadow is not covered.
+                          position: 'relative',
+                          zIndex: 1,
+                          transition:
+                            'border-color 0.2s ease, box-shadow 0.2s ease',
+                          ...inputFrameSx,
                         }
                       : { borderTop: '1px solid', borderColor: 'divider' }
                   }
                 >
                   <GradientBorder
-                    loading={streamState.isStreaming}
+                    // The workspace shows a run in the colour of its frame.
+                    loading={streamState.isStreaming && !isWorkspace}
                     radius={isWorkspace ? 4 : 1}
                   >
                     <ChatInputBox

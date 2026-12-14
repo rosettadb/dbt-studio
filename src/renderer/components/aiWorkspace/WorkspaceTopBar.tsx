@@ -1,17 +1,13 @@
 import React from 'react';
 import { Box, Button, IconButton, Tooltip, Typography } from '@mui/material';
-import { ViewSidebarOutlined } from '@mui/icons-material';
+import { alpha } from '@mui/material/styles';
+import { CodeRounded, ViewSidebarOutlined } from '@mui/icons-material';
 import { rosettaIcon } from '../../../../assets';
 import { StyledToolbar } from '../menu/styles';
 
 interface WorkspaceTopBarProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
-  /**
-   * What the main area shows, after the name of the workspace: the project
-   * and the name of the conversation, or the name of a page.
-   */
-  trail: ReadonlyArray<string>;
   /**
    * Receives the element the chat puts its header controls in (voice mode,
    * the side panels, more options).
@@ -30,100 +26,171 @@ interface WorkspaceTopBarProps {
 export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
   isSidebarOpen,
   onToggleSidebar,
-  trail,
   onHeaderSlot,
   isChatShown,
   onOpenIde,
 }) => (
-  <StyledToolbar variant="dense" sx={{ gap: 1.5 }}>
+  <StyledToolbar
+    variant="dense"
+    sx={(theme) => ({
+      gap: 1.5,
+      height: 48,
+      minHeight: '48px !important',
+      paddingLeft: '10px !important',
+      paddingRight: '12px !important',
+      // No hard line under the bar: a soft shadow sets it apart.
+      borderBottom: 'none',
+      position: 'relative',
+      zIndex: 2,
+      boxShadow:
+        theme.palette.mode === 'dark'
+          ? '0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 14px rgba(0, 0, 0, 0.35)'
+          : '0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.05)',
+    })}
+  >
     <Box
       sx={{
         display: 'flex',
         alignItems: 'center',
-        gap: 1,
+        gap: 1.25,
         minWidth: 0,
         flex: 1,
       }}
     >
-      <Tooltip title={isSidebarOpen ? 'Hide the sidebar' : 'Show the sidebar'}>
-        <IconButton
-          size="small"
-          aria-label={isSidebarOpen ? 'Hide the sidebar' : 'Show the sidebar'}
-          aria-pressed={isSidebarOpen}
-          onClick={onToggleSidebar}
-          sx={{ width: 26, height: 26, p: 0, borderRadius: 1.5 }}
-        >
-          {/* The icon has its panel on the right; ours is on the left. */}
-          <ViewSidebarOutlined sx={{ fontSize: 17, transform: 'scaleX(-1)' }} />
-        </IconButton>
-      </Tooltip>
-      <img
-        src={rosettaIcon}
-        alt=""
-        style={{ width: 20, height: 20, flexShrink: 0 }}
-      />
-      <Typography
-        component="h1"
-        variant="body2"
-        fontWeight={600}
-        noWrap
-        sx={{ flexShrink: 0 }}
-      >
-        Rosetta AI Workspace
-      </Typography>
-      {trail.length > 0 && (
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          noWrap
-          title={trail.join(' / ')}
-          sx={{ minWidth: 0, fontSize: 12.5, ml: 0.5 }}
-        >
-          {trail.map((part, index) => (
-            // eslint-disable-next-line react/no-array-index-key
-            <React.Fragment key={index}>
-              {index > 0 && (
-                <Box component="span" sx={{ mx: 0.75, opacity: 0.6 }}>
-                  /
-                </Box>
-              )}
-              <Box
-                component="span"
-                sx={
-                  index === trail.length - 1
-                    ? { color: 'text.primary' }
-                    : undefined
-                }
-              >
-                {part}
-              </Box>
-            </React.Fragment>
-          ))}
-        </Typography>
+      {/* While the sidebar is open its own button hides it; this one
+          brings it back once it is hidden. */}
+      {!isSidebarOpen && (
+        <Tooltip title="Show the sidebar">
+          <IconButton
+            size="small"
+            aria-label="Show the sidebar"
+            aria-pressed={isSidebarOpen}
+            onClick={onToggleSidebar}
+            sx={{
+              width: 30,
+              height: 30,
+              p: 0,
+              borderRadius: '10px',
+              color: 'text.secondary',
+              '&:hover': { color: 'text.primary', bgcolor: 'action.hover' },
+            }}
+          >
+            {/* The icon has its panel on the right; ours is on the left. */}
+            <ViewSidebarOutlined
+              sx={{ fontSize: 18, transform: 'scaleX(-1)' }}
+            />
+          </IconButton>
+        </Tooltip>
       )}
+
+      {/* The name of the workspace: the Studio mark on a soft tile. */}
+      <Box
+        sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}
+      >
+        <Box
+          sx={(theme) => ({
+            width: 32,
+            height: 32,
+            borderRadius: '10px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: alpha(
+              theme.palette.primary.main,
+              theme.palette.mode === 'dark' ? 0.14 : 0.07,
+            ),
+            border: '1px solid',
+            borderColor: alpha(theme.palette.primary.main, 0.12),
+          })}
+        >
+          <img
+            src={rosettaIcon}
+            alt=""
+            style={{ width: 19, height: 19, display: 'block' }}
+          />
+        </Box>
+        <Typography
+          component="h1"
+          noWrap
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.75,
+            fontSize: 16,
+            fontWeight: 600,
+            letterSpacing: '-0.02em',
+            lineHeight: 1,
+            // A soft slate, not pure black (a soft white in dark mode).
+            color: (theme) =>
+              theme.palette.mode === 'dark'
+                ? alpha(theme.palette.common.white, 0.86)
+                : '#3b4656',
+          }}
+        >
+          <span>Rosetta Studio</span>{' '}
+          {/* What part of Studio this is, as a small soft badge. */}
+          <Box
+            component="span"
+            sx={(theme) => ({
+              fontSize: 11.5,
+              fontWeight: 600,
+              letterSpacing: '0.01em',
+              lineHeight: 1,
+              px: 1,
+              py: 0.5,
+              borderRadius: 999,
+              color: 'primary.main',
+              bgcolor: alpha(
+                theme.palette.primary.main,
+                theme.palette.mode === 'dark' ? 0.18 : 0.08,
+              ),
+            })}
+          >
+            AI Workspace
+          </Box>
+        </Typography>
+      </Box>
     </Box>
 
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+    <Box
+      sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}
+    >
       <Box
         ref={onHeaderSlot}
         sx={{
           display: isChatShown ? 'flex' : 'none',
           alignItems: 'center',
           gap: 0.5,
+          color: 'text.secondary',
+          '& .MuiIconButton-root': { borderRadius: '9px' },
         }}
       />
       <Button
         size="small"
-        variant="outlined"
+        disableElevation
         onClick={onOpenIde}
-        sx={{
-          height: 24,
-          fontSize: '0.7rem',
+        startIcon={<CodeRounded sx={{ fontSize: '16px !important' }} />}
+        sx={(theme) => ({
+          height: 30,
+          px: 1.5,
+          fontSize: 12.5,
+          fontWeight: 600,
           textTransform: 'none',
-          padding: '2px 10px',
-          borderRadius: 3,
+          borderRadius: 999,
           whiteSpace: 'nowrap',
-        }}
+          color: 'primary.main',
+          bgcolor: alpha(
+            theme.palette.primary.main,
+            theme.palette.mode === 'dark' ? 0.16 : 0.08,
+          ),
+          '& .MuiButton-startIcon': { mr: 0.5 },
+          '&:hover': {
+            bgcolor: alpha(
+              theme.palette.primary.main,
+              theme.palette.mode === 'dark' ? 0.24 : 0.14,
+            ),
+          },
+        })}
       >
         Open IDE
       </Button>

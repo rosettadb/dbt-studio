@@ -16,8 +16,8 @@ import { Content, Main, Root, ContentColumn } from './styles';
 import { AppLayoutContext, AppLayoutSlots } from './context';
 
 const SETTINGS_PATH = '/app/settings';
-/** The settings page the workspace opens when the IDE is not on one. */
-const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/general`;
+/** The settings page the workspace opens: the AI settings. */
+const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/ai-providers`;
 const SIDEBAR_OPEN_KEY = 'aiWorkspace:sidebarOpen';
 
 const isSettingsPath = (pathname: string) =>
@@ -129,8 +129,9 @@ export const AppShell: React.FC = () => {
   const openSettings = () => {
     returnRouteRef.current = route;
     setView('settings');
-    // On a settings page already (the IDE was left there): that page.
-    if (!isSettingsPath(location.pathname)) navigate(FIRST_SETTINGS_ROUTE);
+    // From the workspace the settings open on their AI page.
+    if (location.pathname !== FIRST_SETTINGS_ROUTE)
+      navigate(FIRST_SETTINGS_ROUTE);
   };
 
   const closeSettings = () => {
@@ -149,15 +150,6 @@ export const AppShell: React.FC = () => {
   // back, and the assistant's tools keep reaching the open documents.
   const screensDisplay = isAiWorkspace && !isSettingsShown ? 'none' : undefined;
 
-  let trail: string[] = [];
-  if (view === 'plugins') trail = ['Plugins'];
-  else if (view === 'settings') trail = ['Settings'];
-  else {
-    trail = [workspace.project?.name, workspace.selectedSession?.title].filter(
-      (part): part is string => Boolean(part),
-    );
-  }
-
   return (
     <AppLayoutContext.Provider value={ctxValue}>
       <Root>
@@ -166,7 +158,6 @@ export const AppShell: React.FC = () => {
           <WorkspaceTopBar
             isSidebarOpen={isWorkspaceSidebarOpen}
             onToggleSidebar={toggleWorkspaceSidebar}
-            trail={trail}
             onHeaderSlot={setHeaderSlot}
             isChatShown={view === 'chat'}
             onOpenIde={() => setIsAiWorkspace?.(false)}
@@ -191,12 +182,14 @@ export const AppShell: React.FC = () => {
               onOpenPlugins={() => setView('plugins')}
               onOpenSettings={openSettings}
               onCloseSettings={closeSettings}
+              onCollapse={toggleWorkspaceSidebar}
               settingsContent={slots.sidebarContent}
             />
           )}
           <ContentColumn
             // The workspace's bar is above this row, not inside the column.
-            style={isAiWorkspace ? { height: 'calc(100vh - 61px)' } : undefined}
+            // 48px of the workspace bar and the status bar under the window.
+            style={isAiWorkspace ? { height: 'calc(100vh - 73px)' } : undefined}
           >
             <Box sx={{ display: isAiWorkspace ? 'none' : 'contents' }}>
               <Menu actions={slots.topMenuActions} />
