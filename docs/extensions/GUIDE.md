@@ -606,6 +606,7 @@ The chat itself is Studio's: the window, the conversation list, the message stre
 | `conversationId` | The open conversation, once there is one |
 | `projectId`, `projectPath` | The selected project |
 | `connectionId`, `notebookId`, `pageId` | What the screen of the chat has open |
+| `lastConnectionId` | The connection the conversation last worked on: the one the latest tool call named in its input or result. The full-window chat has no screen, so this is what a piece there goes by (the Run of a SQL code block). Missing until a call named one. |
 | `toolMode` | `chat` is Ask (read-only), `agent` is Code |
 | `isStreaming` | True while the assistant is answering |
 
@@ -671,9 +672,9 @@ api.ai.chat.renderers.addCodeBlock({
 });
 ```
 
-The first renderer that lists the language and whose `when` accepts the chat is used, lowest `order` first. Inline code and blocks without a language stay Studio's.
+The first renderer that lists the language and whose `when` accepts the chat is used, lowest `order` first. Inline code and blocks without a language stay Studio's. `Component` gets the chat context too. The SQL Editor's renderer for `sql` blocks in the full-window chat is the example (`sqlCodeBlockRenderer` in `src/extensions/sql/renderer/sqlChatWidgets.tsx`): the statement as a `ChatSqlCard` whose Run and "Open in SQL Editor" go to `lastConnectionId`, and with Copy only while the conversation has used no connection.
 
-**Tool calls.** The extension that gives the assistant a tool (section 6.2) also says how its calls show. A tool nobody describes shows as "Used <tool name>" with its arguments and result as JSON.
+**Tool calls.** The extension that gives the assistant a tool (section 6.2) also says how its calls show. A tool nobody describes shows as "Used <tool name>" with the plug icon and its arguments and result as JSON. Give every tool of yours a renderer: the label says what was done in the user's words ("Added SQL cell", "Ran page Sales"), not which tool was called, and the icon says what it was done to.
 
 ```tsx
 api.ai.chat.renderers.addToolCall({
@@ -697,9 +698,13 @@ api.ai.chat.renderers.addToolCall({
 | `kind` | `read`, `write` or `run`: the group the call is in for conversations saved before steps were kept in order. Defaults to `read`. |
 | `fileChange(call, projectPath)` | The project file a finished call wrote: `{ path (absolute), added, removed, discard }`, or null. The chat lists it under "Files With Changes" and the project editor refreshes its tab. `discard` says how Discard takes it back: `{ action: 'delete' }` for a file the call created, `{ action: 'restore', content }` with the text before the call, or `{ action: 'rollback', mutationId }` for a write of Studio's file tools. Without `discard` the file is refreshed but not listed. Return null for a path outside the project. |
 
-`@rosetta/studio-api` has the pieces Studio's own displays are built from: `toolCallLabel`, `ChatToolCode` (a code box, highlighted on request), `ChatToolDuration`, `fileReadToolDisplay` and `fileWriteToolDisplay` (the whole display of a tool that reads or writes one file by `filePath`, the way `readFile` and `writeFile` show), `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge`.
+`@rosetta/studio-api` has the pieces Studio's own displays are built from: `toolCallLabel`, `ChatToolIcon`, `ChatToolCode` (a code box, highlighted on request), `ChatToolDuration`, `fileReadToolDisplay` and `fileWriteToolDisplay` (the whole display of a tool that reads or writes one file by `filePath`, the way `readFile` and `writeFile` show), `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge`.
 
-`src/extensions/pipeline/renderer/pipelineToolCalls.tsx` (own display, results hidden, discard by restore) and `src/extensions/dbt/renderer/dbtToolCalls.tsx` (Studio's file displays reused for the dbt model tools) are the examples.
+`<ChatToolIcon kind="..." />` is the icon of a line, in the size and color of the others. Its kinds: `sql`, `python`, `shell`, `markdown`, `notebook`, `file`, `folder`, `database`, `connection`, `cloud`, `chart`, `page`, `package`, `secret`, `memory`, `toolset`. Use `FileTypeBadge` for a call about one file, where the file name says more.
+
+The line of `useTools` (section 6.8) reads "Using Notebooks, SQL Editor": it names the toolsets by their `title` (section 6.1).
+
+`src/extensions/pipeline/renderer/pipelineToolCalls.tsx` (own display, results hidden, discard by restore), `src/extensions/dbt/renderer/dbtToolCalls.tsx` (Studio's file displays reused for the dbt model tools) and `src/extensions/notebooks/renderer/notebooksToolCalls.tsx` (a label that depends on what the call worked on) are the examples.
 
 **The full-window chat.** The AI workspace (the button in the top bar, or "Open the AI workspace" in the command palette) turns the whole window into a chat with the scope `studio`. Its sidebar lists the conversations of the workspace (searched by name, grouped by project or repository, renamed and deleted there), starts new ones, and opens the Plugins page (skills, MCP servers, extensions) and the settings, which are shown inside the workspace. Each conversation belongs to a project: the one that was selected when it was started, or one it created or selected since; its bar has "Open IDE" for the way back. The screens stay mounted behind the workspace, so what is open in them is still there on the way back, and going to a screen from the chat (any route but the settings) leaves the workspace. The user can pick a model and, where the model has levels, an effort for each conversation there; a chat next to a screen runs on the active provider as before. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
 
@@ -717,7 +722,49 @@ api.ai.chat.widgets.add({
 - `Component` gets the chat context plus `call` (`toolName`, `args`, `result`, `durationMs`). Return null to show nothing for a call.
 - A call that failed or is still running has no widget. The first widget that lists the tool and whose `when` accepts the chat is used, lowest `order` first. A widget that throws shows nothing; the line of the call stays.
 - The result of a tool is also what the model reads on every later step, so keep it small: return what the widget needs to fetch the rest (an id, a path), not the data itself.
-- Studio's own example is the table of rows under a SQL call (`src/renderer/components/chat/queryResultWidget.tsx`).
+- Studio's own example is the table of rows under a call that read a result (`src/renderer/components/chat/queryResultWidget.tsx`).
+
+**Cards.** In the full-window chat the user should not have to go to a screen to see or run what the assistant wrote. `@rosetta/studio-api` has the cards Studio's own widgets are built from:
+
+```tsx
+api.ai.chat.widgets.add({
+  id: 'sql.query-card',
+  order: 100,                                             // before Studio's own card of the same tools
+  tools: ['studio_sql_query', 'studio_ducklake_query', 'studio_monaco_update'],
+  when: (chat) => chat.scope === 'studio',
+  Component: ({ call }) => {
+    const openInIde = useOpenInIde();
+    const connectionId = connectionIdOfToolCall(call);
+    const sql = sqlOfToolCall(call);
+    if (!sql) return null;
+    return (
+      <ChatSqlCard
+        cardKey={call.id}
+        sql={sql}
+        connectionId={runnableConnectionId(connectionId)} // without it the card has no Run
+        initialTable={tableOfToolCall(call)}              // the rows the call came back with
+        actions={[{ id: 'open', label: 'Open in SQL Editor', icon: <OpenInNewIcon />,
+          onClick: () => openInIde('/app/sql', { open: { connectionId, sql } }) }]}
+      />
+    );
+  },
+});
+```
+
+| Piece | |
+|---|---|
+| `ChatSqlCard` | A SQL statement with Copy and, given a `connectionId`, Run and Stop. Run executes the statement on the connection and shows the first 200 rows under it; a statement that changes data or the schema asks first. `actions` adds buttons of your own. A DuckLake instance has no Run here (`runnableConnectionId` leaves it out); send the user to the SQL Editor for it. |
+| `ChatCodeCard` | The card without the SQL: `icon`, `title`, `subtitle`, `code` with its `language`, `actions`, and what you render under it as children. For a card that runs something of your own (the cell of a notebook). |
+| `ChatRunConfirmDialog` | The question before a run that changes data, for a card that runs through a channel of its own. |
+| `QueryResultTableView`, `tableOfQueryResponse` | The table of a result, and the rows of a query answer as that table. |
+| `useChatPreview(key)` | Moves what a card shows into the Preview side panel and back: `place(inline, inPanel)` renders `inline` in the card, or `inPanel` in the panel while the card is the one shown there (`isShown`, `toggle()`; `available` is false in a chat without side panels). The card stays the owner of its state, so a new run shows in the panel too. One card is in the panel at a time. |
+| `useOpenInIde()` | `openInIde(path, state?)`: goes to a screen and leaves the AI workspace. `state` is the `location.state` of the route; the screen reads what to open from it (below). |
+
+The result of a tool call is what a card goes by, so a tool whose card needs to know where it worked says so in its result: `meta.connectionId`, and for a notebook `meta.notebookId`, also when the call named none and the tool fell back to the chat's.
+
+**Landing on the right place of a screen.** A card sends the user to a screen with `openInIde('/app/notebooks', { open: { connectionId, notebookId, cellId } })`. The screen reads `location.state.open` in an effect, waits until what it names is loaded, opens it, and clears the state (`navigate(location.pathname, { replace: true, state: {} })`) so that it is not opened again on the way back. When the connection or document is gone it says so in a toast. `src/extensions/sql/renderer/SqlScreen.tsx` (the tab of a connection, with the statement added to its SQL when it is not in it) and `src/extensions/notebooks/renderer/NotebooksScreen.tsx` (a notebook, scrolled to a cell) are the examples; `src/extensions/sql/renderer/sqlChatWidgets.tsx` and `src/extensions/notebooks/renderer/notebookCellWidget.tsx` are the cards.
+
+A card that runs something of the extension's own does it through a channel of its main half (`api.ipc.handle`), which runs it where the agent's tool would (the open document in the window, else the stored one) and only as the card shows it: the Notebooks card sends the source it shows, and the cell does not run when it reads differently by then (`src/extensions/notebooks/main/chatCellHandlers.ts`).
 
 **Side panels.** A panel sits to the right of the conversation of the full-window chat and stays while the user talks. Its button is in the chat header; one panel is open at a time:
 
@@ -732,6 +779,8 @@ api.ai.chat.panels.add({
 ```
 
 The docked chat of a screen has no room for panels and does not show them.
+
+Studio's own panel is **Preview** (`studio.preview`): empty until a card moves its result there with `useChatPreview` ("Show the result in the side panel"). A card of yours uses that panel; add a panel of your own for something that is not the result of one card.
 
 **Speech.** `api.ai.speech` lets an extension listen and speak without holding a key: Studio has an AI provider do the work in the main process (the kind of a provider says it can, section 6.7).
 
@@ -762,7 +811,7 @@ These must be Studio's own copies; do **not** bundle them. Mark them as external
 | Cloud runs and tasks | `useCloudRuns`, `useCloudRunActionId`, `useActiveCloudRun`, `useCloudActionStatus`, `useCloudActionLogs`, `usePipelineActionId`, `useTaskManager`, `useTaskChannel`, `useIsTaskTypeActive` |
 | Services | `projectsServices`, `settingsServices`, `getFileContent`, `getFileStatus`, `isFileUnpushed`, `secureStorageService`, `materializeSnowflakeToken`, `client` (typed calls to Studio's main process), `QUERY_KEYS` |
 | Paths | `path`, `splitSegments`, `toPosix`, `isInside` |
-| AI chat | `useChatContext`, `toolCallLabel`, `ChatToolCode`, `ChatToolDuration`, `fileReadToolDisplay`, `fileWriteToolDisplay`, `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge` (section 4.9) |
+| AI chat | `useChatContext`, `toolCallLabel`, `ChatToolIcon`, `ChatToolCode`, `ChatToolDuration`, `fileReadToolDisplay`, `fileWriteToolDisplay`, `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge`, the cards (`ChatSqlCard`, `ChatCodeCard`, `ChatRunConfirmDialog`, `QueryResultTableView`, `useChatPreview`, `useOpenInIde`) (section 4.9) |
 | Types | `Project`, `FileNode`, `SettingsType`, cloud action types, ... |
 
 This list grows as more of Studio's own tools become extensions. Anything else your extension needs is bundled into it.
@@ -904,6 +953,7 @@ One agent per scope. `project` is Studio's own. While the extension is off, the 
 ```ts
 export const sqlEditorToolset = {
   id: 'sql.editor',                                  // prefixed with the extension's name
+  title: 'SQL Editor',                               // what the chat calls it: "Using SQL Editor"
   description: 'Read and replace the SQL in the SQL Editor tab the user has open.',
   tools: [
     { name: 'studio_monaco_read', description: 'Read the SQL in the open SQL Editor tab', readOnly: true },
@@ -914,6 +964,8 @@ export const sqlEditorToolset = {
 
 api.ai.tools.add(sqlEditorToolset);
 ```
+
+`title` is the name of the set for the user, a word or two. The chat shows it when the model switches the set on ("Using SQL Editor"); without it the chat makes a name from the first part of the id (`notebooks.cells` becomes "Notebooks").
 
 `description` is one line that says what the set is for. An agent with many toolsets (the full-window chat) does not give the model all tools at once: it lists each set with this line, and the model switches a set on with `useTools` when a request needs it. Without a description the set is listed with the descriptions of its tools.
 
@@ -1304,6 +1356,8 @@ To keep that from filling the context, the model is not shown all of them. It al
 It switches a set on with the `useTools` tool when a request needs it; the tools of the set can be called from the next step on and stay on for the conversation. What this asks of an extension:
 
 - Give a toolset a `description`: the one line the model decides with. Without it the line is put together from the descriptions of the tools.
+- Give it a `title`: the chat shows the switch as "Using <title>", not the id. An MCP server's set is called by the server's name.
+- Give its tools a renderer, and the ones that write or run something a card (section 4.9): this chat has no screen that shows what a tool did.
 - The tools of a toolset must work without their screen being open (section 6.1): they are called from a chat that has no screen. Take the ids (`connectionId`, `notebookId`, `pageId`) as input, and reach an open document with `api.bridge` only when there is one.
 - An MCP server is one set, `mcp.<server id>`, described by its `name` and `description`.
 - A tool the user switched off under Settings > AI > Tools is left out here too, and Ask mode replaces every tool that is not `readOnly` by a stand-in, as in every agent.
@@ -1362,6 +1416,8 @@ Where to look for a real example of each injection point:
 | Stopping kernels on `deactivate` | `src/extensions/notebooks/main/index.ts` |
 | Progress events to the main window | `src/extensions/analytics/main/staticSiteHandlers.ts` |
 | The AI agent of a screen | `src/extensions/sql/main/index.ts`, `sqlAgent.ts` |
+| How the chat shows tool calls, a card under a call, a card for a code block | `src/extensions/notebooks/renderer/notebooksToolCalls.tsx`, `notebookCellWidget.tsx`, `src/extensions/sql/renderer/sqlChatWidgets.tsx` |
+| Opening a screen at what a chat card shows | `src/extensions/sql/renderer/SqlScreen.tsx`, `src/extensions/notebooks/renderer/NotebooksScreen.tsx` (`location.state.open`) |
 | An agent's bridge to the open window (`api.bridge`) | `src/extensions/sql/main/sqlEditorBridge.ts` and `src/extensions/sql/renderer/editorBridge.service.ts` |
 | Tools for the project agent | `src/extensions/pipeline/main/pipelineToolset.ts` |
 | Tools for the project agent in one kind of project | `src/extensions/dbt-charts/main/chartsToolset.ts` (`projectTypes`) |

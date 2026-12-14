@@ -72,6 +72,50 @@ describe('tool discovery', () => {
     expect(discovery.activeToolsets()).toEqual(['sql.editor']);
   });
 
+  it('says how the user knows a set it switched on, when the set has a title', async () => {
+    const discovery = createToolDiscovery({
+      alwaysOn,
+      deferred: [{ ...deferred[0], title: 'SQL Editor' }, deferred[1]],
+    });
+
+    await expect(
+      useTools(discovery, ['sql.editor', 'notebooks.cells']),
+    ).resolves.toEqual({
+      switchedOn: [
+        {
+          id: 'sql.editor',
+          title: 'SQL Editor',
+          tools: ['editor_read', 'editor_update'],
+        },
+        // Without a title: the chat makes a name from the id
+        { id: 'notebooks.cells', tools: ['cell_run'] },
+      ],
+    });
+
+    // The title of an extension's toolset comes with it
+    await expect(
+      deferAiToolsets(
+        [
+          {
+            id: 'acme.things',
+            title: 'Acme',
+            description: 'Work on Acme things.',
+            tools: [{ name: 'acme_read', description: 'Read', readOnly: true }],
+            createTools: () => ({ acme_read: 'reads' }),
+          },
+        ],
+        { conversationId: 3 },
+      ),
+    ).resolves.toEqual([
+      {
+        id: 'acme.things',
+        title: 'Acme',
+        description: 'Work on Acme things.',
+        tools: { acme_read: 'reads' },
+      },
+    ]);
+  });
+
   it('names the sets there are when asked for one that is not', async () => {
     const discovery = createToolDiscovery({ alwaysOn, deferred });
 

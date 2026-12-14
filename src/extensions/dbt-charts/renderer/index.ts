@@ -8,6 +8,7 @@ import type {
 import { isChartsBoardPath, isChartsPartial } from '../shared/dbtCharts';
 import { chartsFileView } from './ChartsFileView';
 import { chartsServerPanel } from './ChartsServerPanel';
+import { chartsToolCalls } from './chartsToolCalls';
 import { resetChartsServerStore } from './chartsServerStore';
 import { bindDbtApi } from './dbtApi';
 import { ipc } from './ipc';
@@ -32,6 +33,11 @@ const activate = (api: ExtensionRendererApi): void => {
 
   // After the runner logs panel (800).
   api.panels.add({ ...chartsServerPanel, order: 900 });
+
+  // How the chat shows the calls of the board tools.
+  chartsToolCalls.forEach((renderer) =>
+    api.ai.chat.renderers.addToolCall(renderer),
+  );
 
   // A board under the project-root charts/ folder (partials and meta.yml
   // keep the YAML badge: they have no page of their own).

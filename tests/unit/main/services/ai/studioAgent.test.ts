@@ -236,7 +236,11 @@ describe('studio agent (the full-window chat)', () => {
     });
 
     expect(result.switchedOn).toEqual([
-      { id: 'studio.cloud', tools: ['studio_cloud_list_objects'] },
+      {
+        id: 'studio.cloud',
+        title: 'Cloud storage',
+        tools: ['studio_cloud_list_objects'],
+      },
     ]);
     expect(await activeToolsOf()).toContain('studio_cloud_list_objects');
   });

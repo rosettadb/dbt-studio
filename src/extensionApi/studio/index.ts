@@ -18,6 +18,7 @@ export * from './chat';
 export * from './chatContext';
 export * from './chatToolCallDisplay';
 export * from './chatToolFileChanges';
+export * from './chatWidgets';
 export * from './cli';
 export * from './clipboard';
 export * from './cloudAction';

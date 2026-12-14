@@ -8,7 +8,12 @@ import SqlScreen from './SqlScreen';
 import { sqlDashboardCard, sqlNavigationItem } from './contributions';
 import { ipc } from './ipc';
 import { bindSqlEditorBridge } from './editorBridge.service';
-import { sqlChatScope, sqlEditorToolCalls } from './sqlChat';
+import {
+  sqlChatScope,
+  sqlEditorReadToolCalls,
+  sqlEditorToolCalls,
+} from './sqlChat';
+import { sqlCodeBlockRenderer, sqlToolCallWidget } from './sqlChatWidgets';
 import { SqlFileEditor, sqlFileView } from './fileView/SqlFileEditor';
 import { projectDataSection } from './fileView/data/ProjectDataSection';
 import { plainSqlResultsPanel } from './fileView/results/PlainSqlResultsPanel';
@@ -40,9 +45,15 @@ const activate = (api: ExtensionRendererApi): SqlRendererExports => {
   api.dashboard.addCard(sqlDashboardCard);
 
   // The assistant of the screen: its badge and empty text, and how the
-  // chat shows the tool that writes into the SQL editor.
+  // chat shows the tools that read and write the SQL editor.
   api.ai.chat.addScope(sqlChatScope);
   api.ai.chat.renderers.addToolCall(sqlEditorToolCalls);
+  api.ai.chat.renderers.addToolCall(sqlEditorReadToolCalls);
+  // In the full-window chat a query is a card with Run and a way to the
+  // SQL Editor: under the calls of the SQL tools, and for the SQL of an
+  // answer.
+  api.ai.chat.widgets.add(sqlToolCallWidget);
+  api.ai.chat.renderers.addCodeBlock(sqlCodeBlockRenderer);
 
   // A .sql file of a project opens in the editor with the run controls of
   // plain SQL: a gutter arrow per statement and Run on the top bar.

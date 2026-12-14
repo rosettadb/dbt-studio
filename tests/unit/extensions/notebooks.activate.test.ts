@@ -7,7 +7,12 @@ import {
   navigationItems,
   screens,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
-import { chatScopes } from '../../../src/renderer/components/chat/contributions/registry';
+import {
+  chatScopes,
+  chatToolCallRenderers,
+  chatToolWidgets,
+  findToolCallRenderer,
+} from '../../../src/renderer/components/chat/contributions/registry';
 import { parseExtensionManifest } from '../../../src/extensionHost/shared/manifest.shared';
 import { notebooksManifest } from '../../../src/extensions/notebooks/manifest.shared';
 import { notebooksRenderer } from '../../../src/extensions/notebooks/renderer';
@@ -160,6 +165,19 @@ describe('Notebooks extension', () => {
     // How its assistant presents itself: it works on an open notebook of
     // a picked connection.
     const chat = { scope: 'notebooks', toolMode: 'agent', isStreaming: false };
+    // How the chat shows the calls of the notebook tools, and the card of a
+    // cell under them in the full-window chat.
+    expect(
+      findToolCallRenderer(chatToolCallRenderers.list(), 'notebooks_cell_run')
+        ?.id,
+    ).toMatch(/^notebooks\./u);
+    expect(chatToolWidgets.get('notebooks.cell-card')?.tools).toEqual([
+      'notebooks_cell_add',
+      'notebooks_cell_update',
+      'notebooks_cell_run',
+      'notebooks_cell_result',
+    ]);
+
     const scope = chatScopes.get('notebooks');
     expect(scope).toMatchObject({
       badge: { label: 'NOTEBOOKS' },
@@ -240,6 +258,10 @@ describe('Notebooks extension', () => {
     expect(screens.get('notebooks')).toBeUndefined();
     expect(dashboardCards.get('notebook')).toBeUndefined();
     expect(chatScopes.get('notebooks')).toBeUndefined();
+    expect(
+      findToolCallRenderer(chatToolCallRenderers.list(), 'notebooks_cell_run'),
+    ).toBeUndefined();
+    expect(chatToolWidgets.get('notebooks.cell-card')).toBeUndefined();
   });
 
   it('answers the notebook channels from its main half and stops the kernels with it', async () => {
@@ -255,11 +277,15 @@ describe('Notebooks extension', () => {
     const channels = (ipcMain.handle as jest.Mock).mock.calls.map(
       ([channel]) => channel as string,
     );
-    // 18 SQL notebook channels, 2 interpreter channels, 22 Python notebook
-    // ones. The agent has no channel of its own: it reaches an open notebook
-    // through `api.bridge`.
-    expect(channels).toHaveLength(42);
-    expect(channels.filter((c) => c.startsWith('notebooks:'))).toHaveLength(18);
+    // 18 SQL notebook channels, the 2 of a cell's card in the chat, 2
+    // interpreter channels, 22 Python notebook ones. The agent has no
+    // channel of its own: it reaches an open notebook through `api.bridge`.
+    expect(channels).toHaveLength(44);
+    expect(channels.filter((c) => c.startsWith('notebooks:'))).toHaveLength(20);
+    expect(channels.filter((c) => c.startsWith('notebooks:chat:'))).toEqual([
+      'notebooks:chat:cell-run',
+      'notebooks:chat:cell-result',
+    ]);
     expect(channels.filter((c) => c.startsWith('pythonRuntimes:'))).toEqual([
       'pythonRuntimes:list',
       'pythonRuntimes:install',
@@ -300,6 +326,8 @@ describe('Notebooks extension', () => {
     // Studio can be given.
     const [toolset] = listAiToolsets();
     expect(toolset.id).toBe('notebooks.cells');
+    // What the chat calls it: "Using Notebooks"
+    expect(toolset.title).toBe('Notebooks');
     expect(
       toolset.tools.filter((info) => info.readOnly).map((info) => info.name),
     ).toEqual([

@@ -176,6 +176,7 @@ export function createStudioMonacoTools(
               applied: true,
               contentLength: content.length,
               truncated,
+              connectionId,
             },
           };
         } catch (error) {

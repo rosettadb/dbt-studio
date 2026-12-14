@@ -26,6 +26,12 @@ export interface AiToolset {
   /** Prefixed with the extension's name: `sql.editor`. */
   id: string;
   /**
+   * What the user calls the set: `Notebooks`. The chat says "Using
+   * Notebooks" when the assistant switches the set on. Without it the chat
+   * makes a name from the id.
+   */
+  title?: string;
+  /**
    * One line that says what the set is for. An agent that shows the model
    * an index of toolsets in place of all their tools (the full-window
    * chat) lists the set with it. Without it: the descriptions of the

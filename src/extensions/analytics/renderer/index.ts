@@ -9,6 +9,7 @@ import {
 } from './contributions';
 import { ipc } from './ipc';
 import { analyticsChatScope } from './analyticsChat';
+import { analyticsToolCalls } from './analyticsToolCalls';
 import { bindAnalyticsPageBridge } from './analyticsEditorBridge.service';
 
 /**
@@ -32,6 +33,10 @@ const activate = (api: ExtensionRendererApi): void => {
 
   // The assistant of the screen: its badge and when it can be used.
   api.ai.chat.addScope(analyticsChatScope);
+  // How the chat shows the calls of the Analytics page tools.
+  analyticsToolCalls.forEach((renderer) =>
+    api.ai.chat.renderers.addToolCall(renderer),
+  );
 
   // The agent's way to a page that is open in this window: its tools ask
   // here first, and work on the stored page when it is not open.

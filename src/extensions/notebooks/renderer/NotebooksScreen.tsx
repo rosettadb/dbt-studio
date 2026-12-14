@@ -30,7 +30,7 @@ import {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   ChatBubbleOutline,
 } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { AppLayout } from '../../../extensionApi/studio/layout';
 import {
@@ -107,6 +107,7 @@ import useNotebookTabManager from './hooks/useNotebookTabManager';
 import useSecureStorage from '../../../extensionApi/studio/useSecureStorage';
 import { resolveConnectionCredentials } from '../../../extensionApi/studio/connectionCredentialTransfer';
 import { useNotebookConnectionState } from './hooks/useNotebookConnectionState';
+import type { NotebookOpenRequest } from './notebookCellWidget';
 import { useNotebookSidebarState } from './hooks/useNotebookSidebarState';
 import { useAppContext } from '../../../extensionApi/studio/hooks';
 
@@ -145,10 +146,15 @@ const VerticalSash = (_: number, active: boolean) => (
 const Notebooks = () => {
   const theme = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const { selectedProject, projects } = useContext(AppContext);
   const { isSidebarOpen } = useContext(AppContext);
-  const { data: connections = [] } = useGetConnections();
-  const { data: duckLakeInstances = [] } = useDuckLakeInstances();
+  const { data: connections = [], isLoading: isLoadingConnections } =
+    useGetConnections();
+  const {
+    data: duckLakeInstances = [],
+    isLoading: isLoadingDuckLakeInstances,
+  } = useDuckLakeInstances();
 
   const { isChatOpen, setIsChatOpen } = useAppContext();
 
@@ -464,6 +470,74 @@ const Notebooks = () => {
     },
     [setActiveConnectionId, activeConnectionId, notebookTabManager],
   );
+
+  // Opened from a chat ("Open in Notebooks") with `state.open`: the notebook
+  // on its connection, scrolled to the cell. The connection is switched to
+  // first, as picking it in the list does; its notebooks load after that.
+  const openRequest = (location.state as { open?: NotebookOpenRequest } | null)
+    ?.open;
+  const [revealCell, setRevealCell] = useState<{
+    notebookId: string;
+    cellId: string;
+  } | null>(null);
+  useEffect(() => {
+    if (
+      !openRequest?.connectionId ||
+      !openRequest.notebookId ||
+      !isFullyHydrated
+    ) {
+      return;
+    }
+    const { connectionId, notebookId, cellId } = openRequest;
+    const done = () =>
+      navigate(location.pathname, { replace: true, state: {} });
+
+    if (activeConnectionId !== connectionId) {
+      const isDuckLake = connectionId.startsWith('ducklake-');
+      const exists = isDuckLake
+        ? duckLakeInstances.some((i) => `ducklake-${i.id}` === connectionId)
+        : connections.some((c) => c.id === connectionId);
+      if (!exists) {
+        // Still loading: the effect runs again when the list is there.
+        if (isDuckLake ? isLoadingDuckLakeInstances : isLoadingConnections) {
+          return;
+        }
+        toast.info('The connection of this notebook is no longer there.');
+        done();
+        return;
+      }
+      handleConnectionSelect(connectionId);
+      return;
+    }
+
+    if (isLoadingNotebooks || isLoadingPythonNotebooks) return;
+    // Handled once: a back-navigation does not open it again.
+    done();
+    const notebook = allNotebooks.find((n) => n.id === notebookId);
+    if (!notebook) {
+      toast.info('This notebook is no longer there.');
+      return;
+    }
+    notebookTabManager.openNotebook(notebook, connectionId);
+    if (cellId) setRevealCell({ notebookId, cellId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    openRequest,
+    isFullyHydrated,
+    activeConnectionId,
+    connections,
+    duckLakeInstances,
+    isLoadingConnections,
+    isLoadingDuckLakeInstances,
+    isLoadingNotebooks,
+    isLoadingPythonNotebooks,
+    allNotebooks,
+  ]);
+  const revealCellId =
+    revealCell && revealCell.notebookId === notebookTabManager.activeTabId
+      ? revealCell.cellId
+      : undefined;
+  const handleCellRevealed = useCallback(() => setRevealCell(null), []);
 
   // Handle schema refresh
   const handleRefreshSchema = useCallback(() => {
@@ -1450,6 +1524,8 @@ const Notebooks = () => {
                           notebookTabManager.updateTabName(id, name)
                         }
                         onDeleted={(id) => notebookTabManager.closeTab(id)}
+                        revealCellId={revealCellId}
+                        onCellRevealed={handleCellRevealed}
                       />
                     ) : null}
                     {notebookTabManager.activeTabId &&
@@ -1474,6 +1550,8 @@ const Notebooks = () => {
                             'python',
                           )
                         }
+                        revealCellId={revealCellId}
+                        onCellRevealed={handleCellRevealed}
                       />
                     ) : null}
                     {!(

@@ -65,6 +65,32 @@ export const parseQueryResultText = (
   return { columns, rows, totalRowCount: Number(header[1]) };
 };
 
+/** The most rows of a statement the chat ran for the user that it shows. */
+export const CHAT_RUN_MAX_ROWS = 200;
+
+/**
+ * What a connection answered a statement with, as a table. Null when it
+ * has no rows to show: a command, an empty result, an error.
+ */
+export const tableOfQueryResponse = (response: {
+  data?: unknown;
+  fields?: Array<{ name: string }>;
+  rowCount?: number;
+}): QueryResultTable | null => {
+  const data = Array.isArray(response.data) ? response.data : [];
+  if (data.length === 0) return null;
+  const first = data[0];
+  const columns =
+    response.fields?.map((field) => field.name) ??
+    (first && typeof first === 'object' ? Object.keys(first) : []);
+  if (columns.length === 0) return null;
+  return {
+    columns,
+    rows: data.slice(0, CHAT_RUN_MAX_ROWS) as Array<Record<string, unknown>>,
+    totalRowCount: Math.max(response.rowCount ?? 0, data.length),
+  };
+};
+
 const cellText = (value: unknown): string => {
   if (typeof value === 'string') return value;
   if (typeof value === 'object') return JSON.stringify(value);
@@ -82,15 +108,14 @@ const cellSx = {
 } as const;
 
 /**
- * The rows a SQL tool came back with, as a table under the call. The
- * full-window chat has no result pane, so the conversation shows them.
+ * A result as a table: the rows, and how many there are under them.
+ * `maxHeight` is how tall the rows get before they scroll (280 under a
+ * call; `none` where the table has the room, as in the side panel).
  */
-export const QueryResultWidget: React.FC<ChatToolWidgetProps> = ({ call }) => {
-  const table = React.useMemo(
-    () => parseQueryResultText((call.result as { output?: unknown })?.output),
-    [call.result],
-  );
-  if (!table) return null;
+export const QueryResultTableView: React.FC<{
+  table: QueryResultTable;
+  maxHeight?: number | string;
+}> = ({ table, maxHeight = 280 }) => {
   const { columns, rows, totalRowCount } = table;
 
   return (
@@ -102,7 +127,7 @@ export const QueryResultWidget: React.FC<ChatToolWidgetProps> = ({ call }) => {
         overflow: 'hidden',
       }}
     >
-      <TableContainer sx={{ maxHeight: 280 }}>
+      <TableContainer sx={{ maxHeight }}>
         <Table size="small" stickyHeader aria-label="Query result">
           <TableHead>
             <TableRow>
@@ -169,4 +194,17 @@ export const QueryResultWidget: React.FC<ChatToolWidgetProps> = ({ call }) => {
       </Typography>
     </Box>
   );
+};
+
+/**
+ * The rows a SQL tool came back with, as a table under the call. The
+ * full-window chat has no result pane, so the conversation shows them.
+ */
+export const QueryResultWidget: React.FC<ChatToolWidgetProps> = ({ call }) => {
+  const table = React.useMemo(
+    () => parseQueryResultText((call.result as { output?: unknown })?.output),
+    [call.result],
+  );
+  if (!table) return null;
+  return <QueryResultTableView table={table} />;
 };

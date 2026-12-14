@@ -153,6 +153,7 @@ async function mcpToolsets(
     const entry = config?.mcpServers[serverId];
     return {
       id: `mcp.${serverId}`,
+      title: entry?.name || serverId,
       description:
         [entry?.name, entry?.description].filter(Boolean).join(': ') ||
         `The tools of the MCP server ${serverId}.`,
@@ -265,6 +266,7 @@ export async function createStudioAgent(
   const ownSets: DeferredToolset[] = [
     {
       id: 'studio.sql',
+      title: 'SQL',
       description:
         'Read the schema of a database connection, run SQL on it and read the results.',
       tools: {
@@ -274,23 +276,27 @@ export async function createStudioAgent(
     },
     {
       id: 'studio.projects',
+      title: 'Projects',
       description:
         'Create a new project in Studio, and select the project to work on.',
       tools: omit(projectsTools, ['studio_projects_list']),
     },
     {
       id: 'studio.connections',
+      title: 'Connections',
       description: 'Test database and cloud storage connections.',
       tools: omit(connectionsTools, ['studio_connections_list']),
     },
     {
       id: 'studio.ducklake',
+      title: 'DuckLake',
       description:
         'Read the schema of a DuckLake data lake instance and run SQL on it.',
       tools: createStudioDuckLakeTools(conversationId),
     },
     {
       id: 'studio.cloud',
+      title: 'Cloud storage',
       description:
         'List and preview the files of cloud storage (S3, Azure Blob, GCS).',
       tools: createStudioCloudTools(),
@@ -299,6 +305,7 @@ export async function createStudioAgent(
       ? [
           {
             id: 'project.files',
+            title: 'Project files',
             description:
               'Write files of the selected project, and register placeholders for secrets it needs.',
             tools: {
@@ -312,6 +319,7 @@ export async function createStudioAgent(
       ? [
           {
             id: `project.${project.type}`,
+            title: `${project.type} project`,
             description: `The ${project.type} tools of the selected project: ${summaryOf(profile.tools)}`,
             tools: profileTools,
           },

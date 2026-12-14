@@ -42,6 +42,13 @@ import { GradientBorder } from './GradientBorder';
 import { MemoryConsentDialog } from './MemoryConsentDialog';
 import { AIProviderSetupNotice } from './AIProviderSetupNotice';
 import { ChatSidePanelButtons, ChatSidePanelPane } from './ChatSidePanels';
+import {
+  CHAT_PREVIEW_PANEL_ID,
+  ChatPreviewProvider,
+  type ChatPreviewHost,
+} from './chatPreviewPanel';
+import { lastConnectionIdOf } from './conversationConnection';
+import { useOpenInIde } from './useOpenInIde';
 import { getAIProviderSetupState } from './aiPanelSetup';
 import type { ContextUsageBreakdown } from './ContextUsageRing';
 
@@ -193,6 +200,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 }) => {
   const isWorkspace = variant === 'workspace';
   const { setIsChatOpen } = useAppContext();
+  const openInIde = useOpenInIde();
   const { openFile, closeTabByPath: closeFile } = useTabs();
   const refreshFileTree = useRefreshProjectFiles();
   const { data: project } = useGetSelectedProject();
@@ -242,6 +250,29 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   // Tool mode — drives which tools are available in the backend
   const { currentMode } = useToolMode(selectedSessionId);
 
+  // Load messages for the selected session (used to estimate context usage
+  // on session switch, and for the connection the conversation works on)
+  const { data: sessionMessages = [] } =
+    useGetChatMessagesWithContext(selectedSessionId);
+
+  // The connection the conversation last worked on: what its tool calls
+  // named, the stored ones and those of the run in flight.
+  const lastConnectionId = React.useMemo(
+    () =>
+      lastConnectionIdOf([
+        ...sessionMessages.flatMap((message) =>
+          (message.toolCalls ?? []).map(
+            (call: { toolInput?: unknown; toolOutput?: unknown }) => ({
+              args: call.toolInput,
+              result: call.toolOutput,
+            }),
+          ),
+        ),
+        ...streamState.steps.flatMap((step) => step.toolCalls),
+      ]),
+    [sessionMessages, streamState.steps],
+  );
+
   // What this chat is about, for everything Studio and extensions add to it.
   const chatContext = React.useMemo<ChatContext>(
     () => ({
@@ -252,6 +283,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       connectionId,
       notebookId,
       pageId,
+      lastConnectionId,
       toolMode: currentMode,
       isStreaming: streamState.isStreaming,
     }),
@@ -263,6 +295,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       connectionId,
       notebookId,
       pageId,
+      lastConnectionId,
       currentMode,
       streamState.isStreaming,
     ],
@@ -284,6 +317,35 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   );
   const openSidePanel = sidePanels.find(
     (panel) => panel.id === openSidePanelId,
+  );
+  // The preview panel: the side panel a card of the conversation moves its
+  // result into. The card renders into `previewTarget`, the element of the
+  // open panel; which card that is, is `previewOwner`.
+  const [previewOwner, setPreviewOwner] = React.useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = React.useState<HTMLElement | null>(
+    null,
+  );
+  const hasPreviewPanel = sidePanels.some(
+    (panel) => panel.id === CHAT_PREVIEW_PANEL_ID,
+  );
+  const showPreview = React.useCallback((key: string) => {
+    setPreviewOwner(key);
+    setOpenSidePanelId(CHAT_PREVIEW_PANEL_ID);
+  }, []);
+  const hidePreview = React.useCallback(
+    (key: string) => setPreviewOwner((owner) => (owner === key ? null : owner)),
+    [],
+  );
+  const previewHost = React.useMemo<ChatPreviewHost>(
+    () => ({
+      available: hasPreviewPanel,
+      target: previewTarget,
+      ownerKey: previewOwner,
+      setTarget: setPreviewTarget,
+      show: showPreview,
+      hide: hidePreview,
+    }),
+    [hasPreviewPanel, previewTarget, previewOwner, showPreview, hidePreview],
   );
   // The conversation and the input of the full-window chat stay in a
   // column of readable width.
@@ -378,9 +440,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     prevIsStreamingRef.current = streamState.isStreaming;
   }, [streamState.isStreaming, projectAgentContextPath, queryClient]);
 
-  // Load messages for the selected session (used to estimate context usage on session switch)
-  const { data: sessionMessages = [] } =
-    useGetChatMessagesWithContext(selectedSessionId);
   const {
     data: latestCompactionSummary,
     isLoading: isLoadingCompactionSummary,
@@ -846,6 +905,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const handleOpenFile = (path: string) => {
     openFile(path);
+    if (!isWorkspace) return;
+    // In the AI workspace the project screen is behind the chat: go to it.
+    // It shows the project that is selected in Studio, so a file of
+    // another project has no screen to land on.
+    if (projectPath && projectPath === project?.path) {
+      openInIde('/app/dbt-project');
+    } else {
+      toast.info(
+        'This file belongs to a project that is not selected in the IDE. Select the project to open it there.',
+      );
+    }
   };
 
   const renderMessages = () => {
@@ -1128,320 +1198,323 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   return (
     <ChatContextProvider value={chatContext}>
-      <ChatLookProvider value={isWorkspace ? 'workspace' : 'panel'}>
-        <Paper
-          elevation={1}
-          sx={{
-            height: '100%',
-            minHeight: 0, // allow children to shrink and scroll
-            display: 'flex',
-            flexDirection: 'column',
-            borderRadius: 0,
-            borderLeft: isWorkspace ? 'none' : '1px solid',
-            borderColor: isDragOver ? 'primary.main' : 'divider',
-            borderWidth: isDragOver ? '2px' : '1px',
-            overflow: 'hidden',
-            position: 'relative',
-            transition: 'border-color 0.2s, border-width 0.2s',
-          }}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-        >
-          {/* Drag overlay indicator */}
-          {isDragOver && (
-            <Box
-              sx={{
-                position: 'absolute',
-                inset: 0,
-                zIndex: 1000,
-                bgcolor: 'rgba(25, 118, 210, 0.08)',
-                border: '2px dashed',
-                borderColor: 'primary.main',
-                borderRadius: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                pointerEvents: 'none',
-              }}
-            >
+      <ChatPreviewProvider value={previewHost}>
+        <ChatLookProvider value={isWorkspace ? 'workspace' : 'panel'}>
+          <Paper
+            elevation={1}
+            sx={{
+              height: '100%',
+              minHeight: 0, // allow children to shrink and scroll
+              display: 'flex',
+              flexDirection: 'column',
+              borderRadius: 0,
+              borderLeft: isWorkspace ? 'none' : '1px solid',
+              borderColor: isDragOver ? 'primary.main' : 'divider',
+              borderWidth: isDragOver ? '2px' : '1px',
+              overflow: 'hidden',
+              position: 'relative',
+              transition: 'border-color 0.2s, border-width 0.2s',
+            }}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+          >
+            {/* Drag overlay indicator */}
+            {isDragOver && (
               <Box
                 sx={{
-                  bgcolor: 'background.paper',
-                  px: 3,
-                  py: 1.5,
-                  borderRadius: 1,
-                  boxShadow: 3,
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 1000,
+                  bgcolor: 'rgba(25, 118, 210, 0.08)',
+                  border: '2px dashed',
+                  borderColor: 'primary.main',
+                  borderRadius: 0,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 1,
+                  justifyContent: 'center',
+                  pointerEvents: 'none',
                 }}
               >
-                <AddIcon sx={{ color: 'primary.main', fontSize: 20 }} />
-                <Typography
-                  variant="body2"
-                  color="primary.main"
-                  fontWeight={500}
+                <Box
+                  sx={{
+                    bgcolor: 'background.paper',
+                    px: 3,
+                    py: 1.5,
+                    borderRadius: 1,
+                    boxShadow: 3,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 1,
+                  }}
                 >
-                  Drop to add to context
-                </Typography>
-              </Box>
-            </Box>
-          )}
-
-          {/* Chat Header with Session Management */}
-          {!isWorkspace && (
-            <Box
-              sx={{
-                px: 1,
-                pyb: 0.5,
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 0.5,
-                minHeight: 32,
-                minWidth: 0,
-                overflow: 'hidden',
-                position: 'relative',
-                zIndex: 1,
-              }}
-            >
-              {/* Left side: active session title */}
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 0.75,
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: 'hidden',
-                }}
-              >
-                {selectedSessionId &&
-                  sessions.length > 0 &&
-                  (() => {
-                    const activeSession = sessions.find(
-                      (s) => (s.id as unknown as number) === selectedSessionId,
-                    );
-                    return activeSession ? (
-                      <>
-                        <Tag
-                          sx={{
-                            fontSize: '0.75rem',
-                            color: 'text.secondary',
-                            ml: 0.5,
-                          }}
-                        />
-                        <Typography
-                          variant="caption"
-                          sx={{
-                            fontSize: '0.75rem',
-                            fontWeight: 400,
-                            color: 'text.secondary',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            minWidth: 0,
-                            lineHeight: 1,
-                          }}
-                        >
-                          {activeSession.title}
-                        </Typography>
-                      </>
-                    ) : null;
-                  })()}
-              </Box>
-
-              {/* Screen Context Badge */}
-              {screenBadge && (
-                <Tooltip title={screenBadge.tooltip} arrow>
-                  <Box
-                    id={`ai-chat-screen-badge-${scope}`}
-                    sx={{
-                      flexShrink: 0,
-                      fontSize: '0.5rem',
-                      fontWeight: 700,
-                      lineHeight: 1,
-                      px: 0.75,
-                      py: 0.25,
-                      borderRadius: '4px',
-                      bgcolor: screenBadge.color,
-                      color: '#fff',
-                      letterSpacing: '0.05em',
-                      textTransform: 'uppercase',
-                      cursor: 'help',
-                    }}
+                  <AddIcon sx={{ color: 'primary.main', fontSize: 20 }} />
+                  <Typography
+                    variant="body2"
+                    color="primary.main"
+                    fontWeight={500}
                   >
-                    {screenBadge.label}
-                  </Box>
-                </Tooltip>
-              )}
-
-              {/* Right side controls - Session Management + Close */}
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 0.25,
-                  flexShrink: 0,
-                }}
-              >
-                {headerButtons}
-
-                <NewChatButton
-                  onCreate={handleCreateNewSession}
-                  disabled={!canUseChatScope || isLoading}
-                  loading={isCreating}
-                />
-
-                <SessionHistoryButton
-                  sessions={sessions}
-                  selectedId={selectedSessionId}
-                  onSelect={handleSessionSelect}
-                  onDelete={handleSessionDelete}
-                  onRename={handleSessionRename}
-                  disabled={!canUseChatScope || isLoading}
-                />
-
-                {moreOptions}
-
-                <Tooltip title="Close">
-                  <IconButton
-                    size="small"
-                    onClick={() => {
-                      if (onClose) onClose();
-                      else setIsChatOpen?.(false);
-                    }}
-                    sx={{
-                      width: 24,
-                      height: 24,
-                      padding: 0.25,
-                    }}
-                  >
-                    <Close sx={{ fontSize: '0.875rem' }} />
-                  </IconButton>
-                </Tooltip>
+                    Drop to add to context
+                  </Typography>
+                </Box>
               </Box>
-            </Box>
-          )}
-
-          {/* In the AI workspace the same controls sit in its top bar, so
-            the window has one bar. Starting and switching conversations is
-            the sidebar's. */}
-          {isWorkspace &&
-            headerPortal &&
-            createPortal(
-              <>
-                {headerButtons}
-                {moreOptions}
-              </>,
-              headerPortal,
             )}
 
-          <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
-            <Box
-              sx={{
-                flex: 1,
-                minWidth: 0,
-                minHeight: 0,
-                display: 'flex',
-                flexDirection: 'column',
-              }}
-            >
-              {/* Messages Area */}
+            {/* Chat Header with Session Management */}
+            {!isWorkspace && (
+              <Box
+                sx={{
+                  px: 1,
+                  pyb: 0.5,
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 0.5,
+                  minHeight: 32,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  position: 'relative',
+                  zIndex: 1,
+                }}
+              >
+                {/* Left side: active session title */}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 0.75,
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {selectedSessionId &&
+                    sessions.length > 0 &&
+                    (() => {
+                      const activeSession = sessions.find(
+                        (s) =>
+                          (s.id as unknown as number) === selectedSessionId,
+                      );
+                      return activeSession ? (
+                        <>
+                          <Tag
+                            sx={{
+                              fontSize: '0.75rem',
+                              color: 'text.secondary',
+                              ml: 0.5,
+                            }}
+                          />
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              fontSize: '0.75rem',
+                              fontWeight: 400,
+                              color: 'text.secondary',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              minWidth: 0,
+                              lineHeight: 1,
+                            }}
+                          >
+                            {activeSession.title}
+                          </Typography>
+                        </>
+                      ) : null;
+                    })()}
+                </Box>
+
+                {/* Screen Context Badge */}
+                {screenBadge && (
+                  <Tooltip title={screenBadge.tooltip} arrow>
+                    <Box
+                      id={`ai-chat-screen-badge-${scope}`}
+                      sx={{
+                        flexShrink: 0,
+                        fontSize: '0.5rem',
+                        fontWeight: 700,
+                        lineHeight: 1,
+                        px: 0.75,
+                        py: 0.25,
+                        borderRadius: '4px',
+                        bgcolor: screenBadge.color,
+                        color: '#fff',
+                        letterSpacing: '0.05em',
+                        textTransform: 'uppercase',
+                        cursor: 'help',
+                      }}
+                    >
+                      {screenBadge.label}
+                    </Box>
+                  </Tooltip>
+                )}
+
+                {/* Right side controls - Session Management + Close */}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 0.25,
+                    flexShrink: 0,
+                  }}
+                >
+                  {headerButtons}
+
+                  <NewChatButton
+                    onCreate={handleCreateNewSession}
+                    disabled={!canUseChatScope || isLoading}
+                    loading={isCreating}
+                  />
+
+                  <SessionHistoryButton
+                    sessions={sessions}
+                    selectedId={selectedSessionId}
+                    onSelect={handleSessionSelect}
+                    onDelete={handleSessionDelete}
+                    onRename={handleSessionRename}
+                    disabled={!canUseChatScope || isLoading}
+                  />
+
+                  {moreOptions}
+
+                  <Tooltip title="Close">
+                    <IconButton
+                      size="small"
+                      onClick={() => {
+                        if (onClose) onClose();
+                        else setIsChatOpen?.(false);
+                      }}
+                      sx={{
+                        width: 24,
+                        height: 24,
+                        padding: 0.25,
+                      }}
+                    >
+                      <Close sx={{ fontSize: '0.875rem' }} />
+                    </IconButton>
+                  </Tooltip>
+                </Box>
+              </Box>
+            )}
+
+            {/* In the AI workspace the same controls sit in its top bar, so
+            the window has one bar. Starting and switching conversations is
+            the sidebar's. */}
+            {isWorkspace &&
+              headerPortal &&
+              createPortal(
+                <>
+                  {headerButtons}
+                  {moreOptions}
+                </>,
+                headerPortal,
+              )}
+
+            <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
               <Box
                 sx={{
                   flex: 1,
+                  minWidth: 0,
                   minHeight: 0,
                   display: 'flex',
                   flexDirection: 'column',
-                  ...columnSx,
                 }}
               >
-                {renderMessages()}
-              </Box>
-
-              {/* Input Area */}
-              <Box
-                sx={
-                  isWorkspace
-                    ? {
-                        // One rounded card, in the look of the settings
-                        // sections: the page colour inside a soft border.
-                        ...columnSx,
-                        // Clear of the window's edges when it is narrow.
-                        width: 'calc(100% - 32px)',
-                        boxSizing: 'border-box',
-                        mb: 2.5,
-                        border: '1px solid',
-                        borderColor: 'divider',
-                        borderRadius: 4,
-                        bgcolor: 'background.default',
-                        boxShadow: '0 2px 12px rgba(0, 0, 0, 0.12)',
-                        overflow: 'hidden',
-                        transition: 'border-color 0.15s ease',
-                        '&:focus-within': { borderColor: 'text.disabled' },
-                      }
-                    : { borderTop: '1px solid', borderColor: 'divider' }
-                }
-              >
-                <GradientBorder
-                  loading={streamState.isStreaming}
-                  radius={isWorkspace ? 4 : 1}
+                {/* Messages Area */}
+                <Box
+                  sx={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    ...columnSx,
+                  }}
                 >
-                  <ChatInputBox
-                    sessionId={selectedSessionId}
-                    scope={scope}
-                    contextManager={contextManager}
-                    isStreaming={streamState.isStreaming}
-                    disabledReason={disabledReason}
-                    onStartStream={(
-                      content,
-                      contextItems,
-                      toolMode,
-                      imageAttachmentIds,
-                      imageAttachments,
-                    ) =>
-                      // toolMode is now forwarded from ChatInputBox (owns the toggle state)
-                      startStream(
+                  {renderMessages()}
+                </Box>
+
+                {/* Input Area */}
+                <Box
+                  sx={
+                    isWorkspace
+                      ? {
+                          // One rounded card, in the look of the settings
+                          // sections: the page colour inside a soft border.
+                          ...columnSx,
+                          // Clear of the window's edges when it is narrow.
+                          width: 'calc(100% - 32px)',
+                          boxSizing: 'border-box',
+                          mb: 2.5,
+                          border: '1px solid',
+                          borderColor: 'divider',
+                          borderRadius: 4,
+                          bgcolor: 'background.default',
+                          boxShadow: '0 2px 12px rgba(0, 0, 0, 0.12)',
+                          overflow: 'hidden',
+                          transition: 'border-color 0.15s ease',
+                          '&:focus-within': { borderColor: 'text.disabled' },
+                        }
+                      : { borderTop: '1px solid', borderColor: 'divider' }
+                  }
+                >
+                  <GradientBorder
+                    loading={streamState.isStreaming}
+                    radius={isWorkspace ? 4 : 1}
+                  >
+                    <ChatInputBox
+                      sessionId={selectedSessionId}
+                      scope={scope}
+                      contextManager={contextManager}
+                      isStreaming={streamState.isStreaming}
+                      disabledReason={disabledReason}
+                      onStartStream={(
                         content,
                         contextItems,
-                        // The model picked for the conversation; nothing
-                        // next to a screen, where the active provider runs.
-                        sessionModel.run.requestedModel,
-                        toolMode ?? currentMode,
-                        scope,
-                        connectionId,
-                        notebookId,
-                        pageId,
-                        projectMemoryEnabled,
+                        toolMode,
                         imageAttachmentIds,
                         imageAttachments,
-                        {
-                          providerId: sessionModel.run.providerId,
-                          effort: sessionModel.run.effort,
-                        },
-                      )
-                    }
-                    onCancelStream={cancelStream}
-                    contextBreakdown={contextBreakdown}
-                  />
-                </GradientBorder>
+                      ) =>
+                        // toolMode is now forwarded from ChatInputBox (owns the toggle state)
+                        startStream(
+                          content,
+                          contextItems,
+                          // The model picked for the conversation; nothing
+                          // next to a screen, where the active provider runs.
+                          sessionModel.run.requestedModel,
+                          toolMode ?? currentMode,
+                          scope,
+                          connectionId,
+                          notebookId,
+                          pageId,
+                          projectMemoryEnabled,
+                          imageAttachmentIds,
+                          imageAttachments,
+                          {
+                            providerId: sessionModel.run.providerId,
+                            effort: sessionModel.run.effort,
+                          },
+                        )
+                      }
+                      onCancelStream={cancelStream}
+                      contextBreakdown={contextBreakdown}
+                    />
+                  </GradientBorder>
+                </Box>
               </Box>
+              {openSidePanel && (
+                <ChatSidePanelPane
+                  panel={openSidePanel}
+                  context={chatContext}
+                  onClose={() => setOpenSidePanelId(null)}
+                />
+              )}
             </Box>
-            {openSidePanel && (
-              <ChatSidePanelPane
-                panel={openSidePanel}
-                context={chatContext}
-                onClose={() => setOpenSidePanelId(null)}
-              />
-            )}
-          </Box>
 
-          <MemoryConsentDialog providerSetupState={providerSetupState} />
-        </Paper>
-      </ChatLookProvider>
+            <MemoryConsentDialog providerSetupState={providerSetupState} />
+          </Paper>
+        </ChatLookProvider>
+      </ChatPreviewProvider>
     </ChatContextProvider>
   );
 };

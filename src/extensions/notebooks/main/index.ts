@@ -8,6 +8,7 @@ import NotebookKernelService from './notebookKernel.service';
 import { NotebooksService } from './notebooks.service';
 import { registerNotebooksHandlers } from './notebooksHandlers';
 import { registerPythonNotebooksHandlers } from './pythonNotebooksHandlers';
+import { registerChatCellHandlers } from './chatCellHandlers';
 import { createNotebooksAgent } from './notebooksAgent';
 import { describeInspectedNotebook } from './notebookEmptyAnswer';
 import { bindNotebookBridge } from './notebookAgentBridge';
@@ -28,6 +29,8 @@ const activate = (api: ExtensionMainApi): void => {
 
   registerNotebooksHandlers(api);
   registerPythonNotebooksHandlers(api);
+  // "Run cell" on a card of the chat.
+  registerChatCellHandlers(api);
 
   // The assistant of the Notebooks screen, and its tools for the cells of a
   // notebook (which Studio's other agents can be given too).

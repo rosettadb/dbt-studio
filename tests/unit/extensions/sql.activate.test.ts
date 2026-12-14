@@ -9,8 +9,12 @@ import {
   slotRegistry,
 } from '../../../src/extensionHost/renderer/contributions.renderer';
 import {
+  chatCodeBlockRenderers,
   chatScopes,
   chatToolCallRenderers,
+  chatToolWidgets,
+  findCodeBlockRenderer,
+  findToolWidget,
 } from '../../../src/renderer/components/chat/contributions/registry';
 import { STUDIO_SLOTS } from '../../../src/extensionApi/renderer';
 import type { SqlRendererExports } from '../../../src/extensionApi/sql';
@@ -123,6 +127,38 @@ describe('SQL Editor extension', () => {
     expect(chatToolCallRenderers.get('sql.editor-update')?.tools).toEqual([
       'studio_monaco_update',
     ]);
+    expect(chatToolCallRenderers.get('sql.editor-read')?.tools).toEqual([
+      'studio_monaco_read',
+    ]);
+
+    // In the full-window chat a query is a card with Run and "Open in SQL
+    // Editor": under the calls of the query tools, and for the SQL an
+    // answer shows in a code block.
+    const workspaceChat = {
+      scope: 'studio',
+      toolMode: 'agent' as const,
+      isStreaming: false,
+    };
+    const sqlChat = { ...workspaceChat, scope: 'sql' };
+    expect(chatToolWidgets.get('sql.query-card')?.tools).toEqual([
+      'studio_sql_query',
+      'studio_ducklake_query',
+      'studio_monaco_update',
+    ]);
+    expect(
+      findToolWidget(chatToolWidgets.list(), 'studio_sql_query', workspaceChat)
+        ?.id,
+    ).toBe('sql.query-card');
+    expect(
+      findToolWidget(chatToolWidgets.list(), 'studio_monaco_update', sqlChat),
+    ).toBeUndefined();
+    expect(
+      findCodeBlockRenderer(chatCodeBlockRenderers.list(), 'sql', workspaceChat)
+        ?.id,
+    ).toBe('sql.code-block');
+    expect(
+      findCodeBlockRenderer(chatCodeBlockRenderers.list(), 'sql', sqlChat),
+    ).toBeUndefined();
 
     // Its own code reaches the main process through `api.ipc`, bound when
     // the extension is activated.
@@ -140,6 +176,9 @@ describe('SQL Editor extension', () => {
     expect(dashboardCards.get('sql-editor')).toBeUndefined();
     expect(chatScopes.get('sql')).toBeUndefined();
     expect(chatToolCallRenderers.get('sql.editor-update')).toBeUndefined();
+    expect(chatToolCallRenderers.get('sql.editor-read')).toBeUndefined();
+    expect(chatToolWidgets.get('sql.query-card')).toBeUndefined();
+    expect(chatCodeBlockRenderers.get('sql.code-block')).toBeUndefined();
   });
 
   it('takes the .sql files of a project, with the Data section and the SQL RESULTS tab, and gives them back', async () => {

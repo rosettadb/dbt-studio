@@ -2,7 +2,6 @@ import React from 'react';
 import { Box } from '@mui/material';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import DescriptionIcon from '@mui/icons-material/Description';
-import TerminalIcon from '@mui/icons-material/Terminal';
 import ExtensionIcon from '@mui/icons-material/Extension';
 import CloudIcon from '@mui/icons-material/Cloud';
 import SettingsEthernetIcon from '@mui/icons-material/SettingsEthernet';
@@ -10,6 +9,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import StorageIcon from '@mui/icons-material/Storage';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import InsightsIcon from '@mui/icons-material/Insights';
+import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ReactComponent as ProvidersIcon } from '../../../assets/icons/lucide/bot.svg';
@@ -25,17 +25,22 @@ import {
   fileWriteToolDisplay,
   toolCallLabel,
 } from '../toolCallDisplay';
+import { ChatToolIcon } from '../chatToolIcons';
+import { CHAT_PREVIEW_PANEL_ID, ChatPreviewPanel } from '../chatPreviewPanel';
 import { QueryResultWidget } from '../queryResultWidget';
+import { SqlQueryToolWidget } from '../sqlQueryToolWidget';
 import { STUDIO_CHAT_SCOPE } from '../../../../types/agentEvents';
 import {
   chatHeaderMenuItems,
   chatScopes,
+  chatSidePanels,
   chatToolCallRenderers,
   chatToolWidgets,
 } from './registry';
 import type {
   ChatHeaderMenuItem,
   ChatScope,
+  ChatSidePanel,
   ChatToolCallRenderer,
   ChatToolWidget,
 } from './types';
@@ -102,6 +107,50 @@ const headerMenuItems: ChatHeaderMenuItem[] = [
 ];
 
 const iconSx = { color: 'text.secondary' } as const;
+
+/** Toolset ids start with who owns the set; these say nothing to a user. */
+const TOOLSET_ID_PREFIXES = ['studio', 'mcp'];
+
+/**
+ * A name for a toolset from its id, for conversations whose `useTools`
+ * calls came back without titles: `notebooks.cells` is "Notebooks",
+ * `studio.cloud` is "Cloud".
+ */
+const toolsetNameOfId = (id: string): string => {
+  const [owner, ...rest] = id.split('.');
+  const words = (
+    TOOLSET_ID_PREFIXES.includes(owner) && rest.length > 0
+      ? rest.join(' ')
+      : owner
+  ).replace(/[-_]+/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/**
+ * What the toolsets of a `useTools` call are called: the titles the call
+ * came back with, or names made from the ids. `asked` gives every set the
+ * call named, also the ones there are none of.
+ */
+const toolsetNamesOf = (
+  call: { args: Record<string, unknown>; result?: unknown },
+  asked = false,
+): string[] => {
+  const switchedOn = (call.result as any)?.switchedOn;
+  if (!asked && Array.isArray(switchedOn)) {
+    return switchedOn.map((toolset: any) =>
+      String(toolset?.title || toolsetNameOfId(String(toolset?.id ?? ''))),
+    );
+  }
+  const ids = Array.isArray(call.args.toolsets) ? call.args.toolsets : [];
+  const titles = new Map<string, string>(
+    Array.isArray(switchedOn)
+      ? switchedOn
+          .filter((toolset: any) => toolset?.title)
+          .map((toolset: any) => [String(toolset.id), String(toolset.title)])
+      : [],
+  );
+  return ids.map((id) => titles.get(String(id)) ?? toolsetNameOfId(String(id)));
+};
 const listSx = { mt: 0.5, mb: 0, pl: 2, maxHeight: 150, overflowY: 'auto' };
 
 // `kind` is left out where the "Exploring" group of older conversations
@@ -164,7 +213,7 @@ const toolCallRenderers: ChatToolCallRenderer[] = [
     id: 'studio.schema-extract',
     tools: ['studio_ducklake_schema_extract', 'studio_sql_schema_extract'],
     summary: (call) => ({
-      icon: <DescriptionIcon fontSize="small" sx={iconSx} />,
+      icon: <ChatToolIcon kind="database" />,
       label: toolCallLabel(call, {
         done: 'Analyzed database schema',
         error: 'Failed database schema analysis',
@@ -190,7 +239,7 @@ const toolCallRenderers: ChatToolCallRenderer[] = [
     id: 'studio.sql-query',
     tools: ['studio_ducklake_query', 'studio_sql_query'],
     summary: (call) => ({
-      icon: <TerminalIcon fontSize="small" sx={iconSx} />,
+      icon: <ChatToolIcon kind="sql" />,
       label: toolCallLabel(call, {
         done: 'Executed SQL query',
         error: 'Failed SQL query',
@@ -319,16 +368,125 @@ const toolCallRenderers: ChatToolCallRenderer[] = [
     },
   },
   {
-    id: 'studio.use-tools',
-    tools: ['useTools'],
+    id: 'studio.sql-results',
+    tools: ['studio_sql_get_query_results', 'studio_sql_get_agent_run_result'],
+    kind: 'read',
     summary: (call) => ({
-      icon: <ExtensionIcon sx={{ fontSize: '0.9rem', ...iconSx }} />,
+      icon: <ChatToolIcon kind="sql" />,
       label: toolCallLabel(call, {
-        done: `Switched on tools: ${((call.args.toolsets as string[]) ?? []).join(', ')}`,
-        error: 'Failed switching on tools',
-        running: 'Switching on tools',
+        done: 'Read query results',
+        error: 'Failed reading query results',
+        running: 'Reading query results',
       }),
     }),
+  },
+  {
+    id: 'studio.keystore-placeholder',
+    tools: ['studio_keystore_register_placeholder'],
+    kind: 'write',
+    summary: (call) => {
+      const name = String(call.args.name ?? '');
+      return {
+        icon: <ChatToolIcon kind="secret" />,
+        label: toolCallLabel(call, {
+          done: `Added keystore placeholder ${name}`,
+          error: `Failed adding keystore placeholder ${name}`,
+          running: `Adding keystore placeholder ${name}`,
+        }),
+      };
+    },
+  },
+  {
+    id: 'studio.memory-read',
+    tools: ['wiki_search', 'wiki_read', 'wiki_status'],
+    kind: 'read',
+    summary: (call) => {
+      if (call.toolName === 'wiki_search') {
+        return {
+          icon: <ChatToolIcon kind="memory" />,
+          label: toolCallLabel(call, {
+            done: `Searched memory for "${String(call.args.query ?? '')}"`,
+            error: 'Failed searching memory',
+            running: 'Searching memory',
+          }),
+        };
+      }
+      const checking = call.toolName === 'wiki_status';
+      return {
+        icon: <ChatToolIcon kind="memory" />,
+        label: toolCallLabel(
+          call,
+          checking
+            ? {
+                done: 'Checked memory',
+                error: 'Failed checking memory',
+                running: 'Checking memory',
+              }
+            : {
+                done: 'Read memory page',
+                error: 'Failed reading memory page',
+                running: 'Reading memory page',
+              },
+        ),
+      };
+    },
+  },
+  {
+    id: 'studio.memory-write',
+    tools: ['wiki_update', 'wiki_archive'],
+    kind: 'write',
+    summary: (call) => {
+      const archiving = call.toolName === 'wiki_archive';
+      return {
+        icon: <ChatToolIcon kind="memory" />,
+        label: toolCallLabel(
+          call,
+          archiving
+            ? {
+                done: 'Archived memory page',
+                error: 'Failed archiving memory page',
+                running: 'Archiving memory page',
+              }
+            : {
+                done: 'Updated memory',
+                error: 'Failed updating memory',
+                running: 'Updating memory',
+              },
+        ),
+      };
+    },
+  },
+  {
+    id: 'studio.use-tools',
+    tools: ['useTools'],
+    summary: (call) => {
+      const names = toolsetNamesOf(call).join(', ');
+      return {
+        icon: <ChatToolIcon kind="toolset" />,
+        label: toolCallLabel(call, {
+          done: names ? `Using ${names}` : 'Found no tools to use',
+          error: 'Failed getting tools ready',
+          running: names ? `Getting ${names} ready` : 'Getting tools ready',
+        }),
+      };
+    },
+    renderArguments: (call) => (
+      <Box>Asked for: {toolsetNamesOf(call, true).join(', ')}</Box>
+    ),
+    renderResult: (call) => {
+      const switchedOn = (call.result as any)?.switchedOn;
+      if (!Array.isArray(switchedOn)) return undefined;
+      const count = switchedOn.reduce(
+        (total: number, toolset: any) =>
+          total + (Array.isArray(toolset?.tools) ? toolset.tools.length : 0),
+        0,
+      );
+      return (
+        <Box>
+          {count} more tool(s) can be used from now on in this conversation.
+        </Box>
+      );
+    },
   },
   {
     id: 'studio.projects-list',
@@ -544,24 +702,41 @@ const studioChatScope: ChatScope = {
 };
 
 /**
- * In the full-window chat the rows of a query show under the call; next
- * to a screen its own result pane shows them.
+ * In the full-window chat a query shows as a card under its call (the
+ * statement, Run, its rows) and the rows a result tool read show as a
+ * table; next to a screen its own editor and result pane show them.
  */
 const toolWidgets: ChatToolWidget[] = [
   {
+    id: 'studio.sql-query',
+    tools: ['studio_sql_query', 'studio_ducklake_query'],
+    when: ({ scope }) => scope === STUDIO_CHAT_SCOPE,
+    Component: SqlQueryToolWidget,
+  },
+  {
     id: 'studio.query-result',
-    tools: [
-      'studio_sql_query',
-      'studio_sql_get_agent_run_result',
-      'studio_sql_get_query_results',
-      'studio_ducklake_query',
-    ],
+    tools: ['studio_sql_get_agent_run_result', 'studio_sql_get_query_results'],
     when: ({ scope }) => scope === STUDIO_CHAT_SCOPE,
     Component: QueryResultWidget,
   },
 ];
 
+/**
+ * The preview panel of the full-window chat: where a card of the
+ * conversation shows its result when the user moves it out of the
+ * conversation ("Show the result in the side panel").
+ */
+const previewSidePanel: ChatSidePanel = {
+  id: CHAT_PREVIEW_PANEL_ID,
+  order: 100,
+  title: 'Preview',
+  icon: ViewSidebarOutlinedIcon,
+  when: ({ scope }) => scope === STUDIO_CHAT_SCOPE,
+  Component: ChatPreviewPanel,
+};
+
 chatScopes.add(studioChatScope);
+chatSidePanels.add(previewSidePanel);
 toolWidgets.forEach((widget) => chatToolWidgets.add(widget));
 headerMenuItems.forEach((item) => chatHeaderMenuItems.add(item));
 toolCallRenderers.forEach((renderer) => chatToolCallRenderers.add(renderer));

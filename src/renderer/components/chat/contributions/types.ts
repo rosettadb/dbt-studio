@@ -20,6 +20,12 @@ export interface ChatContext {
   connectionId?: string;
   notebookId?: string;
   pageId?: string;
+  /**
+   * The connection the tool calls of the conversation last named. The
+   * full-window chat is attached to no connection (`connectionId` is not
+   * set there); this is the one its conversation is working on.
+   */
+  lastConnectionId?: string;
   /** `chat` is Ask (read-only) mode, `agent` is Code mode. */
   toolMode: 'chat' | 'agent';
   /** True while the assistant is answering. */

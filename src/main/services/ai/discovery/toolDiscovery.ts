@@ -16,6 +16,8 @@ import type { AiToolContext, AiToolset } from '../agents/aiToolsets';
 /** A set of tools the model is offered only after it asked for the set. */
 export interface DeferredToolset {
   id: string;
+  /** What the user calls the set, for the line of the call in the chat. */
+  title?: string;
   /** One line that tells the model what the set is for. */
   description: string;
   /** The tools of the set, by name. */
@@ -89,10 +91,14 @@ export function createToolDiscovery(options: {
       const unknown = toolsets.filter((id) => !byId.has(id));
       known.forEach((id) => active.add(id));
       return {
-        switchedOn: known.map((id) => ({
-          id,
-          tools: Object.keys(byId.get(id)!.tools),
-        })),
+        switchedOn: known.map((id) => {
+          const toolset = byId.get(id)!;
+          return {
+            id,
+            ...(toolset.title ? { title: toolset.title } : {}),
+            tools: Object.keys(toolset.tools),
+          };
+        }),
         ...(unknown.length > 0
           ? { unknown, available: Array.from(byId.keys()) }
           : {}),
@@ -160,6 +166,7 @@ export async function deferAiToolsets(
       try {
         return {
           id: toolset.id,
+          title: toolset.title,
           description:
             toolset.description ??
             toolset.tools.map((info) => info.description).join('; '),

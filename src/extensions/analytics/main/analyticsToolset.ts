@@ -4,6 +4,7 @@ import { createStudioAnalyticsPagesTools } from './analyticsPages.tools';
 /** The tools that work on the Analytics pages of a connection. */
 export const analyticsPagesToolset: AiToolset = {
   id: 'analytics.pages',
+  title: 'Analytics',
   description:
     'Work on the Analytics pages (dashboards written in Markdown) of a connection: list, read, write and run them.',
   tools: [

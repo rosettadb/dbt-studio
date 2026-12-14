@@ -8,6 +8,7 @@ import { createStudioMonacoTools } from './monaco.tools';
  */
 export const sqlEditorToolset: AiToolset = {
   id: 'sql.editor',
+  title: 'SQL Editor',
   description:
     'Read and replace the SQL in the SQL Editor tab the user has open.',
   tools: [

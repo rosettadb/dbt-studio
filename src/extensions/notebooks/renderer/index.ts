@@ -10,6 +10,8 @@ import {
 import { ipc } from './ipc';
 import { bindSqlNotebookBridge } from './notebookBridge.service';
 import { notebooksChatScope } from './notebooksChat';
+import { notebookToolCalls } from './notebooksToolCalls';
+import { notebookCellWidget } from './notebookCellWidget';
 import { bindPythonNotebookBridge } from './pythonNotebookBridge.service';
 import { notePythonNotebookListChanged } from './pythonNotebooks.controller';
 import { pythonNotebooksService } from './pythonNotebooks.service';
@@ -36,6 +38,13 @@ const activate = (api: ExtensionRendererApi): void => {
   // The assistant of the screen: its badge, when it can be used and its
   // empty text.
   api.ai.chat.addScope(notebooksChatScope);
+  // How the chat shows the calls of the notebook tools.
+  notebookToolCalls.forEach((renderer) =>
+    api.ai.chat.renderers.addToolCall(renderer),
+  );
+  // In the full-window chat a cell is a card under its call: its source,
+  // "Run cell", its output, and the way to it in the Notebooks screen.
+  api.ai.chat.widgets.add(notebookCellWidget);
 
   // What the agent asks the notebooks that are open in this window: one
   // `api.bridge` operation for SQL notebooks and one for Python notebooks.

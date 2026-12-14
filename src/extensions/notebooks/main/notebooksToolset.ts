@@ -14,6 +14,27 @@ type ToolInput = Record<string, any>;
 
 const refuse = (error: string) => ({ ok: false, error });
 
+/**
+ * The answer of a cell tool, with the notebook it worked on in `meta`: a
+ * call that named none worked on the notebook of the chat, and the chat
+ * shows a way to that notebook under the call.
+ */
+const withNotebook = (result: unknown, ids: NotebookIds): unknown => {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return result;
+  }
+  if (!ids.connectionId || !ids.notebookId) return result;
+  const answer = result as { meta?: Record<string, unknown> };
+  return {
+    ...answer,
+    meta: {
+      ...answer.meta,
+      connectionId: ids.connectionId,
+      notebookId: ids.notebookId,
+    },
+  };
+};
+
 const SQL_NOTEBOOK = 'This is a SQL notebook';
 
 /**
@@ -116,13 +137,17 @@ export const createNotebookTools = (
       {
         ...shownTool,
         execute: async (input: ToolInput, options: unknown) => {
+          const ids = resolveNotebookIds(conversationId, defaults, input ?? {});
           if ((await kindOf(input)) === shown) {
-            return shownTool.execute(input, options);
+            return withNotebook(await shownTool.execute(input, options), ids);
           }
           const translate = forOtherKind[shown][name];
           const otherInput = translate ? translate(input) : input;
           if (typeof otherInput === 'string') return refuse(otherInput);
-          return byKind[other][name].execute(otherInput, options);
+          return withNotebook(
+            await byKind[other][name].execute(otherInput, options),
+            ids,
+          );
         },
       },
     ]),
@@ -138,6 +163,7 @@ export const createNotebookTools = (
 /** The tools that work on notebooks and on the cells of one. */
 export const notebookToolset: AiToolset = {
   id: 'notebooks.cells',
+  title: 'Notebooks',
   description:
     'Work on SQL and Python notebooks: list them, create a Python notebook, read, add, change and run cells, read their results, inspect variables and packages.',
   tools: [

@@ -18,6 +18,9 @@ import { listTerminalPanels } from '../../../src/renderer/components/terminal/pa
 
 // Studio's side of the API and the pieces with heavy imports, stubbed: only
 // what the extension adds to Studio is under test.
+jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
+jest.mock('remark-gfm', () => () => undefined);
+jest.mock('rehype-highlight', () => () => undefined);
 jest.mock('../../../src/main/utils/installTask', () => ({
   downloadForInstall: jest.fn(),
   runInstallTask: jest.fn(),

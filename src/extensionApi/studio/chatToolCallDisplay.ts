@@ -9,3 +9,5 @@ export {
   fileWriteToolDisplay,
   toolCallLabel,
 } from '../../renderer/components/chat/toolCallDisplay';
+export { ChatToolIcon } from '../../renderer/components/chat/chatToolIcons';
+export type { ChatToolIconKind } from '../../renderer/components/chat/chatToolIcons';

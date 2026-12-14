@@ -3,7 +3,6 @@ import { Box } from '@mui/material';
 import CodeIcon from '@mui/icons-material/Code';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
-import SyncAltIcon from '@mui/icons-material/SyncAlt';
 import type {
   ChatScope,
   ChatToolCallRenderer,
@@ -11,6 +10,7 @@ import type {
 import {
   ChatToolCode,
   ChatToolDuration,
+  ChatToolIcon,
   toolCallLabel,
 } from '../../../extensionApi/studio/chatToolCallDisplay';
 
@@ -54,7 +54,7 @@ export const sqlEditorToolCalls: ChatToolCallRenderer = {
   id: 'sql.editor-update',
   tools: ['studio_monaco_update'],
   summary: (call) => ({
-    icon: <SyncAltIcon fontSize="small" sx={{ color: 'text.secondary' }} />,
+    icon: <ChatToolIcon kind="sql" />,
     label: toolCallLabel(call, {
       done: 'Updated SQL editor',
       error: 'Failed SQL editor update',
@@ -77,5 +77,34 @@ export const sqlEditorToolCalls: ChatToolCallRenderer = {
         <ChatToolDuration verb="Completed" durationMs={result.meta?.duration} />
       </Box>
     );
+  },
+};
+
+/**
+ * How the chat shows `studio_monaco_read`, the tool that reads the SQL of
+ * the open SQL editor.
+ */
+export const sqlEditorReadToolCalls: ChatToolCallRenderer = {
+  id: 'sql.editor-read',
+  tools: ['studio_monaco_read'],
+  kind: 'read',
+  summary: (call) => ({
+    icon: <ChatToolIcon kind="sql" />,
+    label: toolCallLabel(call, {
+      done: 'Read SQL editor',
+      error: 'Failed reading SQL editor',
+      running: 'Reading SQL editor',
+    }),
+  }),
+  renderResult: (call) => {
+    const content = (call.result as any)?.data?.content;
+    return typeof content === 'string' && content ? (
+      <ChatToolCode
+        code={content}
+        language="sql"
+        highlight
+        preSx={{ overflowX: 'auto', maxHeight: 200 }}
+      />
+    ) : undefined;
   },
 };

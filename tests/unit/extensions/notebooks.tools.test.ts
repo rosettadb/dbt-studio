@@ -528,6 +528,38 @@ describe('a call that names a notebook of the other kind', () => {
     ]);
   });
 
+  it('says in its result which notebook it worked on, for the card of the cell in the chat', async () => {
+    const tools = createNotebookTools(1, false, sqlNotebook);
+
+    // The notebook the tools were built for: the call named none
+    mockRequestSql.mockResolvedValue({ cellId: 'new' });
+    await expect(
+      run(tools, 'notebooks_cell_add', { content: 'select 1' }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { cellId: 'new' },
+      meta: sqlNotebook,
+    });
+
+    // The notebook the call names, of the other kind
+    mockRequestPython.mockResolvedValue({ cellId: 'new', index: 1 });
+    await expect(
+      run(tools, 'notebooks_cell_add', {
+        content: 'select 1',
+        notebookId: 'py-1',
+      }),
+    ).resolves.toMatchObject({ ok: true, meta: pythonNotebook });
+
+    // No notebook to go by: nothing to say
+    const unknown = await run(
+      createNotebookTools(1, false),
+      'notebooks_cell_add',
+      { content: 'select 1' },
+    );
+    expect(unknown.ok).toBe(false);
+    expect(unknown.meta?.notebookId).toBeUndefined();
+  });
+
   it('is handed to the Python tool when a SQL notebook’s tool names a Python notebook', async () => {
     const tools = createNotebookTools(1, false, sqlNotebook);
     mockRequestPython.mockResolvedValue({ cellId: 'new', index: 1 });

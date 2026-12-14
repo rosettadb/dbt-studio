@@ -30,6 +30,8 @@ export * from './connectionsTools';
 export * from './duckLakeTools';
 export * from './filesystemTools';
 export * from './sqlEditorLink';
+// `isMutationSql` of the same file is in the list through './sqlTools'
+export { getFirstSqlVerb } from './sqlMutation';
 export * from './sqlTools';
 // Connections and data
 export * from './connectionEvents';
