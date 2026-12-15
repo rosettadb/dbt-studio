@@ -119,7 +119,11 @@ function domain(
   max: number | undefined,
   zeroBased: boolean,
 ): [number | string, number | string] {
-  let lower: number | string = min ?? (zeroBased ? 0 : 'auto');
+  if (min !== undefined && max !== undefined && min > max) {
+    return [max, min];
+  }
+  let lower: number | string =
+    min ?? (zeroBased && (max === undefined || max >= 0) ? 0 : 'auto');
   if (lower === 'auto' && max !== undefined) lower = 'dataMin';
   return [lower, max ?? 'auto'];
 }

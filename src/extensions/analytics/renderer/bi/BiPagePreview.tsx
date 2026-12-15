@@ -6,12 +6,14 @@
  * at their defaults and can't be changed.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Typography, useTheme } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import {
   buildPageGraph,
+  canonicalComponentName,
   defaultInputState,
   InputState,
   InputValue,
+  PageNode,
   ParsedPage,
   parsePage,
   QueryStatus,
@@ -29,6 +31,8 @@ export interface BiPagePreviewProps {
   pageId?: string;
   inputs?: InputState;
   onInputChange?: (name: string, value: InputValue) => void;
+  /** When set, only these input names are editable (used by static exports). */
+  interactiveInputs?: string[];
   /** Show attribute warnings (editor). */
   showWarnings?: boolean;
   /**
@@ -43,6 +47,32 @@ export interface BiPagePreviewProps {
 const EMPTY_ERRORS: Record<string, string | null> = {};
 const EMPTY_DURATIONS: Record<string, number | undefined> = {};
 
+/** True when the first visible node already renders the same heading as frontmatter.title. */
+function startsWithSameTitle(nodes: PageNode[], title: string): boolean {
+  const first = nodes.find((n) => n.type !== 'sql');
+  if (!first) return false;
+  const norm = title.trim().toLowerCase();
+  if (first.type === 'markdown') {
+    const rawLine = first.source.split('\n').find((l) => l.trim() !== '');
+    if (!rawLine || /^\s{4}/.test(rawLine)) return false;
+    const match = rawLine.trim().match(/^#{1,2}\s+(.+)$/);
+    if (!match) return false;
+    const heading = match[1].replace(/\s+#+\s*$/, '').trim();
+    return heading.toLowerCase() === norm;
+  }
+  if (
+    first.type === 'component' &&
+    canonicalComponentName(first.tag) === 'Header'
+  ) {
+    const prop = first.props.find((p) => p.name === 'title');
+    return (
+      prop?.value.kind === 'string' &&
+      prop.value.value.trim().toLowerCase() === norm
+    );
+  }
+  return false;
+}
+
 export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
   markdownContent,
   queryCache,
@@ -53,11 +83,11 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
   pageId,
   inputs,
   onInputChange,
+  interactiveInputs,
   showWarnings = false,
   showQueries,
   parseDelayMs = 300,
 }) => {
-  const theme = useTheme();
   const [parsed, setParsed] = useState<ParsedPage>(() =>
     parsePage(markdownContent),
   );
@@ -94,6 +124,11 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
     [graph],
   );
 
+  const interactiveSet = useMemo(
+    () => (interactiveInputs ? new Set(interactiveInputs) : undefined),
+    [interactiveInputs],
+  );
+
   const contextValue = useMemo<BiPageContextValue>(
     () => ({
       results: queryCache,
@@ -104,6 +139,7 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
       inputs: inputs ?? fallbackInputs,
       setInput: onInputChange ?? (() => undefined),
       readOnlyInputs: !onInputChange,
+      interactiveInputs: interactiveSet,
       showWarnings,
       showQueries:
         showQueries ??
@@ -123,6 +159,7 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
       inputs,
       fallbackInputs,
       onInputChange,
+      interactiveSet,
       showWarnings,
       showQueries,
       parsed,
@@ -163,7 +200,8 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
           overflow: 'auto',
           px: 3,
           py: 3,
-          bgcolor: theme.palette.mode === 'dark' ? '#121212' : '#f7f8fa',
+          // Same surface as the elements on the page, so blocks read as one canvas.
+          bgcolor: 'background.paper',
           height: '100%',
           // Grids follow the width of this pane, not the window.
           containerType: 'inline-size',
@@ -171,11 +209,12 @@ export const BiPagePreview: React.FC<BiPagePreviewProps> = ({
         }}
       >
         <Box sx={{ maxWidth: 1280, mx: 'auto' }}>
-          {parsed.frontmatter.title && (
-            <Typography variant="h4" fontWeight={700} gutterBottom>
-              {parsed.frontmatter.title}
-            </Typography>
-          )}
+          {parsed.frontmatter.title &&
+            !startsWithSameTitle(parsed.nodes, parsed.frontmatter.title) && (
+              <Typography variant="h4" fontWeight={700} gutterBottom>
+                {parsed.frontmatter.title}
+              </Typography>
+            )}
           {structural.length > 0 && (
             <Box sx={{ mb: 2 }} data-testid="bi-structure-warnings">
               {structural.map((w, i) => (

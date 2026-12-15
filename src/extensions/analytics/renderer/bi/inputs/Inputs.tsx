@@ -38,10 +38,14 @@ function useInput(props: Record<string, unknown>) {
   const page = useBiPage();
   const name = propString(props, 'name');
   const current = name ? page.inputs[name] : undefined;
+  const readOnly =
+    page.readOnlyInputs ||
+    (page.interactiveInputs !== undefined &&
+      (!name || !page.interactiveInputs.has(name)));
   const set = (value: InputValue) => {
-    if (name && !page.readOnlyInputs) page.setInput(name, value);
+    if (name && !readOnly) page.setInput(name, value);
   };
-  return { name, current, set, readOnly: page.readOnlyInputs };
+  return { name, current, set, readOnly };
 }
 
 function optionsFrom(

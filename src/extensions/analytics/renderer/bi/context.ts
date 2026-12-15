@@ -15,6 +15,8 @@ export interface BiPageContextValue {
   setInput: (name: string, value: InputValue) => void;
   /** Inputs can't change results (static export): render them disabled. */
   readOnlyInputs: boolean;
+  /** When set (static export with pre-computed snapshots), only these inputs are editable. */
+  interactiveInputs?: ReadonlySet<string>;
   /** Show attribute warnings (editor only, not in exports). */
   showWarnings: boolean;
   /** Show a status row where each SQL block sits (off by default). */

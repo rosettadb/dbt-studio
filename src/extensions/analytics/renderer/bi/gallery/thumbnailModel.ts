@@ -60,9 +60,10 @@ function blocksFor(nodes: PageNode[], depth: number): ThumbBlock[] {
   const out: ThumbBlock[] = [];
   const push = (block: ThumbBlock) => {
     const last = out[out.length - 1];
-    if (block.kind === 'kpis' && last?.kind === 'kpis') last.count += 1;
+    if (block.kind === 'kpis' && last?.kind === 'kpis')
+      last.count += block.count;
     else if (block.kind === 'filters' && last?.kind === 'filters')
-      last.count += 1;
+      last.count += block.count;
     else out.push(block);
   };
 
@@ -95,7 +96,35 @@ function blocksFor(nodes: PageNode[], depth: number): ThumbBlock[] {
     else if (INPUTS.has(name)) push({ kind: 'filters', count: 1 });
     else if (name === 'DataTable') push({ kind: 'table', rows: 4 });
     else if (name === 'Alert') push({ kind: 'alert' });
-    else if (name === 'Grid' && depth < 1) {
+    else if (name === 'Header') push({ kind: 'heading' });
+    else if (name === 'Row') {
+      const cols = node.children.filter(
+        (c): c is ComponentNode =>
+          c.type === 'component' && canonicalComponentName(c.tag) === 'Col',
+      );
+      const sources = cols.length
+        ? cols.map((c) => c.children)
+        : node.children.filter((c) => c.type !== 'sql').map((c) => [c]);
+      const cells = sources
+        .map((children) => blocksFor(children, depth + 1))
+        .filter((c) => c.length > 0);
+      const allSameStrip =
+        cells.length > 1 &&
+        (cells.every((c) => c.length === 1 && c[0].kind === 'kpis') ||
+          cells.every((c) => c.length === 1 && c[0].kind === 'filters'));
+      if (cells.length === 1 || allSameStrip || depth >= 1) {
+        cells.forEach((c) => c.forEach(push));
+      } else if (cells.length > 1) {
+        push({ kind: 'columns', cells });
+      }
+    } else if (
+      name === 'Col' ||
+      name === 'Box' ||
+      name === 'Stack' ||
+      name === 'Markdown'
+    ) {
+      blocksFor(node.children, depth).forEach(push);
+    } else if (name === 'Grid' && depth < 1) {
       const cells = node.children
         .filter((c) => c.type !== 'sql')
         .map((c) => blocksFor([c], depth + 1))

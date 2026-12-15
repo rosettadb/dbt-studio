@@ -1,9 +1,8 @@
-import React, { useMemo, useState, useCallback, useEffect } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import {
   Box,
   Typography,
   CircularProgress,
-  IconButton,
   Menu,
   MenuItem,
   ListItemIcon,
@@ -15,8 +14,6 @@ import {
   DialogActions,
   Button,
   TextField,
-  Tooltip,
-  LinearProgress,
 } from '@mui/material';
 import { TreeItem } from '@mui/x-tree-view';
 import {
@@ -25,10 +22,6 @@ import {
   Edit,
   Delete,
   Dashboard as DashboardIcon,
-  Language as LanguageIcon,
-  FolderOpen as FolderOpenIcon,
-  OpenInBrowser as OpenInBrowserIcon,
-  DeleteOutline,
 } from '@mui/icons-material';
 import {
   useGetAnalyticsPages,
@@ -36,10 +29,6 @@ import {
   useUpdateAnalyticsPage,
   useDeleteAnalyticsPage,
 } from './analyticsPages.controller';
-import {
-  useGetStaticSiteState,
-  useDeleteStaticSiteBuild,
-} from './staticSite.controller';
 import { buildAnalyticsTree } from './utils/analyticsTree';
 import {
   AnalyticsPageItem,
@@ -47,19 +36,12 @@ import {
   pageItemId,
 } from './AnalyticsPageItem';
 import { AnalyticsTree, TreeRow, treeIconSx } from './AnalyticsTree';
-import { StaticSiteBuildDialog } from './StaticSiteBuildDialog';
 import { AnalyticsExamplesSection } from './bi/examples/AnalyticsExamplesSection';
-import { StaticSiteService } from './staticSite.service';
-import type {
-  StaticSiteBuildProgress,
-  StaticSiteState,
-} from '../shared/staticSite';
 
 const PAGES_ROOT = 'pages-root';
 
 interface AnalyticsPagesTreeViewProps {
   connectionId: string;
-  connectionName?: string;
   activePageId: string | null;
   onOpenPage: (pageId: string) => void;
   onDeletePage?: (pageId: string) => void;
@@ -74,7 +56,6 @@ type ContextMenuState = {
 
 export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
   connectionId,
-  connectionName,
   activePageId,
   onOpenPage,
   onDeletePage,
@@ -85,44 +66,6 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
   const deletePageMutation = useDeleteAnalyticsPage();
 
   const treeNodes = useMemo(() => buildAnalyticsTree(pages), [pages]);
-
-  // ── Static site state ─────────────────────────────────────────────────────
-  const { data: siteState, refetch: refetchSiteState } =
-    useGetStaticSiteState(connectionId);
-  const [buildDialogOpen, setBuildDialogOpen] = useState(false);
-  const [isBuilding, setIsBuilding] = useState(false);
-  const [buildProgress, setBuildProgress] =
-    useState<StaticSiteBuildProgress | null>(null);
-  const [lastSuccessState, setLastSuccessState] =
-    useState<StaticSiteState | null>(null);
-  const [deleteSiteDialogOpen, setDeleteSiteDialogOpen] = useState(false);
-  const deleteSiteMutation = useDeleteStaticSiteBuild();
-  const currentSiteState = useMemo(() => {
-    if (lastSuccessState?.connectionId === connectionId) {
-      return lastSuccessState;
-    }
-    if (siteState?.connectionId === connectionId) {
-      return siteState;
-    }
-    return null;
-  }, [connectionId, lastSuccessState, siteState]);
-
-  useEffect(() => {
-    setLastSuccessState(null);
-    setBuildDialogOpen(false);
-    setDeleteSiteDialogOpen(false);
-  }, [connectionId]);
-
-  // Subscribe to streaming progress events (FE-03 — subscription in service)
-  useEffect(() => {
-    if (!isBuilding) return undefined;
-    return StaticSiteService.subscribeToBuildProgress((p) => {
-      setBuildProgress(p);
-      if (p.phase === 'done' || p.phase === 'error') {
-        setIsBuilding(false);
-      }
-    });
-  }, [isBuilding]);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   // Rows the user closed; everything else, new folders too, starts open.
@@ -307,41 +250,6 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       {/* The Pages tree, then the Examples tree, styled like the Data tree */}
       <Box sx={{ flex: 1, overflow: 'auto', p: 1 }}>
-        {/* Inline build progress (shown while building) */}
-        {isBuilding && buildProgress && (
-          <Box
-            sx={{
-              px: 1,
-              pb: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 0.75,
-            }}
-          >
-            <LinearProgress
-              variant={
-                buildProgress.current !== undefined && buildProgress.total
-                  ? 'determinate'
-                  : 'indeterminate'
-              }
-              value={
-                buildProgress.current !== undefined && buildProgress.total
-                  ? Math.round(
-                      (buildProgress.current / buildProgress.total) * 100,
-                    )
-                  : undefined
-              }
-            />
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: '0.7rem', lineHeight: 1.4 }}
-            >
-              {buildProgress.message}
-            </Typography>
-          </Box>
-        )}
-
         <AnalyticsTree
           expandedItems={expandedItems}
           onExpandedItemsChange={(_event, ids) =>
@@ -352,48 +260,7 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
           <TreeItem
             itemId={PAGES_ROOT}
             label={
-              <TreeRow
-                icon={<DashboardIcon sx={treeIconSx} />}
-                label="Pages"
-                trailing={
-                  // The buttons act on their own, without folding the tree
-                  <Box
-                    sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Tooltip title="Create Page">
-                      <IconButton
-                        size="small"
-                        onClick={() => handleOpenCreateDialog()}
-                        sx={{ p: 0.25 }}
-                      >
-                        <NoteAdd sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip
-                      title={
-                        pages.length === 0
-                          ? 'Create a page first to build the site'
-                          : 'Build Static Site'
-                      }
-                    >
-                      {/* span lets the tooltip show while the button is disabled */}
-                      <span>
-                        <IconButton
-                          size="small"
-                          aria-label="Build Static Site"
-                          onClick={() => setBuildDialogOpen(true)}
-                          disabled={isBuilding || pages.length === 0}
-                          color={isBuilding ? 'primary' : 'default'}
-                          sx={{ p: 0.25 }}
-                        >
-                          <LanguageIcon sx={{ fontSize: 16 }} />
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                  </Box>
-                }
-              />
+              <TreeRow icon={<DashboardIcon sx={treeIconSx} />} label="Pages" />
             }
           >
             {isLoading && (
@@ -408,8 +275,8 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
                   color="text.secondary"
                   sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
                 >
-                  No analytics pages yet. Click + to create your first
-                  dashboard.
+                  No analytics pages yet. Use Create Page below to make your
+                  first dashboard.
                 </Typography>
               </Box>
             )}
@@ -439,6 +306,29 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
           activePageId={activePageId}
           onOpenPage={onOpenPage}
         />
+      </Box>
+
+      {/* Bottom action, like the other sidebars (New DataLake, New Source) */}
+      <Box
+        sx={{
+          px: 1,
+          pb: 1,
+          pt: 0.75,
+          flexShrink: 0,
+          borderTop: 1,
+          borderColor: 'divider',
+        }}
+      >
+        <Button
+          fullWidth
+          variant="contained"
+          size="small"
+          startIcon={<NoteAdd sx={{ fontSize: 16 }} />}
+          onClick={() => handleOpenCreateDialog()}
+          sx={{ fontSize: '0.72rem', py: 0.75, textTransform: 'none' }}
+        >
+          Create Page
+        </Button>
       </Box>
 
       {/* Context Menu */}
@@ -582,139 +472,6 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
             disabled={deletePageMutation.isLoading}
           >
             {deletePageMutation.isLoading ? 'Deleting...' : 'Delete'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Build Site Dialog */}
-      <StaticSiteBuildDialog
-        open={buildDialogOpen}
-        connectionId={connectionId}
-        connectionName={connectionName || connectionId}
-        pageCount={pages.length}
-        existingState={currentSiteState}
-        onClose={() => setBuildDialogOpen(false)}
-        onBuildSuccess={(result) => {
-          setBuildDialogOpen(false);
-          setLastSuccessState({
-            connectionId,
-            lastBuildPath: result.outputPath,
-            lastBuildAt: new Date().toISOString(),
-            lastBuildPageCount: result.pageCount,
-            lastBuildQueryCount: result.queryCount,
-          });
-          refetchSiteState();
-        }}
-      />
-
-      {/* Open Folder / Preview actions — shown when a previous build exists */}
-      {currentSiteState && !isBuilding && (
-        <Box
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderTop: (theme) => `1px solid ${theme.palette.divider}`,
-            display: 'flex',
-            gap: 0.5,
-          }}
-        >
-          <Tooltip
-            title={`Open site folder: ${currentSiteState.lastBuildPath}`}
-          >
-            <Button
-              size="small"
-              variant="text"
-              startIcon={<FolderOpenIcon sx={{ fontSize: 14 }} />}
-              sx={{
-                fontSize: '0.7rem',
-                py: 0.25,
-                textTransform: 'none',
-                flex: 1,
-              }}
-              onClick={() =>
-                StaticSiteService.openFolder(currentSiteState.lastBuildPath)
-              }
-            >
-              Open Site Folder
-            </Button>
-          </Tooltip>
-          <Tooltip title="Preview site in browser">
-            <IconButton
-              size="small"
-              onClick={() =>
-                StaticSiteService.openPreview(currentSiteState.lastBuildPath)
-              }
-            >
-              <OpenInBrowserIcon sx={{ fontSize: 14 }} />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Delete build">
-            <IconButton
-              size="small"
-              color="error"
-              onClick={() => setDeleteSiteDialogOpen(true)}
-            >
-              <DeleteOutline sx={{ fontSize: 14 }} />
-            </IconButton>
-          </Tooltip>
-        </Box>
-      )}
-
-      {/* Delete Site Build Confirmation Dialog */}
-      <Dialog
-        open={deleteSiteDialogOpen}
-        onClose={() => setDeleteSiteDialogOpen(false)}
-        maxWidth="sm"
-        fullWidth
-      >
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <DeleteOutline color="error" /> Delete site build?
-        </DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            This will permanently delete all files at:
-          </Typography>
-          <Box
-            sx={{
-              px: 1.5,
-              py: 1,
-              bgcolor: 'action.hover',
-              borderRadius: 1,
-              fontFamily: 'monospace',
-              fontSize: '0.8rem',
-              wordBreak: 'break-all',
-              mb: 2,
-            }}
-          >
-            {currentSiteState?.lastBuildPath}
-          </Box>
-          <Typography variant="body2" color="text.secondary">
-            This cannot be undone.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteSiteDialogOpen(false)}>Cancel</Button>
-          <Button
-            color="error"
-            variant="contained"
-            disabled={deleteSiteMutation.isLoading}
-            onClick={() => {
-              const path = currentSiteState?.lastBuildPath;
-              if (path) {
-                deleteSiteMutation.mutate(
-                  { connectionId, outputPath: path },
-                  {
-                    onSuccess: () => {
-                      setLastSuccessState(null);
-                      setDeleteSiteDialogOpen(false);
-                      refetchSiteState();
-                    },
-                  },
-                );
-              }
-            }}
-          >
-            {deleteSiteMutation.isLoading ? 'Deleting...' : 'Delete Build'}
           </Button>
         </DialogActions>
       </Dialog>
