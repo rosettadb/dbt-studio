@@ -125,7 +125,6 @@ export const AnalyticsSidebar: React.FC<AnalyticsSidebarProps> = ({
         >
           <AnalyticsPagesTreeView
             connectionId={connectionId}
-            connectionName={connectionName}
             activePageId={activePageId}
             onOpenPage={onOpenPage}
             onDeletePage={onDeletePage}

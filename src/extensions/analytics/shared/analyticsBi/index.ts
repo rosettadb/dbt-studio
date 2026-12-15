@@ -70,6 +70,16 @@ export {
 export type { ComponentSpec, PropSpec, ComponentCategory } from './specs';
 export { validatePage, formatWarnings, componentPropIssues } from './validate';
 export { buildComponentReference } from './reference';
+export {
+  MAX_STATIC_FILTER_COMBINATIONS,
+  discreteOptionsFor,
+  snapshotKey,
+  buildDiscreteCombinations,
+} from './staticSnapshots';
+export type {
+  StaticQuerySnapshot,
+  DiscreteCombination,
+} from './staticSnapshots';
 
 /** Frontmatter `engine: legacy` keeps a page on the pre-Plan-97 renderer. */
 export function usesLegacyEngine(markdown: string): boolean {

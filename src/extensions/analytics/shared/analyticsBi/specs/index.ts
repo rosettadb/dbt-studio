@@ -37,6 +37,10 @@ export interface PropSpec {
   values?: string[];
   required?: boolean;
   default?: string;
+  /** Bounds and whole-number rule for number props (used by the edit form). */
+  min?: number;
+  max?: number;
+  integer?: boolean;
 }
 
 export interface ComponentSpec {
@@ -157,10 +161,17 @@ const CHART_PROPS: PropSpec[] = [
   {
     name: 'chartAreaHeight',
     type: 'number',
+    min: 0,
     description: 'Chart height in pixels',
     aliases: ['height'],
   },
-  { name: 'limit', type: 'number', description: 'Only plot the first N rows' },
+  {
+    name: 'limit',
+    type: 'number',
+    min: 0,
+    integer: true,
+    description: 'Only plot the first N rows',
+  },
   {
     name: 'xAxisOptions',
     type: 'object',
@@ -261,6 +272,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'pointSize',
         type: 'number',
+        min: 0,
         description: 'Point size in pixels',
       },
     ],
@@ -301,18 +313,23 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'innerRadius',
         type: 'number',
+        min: 0,
+        max: 100,
         description: 'Inner radius in % (makes a donut)',
       },
       { name: 'donut', type: 'boolean', description: 'Draw as a donut' },
       {
         name: 'chartAreaHeight',
         type: 'number',
+        min: 0,
         description: 'Chart height in pixels',
         aliases: ['height'],
       },
       {
         name: 'limit',
         type: 'number',
+        min: 0,
+        integer: true,
         description: 'Only plot the first N rows',
       },
     ],
@@ -342,7 +359,12 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
         description: 'Column to show (default: first column)',
         aliases: ['value'],
       },
-      { name: 'row', type: 'number', description: 'Row index (default 0)' },
+      {
+        name: 'row',
+        type: 'number',
+        integer: true,
+        description: 'Row index (default 0)',
+      },
       { name: 'fmt', type: 'fmt', description: 'Format, e.g. "usd" or "pct1"' },
       {
         name: 'placeholder',
@@ -447,7 +469,12 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
         description: 'Column with the change',
         aliases: ['value'],
       },
-      { name: 'row', type: 'number', description: 'Row index (default 0)' },
+      {
+        name: 'row',
+        type: 'number',
+        integer: true,
+        description: 'Row index (default 0)',
+      },
       {
         name: 'comparison',
         type: 'column',
@@ -512,6 +539,8 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'rows',
         type: 'number',
+        min: 1,
+        integer: true,
         description: 'Rows per page (default 10)',
         aliases: ['pageSize'],
       },
@@ -552,6 +581,8 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'limit',
         type: 'number',
+        min: 0,
+        integer: true,
         description: 'Only show the first N rows',
       },
       {
@@ -821,7 +852,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       DEFAULT_VALUE,
       { name: 'min', type: 'number', description: 'Minimum' },
       { name: 'max', type: 'number', description: 'Maximum' },
-      { name: 'step', type: 'number', description: 'Step' },
+      { name: 'step', type: 'number', min: 0, description: 'Step' },
       {
         name: 'label',
         type: 'string',
@@ -851,7 +882,7 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       TITLE,
       { name: 'min', type: 'number', description: 'Minimum (default 0)' },
       { name: 'max', type: 'number', description: 'Maximum (default 100)' },
-      { name: 'step', type: 'number', description: 'Step (default 1)' },
+      { name: 'step', type: 'number', min: 0, description: 'Step (default 1)' },
       DEFAULT_VALUE,
       { name: 'fmt', type: 'fmt', description: 'Format for the shown value' },
     ],
@@ -868,6 +899,9 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       {
         name: 'cols',
         type: 'number',
+        min: 1,
+        max: 6,
+        integer: true,
         description: 'Number of columns (default 2)',
         aliases: ['columns'],
       },
@@ -1000,8 +1034,17 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
       { name: 'width', type: 'string', description: 'Width' },
       { name: 'height', type: 'string', description: 'Height' },
       { name: 'bgcolor', type: 'color', description: 'Background color' },
-      { name: 'p', type: 'number', description: 'Padding (theme units)' },
-      { name: 'm', type: 'number', description: 'Margin (theme units)' },
+      {
+        name: 'p',
+        type: 'number',
+        min: 0,
+        description: 'Padding (theme units)',
+      },
+      {
+        name: 'm',
+        type: 'number',
+        description: 'Margin (theme units)',
+      },
     ],
     children: 'markdown',
     example: '<Box p={2}>Content</Box>',
@@ -1026,6 +1069,84 @@ export const COMPONENT_SPECS: ComponentSpec[] = [
     ],
     children: 'markdown',
     example: '<Stack direction="row" spacing={2}>...</Stack>',
+  },
+  {
+    name: 'Row',
+    category: 'layout',
+    extra: true,
+    description:
+      '12-column canvas row. Put Col children inside it, each with a span.',
+    props: [
+      {
+        name: 'gapSize',
+        type: 'enum',
+        values: ['none', 'sm', 'md', 'lg'],
+        description: 'Space between columns',
+      },
+    ],
+    children: ['Col'],
+    example:
+      '<Row>\n  <Col span={6}>\n    <BarChart data={sales} x="month" y="revenue" />\n  </Col>\n  <Col span={6}>\n    <BigValue data={sales} value="revenue" />\n  </Col>\n</Row>',
+  },
+  {
+    name: 'Col',
+    category: 'layout',
+    extra: true,
+    description: 'One column inside a Row, spanning 1 to 12 grid columns',
+    props: [
+      {
+        name: 'span',
+        type: 'number',
+        min: 1,
+        max: 12,
+        integer: true,
+        description: 'Grid columns to span, 1 to 12 (default 12)',
+      },
+    ],
+    children: 'markdown',
+    parent: ['Row'],
+    example: '<Col span={4}>\n  Text or a component goes here.\n</Col>',
+  },
+  {
+    name: 'Header',
+    category: 'layout',
+    extra: true,
+    description: 'Section heading block on the canvas',
+    props: [
+      {
+        name: 'title',
+        type: 'string',
+        required: true,
+        description: 'Heading text',
+      },
+      {
+        name: 'level',
+        type: 'number',
+        min: 1,
+        max: 4,
+        integer: true,
+        description: 'Heading level, 1 to 4 (default 2)',
+      },
+    ],
+    example: '<Header title="Revenue" level={2} />',
+  },
+  {
+    name: 'Divider',
+    category: 'layout',
+    extra: true,
+    description: 'Horizontal line between sections',
+    props: [],
+    example: '<Divider />',
+  },
+  {
+    name: 'Markdown',
+    category: 'layout',
+    extra: true,
+    description:
+      'Free-text block placed on the canvas, separate from the page body',
+    props: [],
+    children: 'markdown',
+    example: '<Markdown>Short note for readers.</Markdown>',
   },
 ];
 

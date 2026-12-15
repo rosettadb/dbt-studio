@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
+  IconButton,
   InputAdornment,
   Table,
   TableBody,
@@ -15,7 +16,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Search } from '@mui/icons-material';
+import { Close, Search } from '@mui/icons-material';
 import { Panel } from '../ui/Panel';
 import { canonicalComponentName, ComponentNode } from '../engine';
 import type { BiImplProps, Row } from '../registry.types';
@@ -225,13 +226,61 @@ export const BiDataTable: React.FC<BiImplProps> = ({
               placeholder="Search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              sx={{ ml: 'auto', width: 220 }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
+              sx={{
+                ml: 'auto',
+                width: 200,
+                '& .MuiInputBase-root': {
+                  // Override app theme's 48px input root height for a compact IDE control.
+                  height: 28,
+                  minHeight: 28,
+                  fontSize: 12,
+                  borderRadius: 0.5,
+                  bgcolor: 'background.default',
+                  px: 0.75,
+                  py: 0,
+                },
+                '& .MuiInputBase-input': {
+                  py: 0,
+                  px: 0,
+                  height: '100%',
+                  fontSize: 12,
+                },
+                '& .MuiOutlinedInput-notchedOutline': {
+                  borderColor: 'divider',
+                },
+                '& .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline':
+                  {
+                    borderColor: 'text.secondary',
+                  },
+                '& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline':
+                  {
+                    borderWidth: 1,
+                  },
+              }}
               InputProps={{
                 startAdornment: (
-                  <InputAdornment position="start">
-                    <Search sx={{ fontSize: 16 }} />
+                  <InputAdornment position="start" sx={{ mr: 0.5 }}>
+                    <Search sx={{ fontSize: 14, color: 'text.secondary' }} />
                   </InputAdornment>
                 ),
+                endAdornment: query ? (
+                  <InputAdornment position="end" sx={{ ml: 0.25 }}>
+                    <IconButton
+                      size="small"
+                      aria-label="Clear search"
+                      onClick={() => setQuery('')}
+                      sx={{ p: 0.25, color: 'text.secondary' }}
+                    >
+                      <Close sx={{ fontSize: 13 }} />
+                    </IconButton>
+                  </InputAdornment>
+                ) : null,
                 inputProps: { 'aria-label': 'Search table' },
               }}
             />
