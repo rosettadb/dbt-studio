@@ -68,9 +68,9 @@ jest.mock('../../../../src/extensionApi/studio/context', () => ({
   }),
 }));
 jest.mock('../../../../src/extensionApi/studio/chat', () => ({
-  ChatWindow: ({ screenKey, connectionId, pageId, projectId }: any) => (
+  ChatWindow: ({ scope, connectionId, pageId, projectId }: any) => (
     <span>
-      assistant {screenKey} {String(connectionId)} {String(pageId)}{' '}
+      assistant {scope} {String(connectionId)} {String(pageId)}{' '}
       {String(projectId)}
     </span>
   ),
@@ -127,9 +127,12 @@ jest.mock(
   }),
 );
 
-const renderScreen = () =>
+// `open` is what a chat sends the user to the screen with
+// (`location.state.open`).
+const renderScreen = (open?: { connectionId: string; pageId: string }) =>
   render(
     <MemoryRouter
+      initialEntries={[{ pathname: '/app/analytics', state: { open } }]}
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
     >
       <AnalyticsScreen />
@@ -220,5 +223,34 @@ describe('The Analytics screen', () => {
     expect(
       screen.getByText('Select a connection to view its Analytics pages'),
     ).toBeTruthy();
+  });
+
+  it('opens the page a chat sent the user to, on its connection', () => {
+    // The screen was on another connection
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen({ connectionId: 'c2', pageId: 'p7' });
+
+    expect(screen.getByText(/tree c2 Shop duckdb active:p7/)).toBeTruthy();
+    expect(screen.getByText('editor c2 p7')).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toBe('c2');
+  });
+
+  it('opens a page of the connection it is already on', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen({ connectionId: 'c1', pageId: 'p7' });
+
+    expect(screen.getByText('editor c1 p7')).toBeTruthy();
+  });
+
+  it('opens the page once: picking another connection afterwards closes it', () => {
+    renderScreen({ connectionId: 'c2', pageId: 'p7' });
+    expect(screen.getByText('editor c2 p7')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('pick Warehouse'));
+
+    expect(
+      screen.getByText(/tree c1 Warehouse postgres active:null/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^editor/)).toBeNull();
   });
 });

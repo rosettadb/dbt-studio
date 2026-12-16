@@ -1,42 +1,39 @@
 import { useEffect, useRef } from 'react';
 import { registerSqlEditorBridge } from './editorBridge.service';
 
+/**
+ * Makes the editor of a connection reachable for the AI agents while it is
+ * mounted (and `enabled`).
+ */
 export const useSqlEditorBridge = (params: {
   enabled: boolean;
+  /** The connection of the tab the editor is in. */
+  connectionId?: string;
   getContent: () => string;
   setContent: (content: string) => void;
-  setQueryResult?: (result: any) => void;
   runQuery?: (query?: string) => void;
 }) => {
-  const { enabled, getContent, setContent, setQueryResult, runQuery } = params;
+  const { enabled, connectionId, getContent, setContent, runQuery } = params;
 
   // Use a ref to store the latest versions of unstable function props
   const callbacksRef = useRef({
     getContent,
     setContent,
-    setQueryResult,
     runQuery,
   });
 
   // Update the ref whenever the props change
   useEffect(() => {
-    callbacksRef.current = { getContent, setContent, setQueryResult, runQuery };
-  }, [getContent, setContent, setQueryResult, runQuery]);
+    callbacksRef.current = { getContent, setContent, runQuery };
+  }, [getContent, setContent, runQuery]);
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || !connectionId) return undefined;
 
     // Register with wrappers that read from the latest ref
-    const unregister = registerSqlEditorBridge({
+    const unregister = registerSqlEditorBridge(connectionId, {
       getContent: () => callbacksRef.current.getContent(),
       setContent: (content) => callbacksRef.current.setContent(content),
-      setQueryResult: setQueryResult
-        ? (result) => {
-            if (callbacksRef.current.setQueryResult) {
-              callbacksRef.current.setQueryResult(result);
-            }
-          }
-        : undefined,
       runQuery: runQuery
         ? (query?: string) => {
             if (callbacksRef.current.runQuery) {
@@ -49,5 +46,5 @@ export const useSqlEditorBridge = (params: {
     return () => {
       unregister();
     };
-  }, [enabled, !!setQueryResult, !!runQuery]);
+  }, [enabled, connectionId, !!runQuery]);
 };

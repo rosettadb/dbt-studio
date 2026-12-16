@@ -14,6 +14,9 @@ import registerDuckLakeHandlers from './duckLake.ipcHandlers';
 import { registerAgentHandlers } from './agent.ipcHandlers';
 import { registerMCPHandlers } from './mcp.ipcHandlers';
 import { registerSkillsHandlers } from './skills.ipcHandlers';
+import { registerAiCommandsHandlers } from './aiCommands.ipcHandlers';
+import { registerAiAttachmentsHandlers } from './aiAttachments.ipcHandlers';
+import { registerAiSpeechHandlers } from './aiSpeech.ipcHandlers';
 import registerFlowfileHandlers from './flowfile.ipcHandlers';
 import registerTaskManagerHandlers from './taskManager.ipcHandlers';
 import { registerSecondBrainHandlers } from './secondBrain.ipcHandlers';
@@ -39,6 +42,9 @@ export {
   registerAgentHandlers,
   registerMCPHandlers,
   registerSkillsHandlers,
+  registerAiCommandsHandlers,
+  registerAiAttachmentsHandlers,
+  registerAiSpeechHandlers,
   registerFlowfileHandlers,
   registerTaskManagerHandlers,
   registerSecondBrainHandlers,

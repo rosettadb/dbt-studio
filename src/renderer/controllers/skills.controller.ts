@@ -3,6 +3,9 @@ import * as skillsService from '../services/skills.service';
 
 export const useGetSkills = () => useQuery(['skills'], skillsService.getSkills);
 
+export const useGetExtensionSkills = () =>
+  useQuery(['skills', 'extension'], skillsService.getExtensionSkills);
+
 export const useGetSkillsDir = () =>
   useQuery(['skills', 'directory'], skillsService.getSkillsDir);
 

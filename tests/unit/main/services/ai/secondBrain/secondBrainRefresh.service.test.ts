@@ -24,7 +24,7 @@ const sessionRow: SecondBrainSessionEvidenceRow = {
   conversationId: 7,
   conversationTitle: 'Revenue workflow',
   projectId: 42,
-  screenKey: 'project',
+  scope: 'project',
   connectionId: 'warehouse',
   notebookId: null,
   pageId: null,

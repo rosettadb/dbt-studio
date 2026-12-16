@@ -307,7 +307,10 @@
       "hardenedRuntime": true,
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Rosetta DBT Studio uses the microphone when you dictate a message to the AI assistant."
+      }
     },
     "dmg": {
       "background": "assets/dmg-background.png",

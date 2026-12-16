@@ -406,3 +406,15 @@ export const extractProfileEnvVars = async (
   >('project:extractProfileEnvVars', { projectId });
   return data;
 };
+
+/**
+ * Listens for the main process saying that the projects changed without
+ * the window doing it (the assistant created or selected one). Returns
+ * what stops listening.
+ */
+export const onProjectsChanged = (listener: () => void): (() => void) => {
+  const off = window.electron.ipcRenderer.on('projects:changed', listener);
+  return () => {
+    if (typeof off === 'function') off();
+  };
+};

@@ -1,4 +1,4 @@
-/** What `api.agents.addFileContextEnhancer` takes. */
+/** What `api.ai.agents.addFileContextEnhancer` takes. */
 export type {
   SelectedFileContext,
   SelectedFileEnhancement,

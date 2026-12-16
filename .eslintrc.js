@@ -101,15 +101,15 @@ module.exports = {
                 'analytics',
                 'notebooks',
                 'media',
-              ].map(
-                (id) => ({
-                  target: `./src/extensions/${id}`,
-                  from: './src/extensions',
-                  except: [`./${id}`],
-                  message:
-                    'Use api.extensions.getExports() instead of importing another extension.',
-                }),
-              ),
+                'ai-providers',
+                'voice',
+              ].map((id) => ({
+                target: `./src/extensions/${id}`,
+                from: './src/extensions',
+                except: [`./${id}`],
+                message:
+                  'Use api.extensions.getExports() instead of importing another extension.',
+              })),
             ],
           },
         ],
@@ -145,7 +145,10 @@ module.exports = {
       rules: {
         // Connector methods implement a contract; many don't need `this`.
         'class-methods-use-this': 'off',
-        '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+        '@typescript-eslint/no-unused-vars': [
+          'error',
+          { argsIgnorePattern: '^_' },
+        ],
       },
     },
   ],

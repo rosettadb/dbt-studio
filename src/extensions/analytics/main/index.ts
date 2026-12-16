@@ -7,19 +7,10 @@ import AgentService from '../../../extensionApi/studioMain/agentService';
 import { registerAnalyticsPagesHandlers } from './analyticsPagesHandlers';
 import { registerStaticSiteHandlers } from './staticSiteHandlers';
 import { createAnalyticsAgent } from './analyticsAgent';
-import {
-  AnalyticsAgentBridge,
-  rejectPendingAnalyticsRequests,
-} from './analyticsAgentBridge';
+import { bindAnalyticsBridge } from './analyticsAgentBridge';
+import { clearStoredPageRuns } from './analyticsPageRun';
 import { bindDbtTools } from './dbtTools';
-
-// What the Analytics editor answers the agent with.
-const AGENT_RESPONSE_CHANNELS = [
-  'agent:analytics:read-response',
-  'agent:analytics:update-response',
-  'agent:analytics:run-response',
-  'agent:analytics:query-results-response',
-];
+import { analyticsPagesToolset } from './analyticsToolset';
 
 /**
  * Main-process half of the Analytics extension: the Analytics pages of each
@@ -29,12 +20,16 @@ const AGENT_RESPONSE_CHANNELS = [
 const activate = (api: ExtensionMainApi): void => {
   // The dbt tools of a linked dbt project come from the dbt extension.
   bindDbtTools(api);
+  // The agent reaches a page that is open in a window through `api.bridge`.
+  bindAnalyticsBridge(api);
 
   registerAnalyticsPagesHandlers(api);
   registerStaticSiteHandlers(api);
 
-  // The assistant of the Analytics screen.
-  api.agents.add('analytics', (base, context) =>
+  // The assistant of the Analytics screen, and its tools for the pages
+  // (which Studio's other agents can be given too).
+  api.ai.tools.add(analyticsPagesToolset);
+  api.ai.agents.add('analytics', (base, context) =>
     createAnalyticsAgent(base, {
       connectionMeta: context.connectionMeta,
       connectionId: context.connectionId,
@@ -45,13 +40,11 @@ const activate = (api: ExtensionMainApi): void => {
       toolMode: context.toolMode,
     }),
   );
-  AGENT_RESPONSE_CHANNELS.forEach((channel) =>
-    api.ipc.handle(channel, async (_event, payload) =>
-      AnalyticsAgentBridge.resolveAnalyticsBridgeResponse(payload),
-    ),
-  );
+  // What the agent ran on stored pages is forgotten with the extension, and
+  // with the data of a factory reset.
   api.subscriptions.push(
-    toDisposable(AgentService.onFactoryReset(rejectPendingAnalyticsRequests)),
+    toDisposable(clearStoredPageRuns),
+    toDisposable(AgentService.onFactoryReset(clearStoredPageRuns)),
   );
 };
 

@@ -1,14 +1,12 @@
 import { ipcMain } from 'electron';
 import AgentService from '../services/agent.service';
 import { TerminalConfirmGate } from '../services/ai/tools/terminalConfirmGate';
-import { AgentEditorBridgeService } from '../services/ai/agentEditorBridge.service';
 import FileMutationRollbackService from '../services/ai/fileMutationRollback.service';
 import ChatImageAttachmentService from '../services/ai/chatImageAttachment.service';
 import type {
   AgentContextOverheadRequest,
   AgentRunRequest,
 } from '../services/agent.service';
-import type { GetQueryResultsRequest } from '../../types/backend';
 
 export const registerAgentHandlers = () => {
   ipcMain.handle('agent:run', async (event, request: AgentRunRequest) =>
@@ -68,64 +66,16 @@ export const registerAgentHandlers = () => {
   );
 
   ipcMain.handle(
-    'agent:editor:read-response',
+    'agent:autopilot:get',
+    async (_event, { conversationId }: { conversationId: number }) =>
+      AgentService.getAutopilot(conversationId),
+  );
+
+  ipcMain.handle(
+    'agent:autopilot:set',
     async (
       _event,
-      payload: {
-        requestId: string;
-        success: boolean;
-        content?: string;
-        error?: string;
-      },
-    ) => AgentService.resolveEditorReadResponse(payload),
-  );
-
-  ipcMain.handle(
-    'agent:editor:update-response',
-    async (
-      _event,
-      payload: {
-        requestId: string;
-        success: boolean;
-        applied?: boolean;
-        error?: string;
-      },
-    ) => AgentService.resolveEditorUpdateResponse(payload),
-  );
-
-  // Thin wrapper — all logic in AgentEditorBridgeService (BE-01)
-  ipcMain.handle(
-    'agent:editor:get-query-results',
-    (event, opts: GetQueryResultsRequest) =>
-      AgentEditorBridgeService.getQueryResults(event, opts),
-  );
-
-  // Renderer replies here after reading QueryResultStore — resolves the pending promise
-  ipcMain.handle(
-    'agent:editor:query-results-response',
-    (
-      _event,
-      payload: {
-        requestId: string;
-        snapshot: import('../../types/backend').QueryResultSnapshot;
-      },
-    ) => AgentEditorBridgeService.resolveQueryResultsResponse(payload),
-  );
-
-  // Renderer pushes the result here after an agent-triggered query completes.
-  // Stores it so studio_sql_get_agent_run_result can read it synchronously.
-  ipcMain.handle(
-    'agent:editor:query-run-result',
-    (
-      _event,
-      payload: {
-        snapshot: import('../../types/backend').QueryResultSnapshot;
-        pushedAt: number;
-      },
-    ) =>
-      AgentEditorBridgeService.storeRunResult(
-        payload.snapshot,
-        payload.pushedAt,
-      ),
+      { conversationId, enabled }: { conversationId: number; enabled: boolean },
+    ) => AgentService.setAutopilot(conversationId, enabled === true),
   );
 };

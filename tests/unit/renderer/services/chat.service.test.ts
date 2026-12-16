@@ -30,13 +30,13 @@ describe('renderer/services/chat.service', () => {
 
     const result = await chatService.getSessions({
       projectId: 123,
-      screenKey: 'sql',
+      scope: 'sql',
       connectionId: 'ducklake-instance-1',
     });
 
     expect(client.post).toHaveBeenCalledWith('chat:conversation:list', {
       projectId: 123,
-      screenKey: 'sql',
+      scope: 'sql',
       connectionId: 'ducklake-instance-1',
     });
     expect(result).toEqual([{ id: 2 }]);

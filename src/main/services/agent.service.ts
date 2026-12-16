@@ -5,6 +5,7 @@ import { IpcMainInvokeEvent, app, BrowserWindow } from 'electron';
 import { generateText, type ModelMessage } from 'ai';
 import { buildBaseAgentConfig } from './ai/agents/baseAgentConfig';
 import { createProjectAgent } from './ai/agents/projectAgent';
+import { createStudioAgent } from './ai/agents/studioAgent';
 import {
   getScreenAgent,
   getScreenAgentOptions,
@@ -13,13 +14,15 @@ import { EnrichedConnectionMeta } from './ai/agents/agentTypes';
 import ConnectorsService from './connectors.service';
 import { getVercelModel } from './ai/agentAdapter';
 import { buildMCPToolset } from './ai/mcp/mcpToolAdapter';
-import { discoverSkills } from './ai/skills/skillsDiscovery';
+import { listAvailableSkills } from './ai/skills/availableSkills';
 import { buildSkillsPrompt } from './ai/skills/skillsPrompt';
 import { listProjectAgentProfileTools } from './ai/agents/projectAgentProfiles';
+import { listAiToolsets } from './ai/agents/aiToolsets';
 import { filesystemTools } from './ai/tools/filesystem.tools';
 import { TerminalConfirmGate } from './ai/tools/terminalConfirmGate';
 import {
   estimateTokens,
+  estimateContextItemsTokens,
   estimateMessagesTokens,
   getContextWindow,
 } from './ai/tokenEstimator';
@@ -39,7 +42,10 @@ import type {
   AgentContextUsagePayload,
   AgentContextCompactedPayload,
 } from '../../types/agentEvents';
-import { getUserMessageLimitError } from '../../types/agentEvents';
+import {
+  STUDIO_CHAT_SCOPE,
+  getUserMessageLimitError,
+} from '../../types/agentEvents';
 import { toError } from '../utils/errorSerializer';
 import {
   getToolResultError,
@@ -57,7 +63,11 @@ import {
 } from './ai/agents/projectToolsets';
 import { STUDIO_KEYSTORE_TOOL_NAMES } from './ai/tools/studio/keystore.tools';
 import ChatImageAttachmentService from './ai/chatImageAttachment.service';
-import { MAX_CHAT_IMAGES_PER_MESSAGE } from '../../types/chatAttachments';
+import {
+  MAX_CHAT_IMAGES_PER_MESSAGE,
+  attachmentTextForModel,
+  isChatTextAttachment,
+} from '../../types/chatAttachments';
 
 // ─── AI Settings ─────────────────────────────────────────────────────────────
 
@@ -68,24 +78,9 @@ export const AI_SETTINGS_DEFAULTS: AISettingsConfig = {
     showTokenCount: false,
     autoScrollToLatest: true,
   },
-  tools: {
-    readDbtModel: true,
-    writeDbtModel: true,
-    runDbtCommand: true,
-    listDbtModels: true,
-    getDbtLogs: true,
-    listDirectory: true,
-    readFile: true,
-    writeFile: true,
-    pathExists: true,
-    studio_pipeline_list: true,
-    studio_pipeline_read: true,
-    studio_pipeline_generate: true,
-    studio_pipeline_update: true,
-    studio_keystore_register_placeholder: true,
-    studio_charts_validate: true,
-    studio_charts_refresh_preview: true,
-  },
+  // Only what the user switched off is kept (`name: false`); every other
+  // tool is on. The list itself comes from the registries (`listTools`).
+  tools: {},
   configuration: {
     allowAIInBackground: true,
     autoExecution: 'allowlist',
@@ -205,18 +200,11 @@ export const saveAISettings = async (
 
 export const getAISettingsFilePath = (): string => aiSettingsFilePath();
 
+/** The key Autopilot of a conversation is saved under (`session_metadata`). */
+const AUTOPILOT_METADATA_KEY = 'autopilot';
+
 // Track active agent executions by conversationId
 const activeAgents = new Map<number, AbortController>();
-const pendingEditorBridgeRequests = new Map<
-  string,
-  {
-    resolve: (value: any) => void;
-    reject: (reason?: unknown) => void;
-    timeout: ReturnType<typeof setTimeout>;
-    type: 'read' | 'update';
-  }
->();
-
 // What to do when Studio is factory reset: code that waits for an answer
 // from a window (the notebook and Analytics bridges of the extensions) fails
 // what it is waiting for.
@@ -229,7 +217,8 @@ const agentContexts = new Map<
   {
     event: IpcMainInvokeEvent;
     conversationId: number;
-    screenKey: 'project' | 'sql' | 'notebooks' | 'analytics';
+    /** The scope of the chat: `project`, or the one of a screen. */
+    scope: string;
     connectionId?: string;
     notebookId?: string;
     pageId?: string;
@@ -295,9 +284,16 @@ export interface AgentRunRequest {
   imageAttachmentIds?: string[];
   contextItems?: Omit<NewContextItem, 'messageId'>[];
   requestedModel?: string;
+  /**
+   * The saved AI provider the conversation chose for itself (the model
+   * picker of the AI workspace). Without it the active provider is used.
+   */
+  providerId?: number;
+  /** The effort level the conversation chose for its model. */
+  effort?: string;
   projectPath?: string;
   toolMode?: 'chat' | 'agent';
-  screenKey?: import('../../types/agentEvents').AgentScreenKey;
+  scope?: import('../../types/agentEvents').AgentScope;
   connectionId?: string;
   notebookId?: string;
   pageId?: string; // Analytics: currently open page ID
@@ -322,8 +318,36 @@ export interface AgentContextOverhead {
 export interface AgentTool {
   name: string;
   description: string;
+  /** Where it is from: `files`, `project`, or the id of a toolset. */
   category: string;
+  /** A tool that only reads; those are the ones Ask mode offers. */
+  readOnly: boolean;
 }
+
+/** Studio's own file tools, as Settings > AI lists them. */
+const STUDIO_FILE_TOOLS = [
+  {
+    name: 'listDirectory',
+    description:
+      'List files and directories in the project (recursive optional)',
+    readOnly: true,
+  },
+  {
+    name: 'readFile',
+    description: 'Read the contents of any text file within the project',
+    readOnly: true,
+  },
+  {
+    name: 'writeFile',
+    description: 'Write content to any text file — creates or overwrites',
+    readOnly: false,
+  },
+  {
+    name: 'pathExists',
+    description: 'Check if a file or directory exists at a given path',
+    readOnly: true,
+  },
+];
 
 /**
  * Context usage breakdown emitted to the UI before each agent turn
@@ -443,6 +467,19 @@ const activeCompactions = new Set<number>();
  */
 type ChatMessageWithImages = ChatMessage & {
   imageAttachments?: Array<ChatImageAttachment & { dataUrl: string | null }>;
+  contextItems?: Array<{ type: string; name: string; content: string }>;
+};
+
+/**
+ * What a user message says to the model: its text, then the files attached
+ * to it as text (the start of each; `readAttachment` reads on).
+ */
+const userTextForModel = (message: ChatMessageWithImages): string => {
+  const attached = (message.contextItems ?? []).filter(isChatTextAttachment);
+  if (attached.length === 0) return message.content;
+  return [message.content, ...attached.map(attachmentTextForModel)]
+    .filter((part) => part.trim())
+    .join('\n\n');
 };
 
 async function buildCoreMessages(
@@ -459,11 +496,15 @@ async function buildCoreMessages(
           (attachment: ChatImageAttachment & { dataUrl: string | null }) =>
             ChatImageAttachmentService.isAvailable(attachment),
         );
-        if (message.role !== 'user' || !availableImages?.length) {
+        if (message.role !== 'user') {
           return {
-            role: message.role as 'user' | 'assistant' | 'system',
+            role: message.role as 'assistant' | 'system',
             content: message.content,
           } as ModelMessage;
+        }
+        const text = userTextForModel(message);
+        if (!availableImages?.length) {
+          return { role: 'user', content: text };
         }
         const images = await Promise.all(
           availableImages.map(async (attachment: ChatImageAttachment) => ({
@@ -475,9 +516,7 @@ async function buildCoreMessages(
         return {
           role: 'user',
           content: [
-            ...(message.content.trim()
-              ? [{ type: 'text' as const, text: message.content }]
-              : []),
+            ...(text.trim() ? [{ type: 'text' as const, text }] : []),
             ...images,
           ],
         };
@@ -506,128 +545,6 @@ class AgentService {
     // Return the most recently registered context as a best-effort fallback
     const entries = [...agentContexts.values()];
     return entries.length > 0 ? entries[entries.length - 1] : null;
-  }
-
-  /**
-   * Resolve a pending editor read response coming from renderer bridge IPC.
-   */
-  public static resolveEditorReadResponse(payload: {
-    requestId: string;
-    success: boolean;
-    content?: string;
-    error?: string;
-  }) {
-    const pending = pendingEditorBridgeRequests.get(payload.requestId);
-    if (!pending || pending.type !== 'read') return;
-    clearTimeout(pending.timeout);
-    pendingEditorBridgeRequests.delete(payload.requestId);
-    pending.resolve(payload);
-  }
-
-  /**
-   * Resolve a pending editor update response coming from renderer bridge IPC.
-   */
-  public static resolveEditorUpdateResponse(payload: {
-    requestId: string;
-    success: boolean;
-    applied?: boolean;
-    error?: string;
-  }) {
-    const pending = pendingEditorBridgeRequests.get(payload.requestId);
-    if (!pending || pending.type !== 'update') return;
-    clearTimeout(pending.timeout);
-    pendingEditorBridgeRequests.delete(payload.requestId);
-    pending.resolve(payload);
-  }
-
-  private static async requestSqlEditorBridge<T extends 'read' | 'update'>(
-    conversationId: number,
-    type: T,
-    payload: T extends 'read' ? {} : { content: string },
-  ): Promise<
-    T extends 'read'
-      ? { success: boolean; content?: string; error?: string }
-      : { success: boolean; applied?: boolean; error?: string }
-  > {
-    const context = this.getAgentContext(conversationId);
-    if (!context) {
-      return {
-        success: false,
-        error: 'Agent context not found for conversation',
-      } as any;
-    }
-    if (context.screenKey !== 'sql') {
-      return {
-        success: false,
-        error: `Monaco bridge only available in SQL screen (current: ${context.screenKey})`,
-      } as any;
-    }
-
-    const requestId = `editor-bridge-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
-    const channel =
-      type === 'read'
-        ? 'agent:editor:read-request'
-        : 'agent:editor:update-request';
-
-    const response = await new Promise<any>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        pendingEditorBridgeRequests.delete(requestId);
-        reject(
-          new Error(`Timed out waiting for ${type} response from renderer`),
-        );
-      }, 15000);
-
-      pendingEditorBridgeRequests.set(requestId, {
-        resolve,
-        reject,
-        timeout,
-        type,
-      });
-      context.event.sender.send(channel, {
-        requestId,
-        conversationId,
-        ...(payload as any),
-      });
-    });
-
-    return response;
-  }
-
-  public static async requestSqlEditorRead(conversationId: number) {
-    return this.requestSqlEditorBridge(conversationId, 'read', {});
-  }
-
-  public static async requestSqlEditorUpdate(
-    conversationId: number,
-    content: string,
-  ) {
-    return this.requestSqlEditorBridge(conversationId, 'update', { content });
-  }
-
-  /**
-   * Fire-and-forget: tells the SQL editor renderer to execute the current
-   * editor content, equivalent to the user pressing the Run button.
-   * No round-trip — the result appears in the UI's QueryResult panel.
-   */
-  public static requestSqlEditorRun(
-    conversationId: number,
-    query?: string,
-  ): void {
-    const context = this.getAgentContext(conversationId);
-    if (!context) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        '[AgentService][MonacoRun] No agent context for conversation',
-        conversationId,
-      );
-      return;
-    }
-    context.event.sender.send('agent:editor:run-query', {
-      conversationId,
-      query,
-    });
   }
 
   // ─── Context Compaction ──────────────────────────────────────────────────────
@@ -665,8 +582,11 @@ class AgentService {
     messages: ChatMessage[],
     previousSummary: string | undefined,
     maxTokens: number,
+    providerId?: number,
   ): Promise<string> {
-    const model = await getVercelModel();
+    // The provider the conversation chose writes its summary too; without
+    // a choice it is the active one, as before.
+    const model = await getVercelModel(undefined, { providerId });
     const conversationText = messages
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n\n');
@@ -706,6 +626,7 @@ COMBINED SUMMARY:`,
     latestSummary: any | null,
     event: IpcMainInvokeEvent,
     contextWindow: number,
+    providerId?: number,
   ): Promise<ModelMessage[]> {
     const tailTokenBudget = Math.floor(contextWindow * 0.2);
     const summaryMaxTokens = Math.floor(contextWindow * 0.05);
@@ -752,6 +673,7 @@ COMBINED SUMMARY:`,
         olderMessages,
         latestSummary?.content,
         summaryMaxTokens,
+        providerId,
       );
 
       const coversUpToMessageId = olderMessages[olderMessages.length - 1].id;
@@ -799,6 +721,7 @@ COMBINED SUMMARY:`,
       secondBrain?: number;
     },
     modelProvider?: string,
+    providerId?: number,
   ): Promise<{
     messages: ModelMessage[];
     breakdown: ContextUsageBreakdown;
@@ -835,7 +758,7 @@ COMBINED SUMMARY:`,
     const contextWindow = getContextWindow(modelId, modelProvider);
     const compactThreshold = contextWindow * 0.7;
     const newMsgTokens = estimateTokens(newContent);
-    const ctxItemTokens = estimateTokens(contextItems);
+    const ctxItemTokens = estimateContextItemsTokens(contextItems);
     const historyTokens = estimateMessagesTokens(fullEnrichedHistory);
 
     const totalBeforeCompaction =
@@ -864,6 +787,7 @@ COMBINED SUMMARY:`,
         latestSummary,
         event,
         contextWindow,
+        providerId,
       );
       const compactedHistoryTokens = estimateMessagesTokens(compactedMessages);
       const totalAfterCompaction =
@@ -929,7 +853,7 @@ COMBINED SUMMARY:`,
           const scope = await secondBrainRuntime.resolveScope(
             request.conversationId,
             {
-              screenKey: request.screenKey ?? 'project',
+              chatScope: request.scope ?? 'project',
               connectionId: request.connectionId,
               notebookId: request.notebookId,
               pageId: request.pageId,
@@ -959,7 +883,7 @@ COMBINED SUMMARY:`,
     }
 
     const mcpTools = await buildMCPToolset();
-    const skills = await discoverSkills();
+    const skills = await listAvailableSkills(request.scope ?? 'project');
     const skillsPrompt = buildSkillsPrompt(skills);
     return {
       secondBrainContext,
@@ -976,12 +900,20 @@ COMBINED SUMMARY:`,
     request: AgentContextOverheadRequest,
   ): Promise<AgentContextOverhead> {
     let { projectPath } = request;
-    if (!projectPath) {
+    const conversationProject =
+      request.scope === STUDIO_CHAT_SCOPE
+        ? await this.resolveConversationProject(request.conversationId)
+        : undefined;
+    if (conversationProject) {
+      projectPath = conversationProject.path;
+    } else if (!projectPath) {
       const selectedProject = await ProjectsService.getSelectedProject();
       projectPath = selectedProject?.path;
     }
     const aiSettings = await loadAISettings();
-    const model = await getVercelModel(request.requestedModel);
+    const model = await getVercelModel(request.requestedModel, {
+      providerId: request.providerId,
+    });
     const modelId: string =
       (model as any).modelId ||
       (model as any).model ||
@@ -996,6 +928,71 @@ COMBINED SUMMARY:`,
       ...fixedOverheadTokens,
       contextWindow: getContextWindow(modelId, (model as any).provider),
     };
+  }
+
+  /**
+   * The project a conversation of the AI workspace belongs to: the one that
+   * was selected when it was started, or the one it created or selected
+   * since. Undefined when the conversation has none, or its project is gone;
+   * the run then works on the project that is selected in Studio.
+   */
+  static async resolveConversationProject(
+    conversationId: number,
+  ): Promise<Project | undefined> {
+    try {
+      const conversation =
+        await MainDatabaseService.getConversationScope(conversationId);
+      if (
+        conversation?.projectId === null ||
+        conversation?.projectId === undefined
+      ) {
+        return undefined;
+      }
+      const projects = await ProjectsService.loadProjects();
+      return projects.find(
+        (project) => Number(project.id) === conversation.projectId,
+      );
+    } catch (error) {
+      console.warn(
+        '[AgentService] Could not resolve the project of the conversation:',
+        error,
+      );
+      return undefined;
+    }
+  }
+
+  /** Whether Autopilot is on for a conversation (saved with it). */
+  static async getAutopilot(conversationId: number): Promise<boolean> {
+    const rows = await MainDatabaseService.getSessionMetadata(
+      conversationId,
+      AUTOPILOT_METADATA_KEY,
+    );
+    return rows[0]?.value === 'true';
+  }
+
+  /**
+   * Switches Autopilot of a conversation on or off and saves the choice
+   * with it. Switching it on also allows what is waiting for an answer in
+   * that conversation right now.
+   */
+  static async setAutopilot(
+    conversationId: number,
+    enabled: boolean,
+  ): Promise<{ success: boolean; enabled: boolean }> {
+    if (enabled) {
+      await MainDatabaseService.setSessionMetadata(
+        conversationId,
+        AUTOPILOT_METADATA_KEY,
+        'true',
+      );
+    } else {
+      await MainDatabaseService.deleteSessionMetadata(
+        conversationId,
+        AUTOPILOT_METADATA_KEY,
+      );
+    }
+    TerminalConfirmGate.setAutopilot(conversationId, enabled);
+    return { success: true, enabled };
   }
 
   static async resolveEnrichedConnectionMeta(
@@ -1064,22 +1061,46 @@ COMBINED SUMMARY:`,
       imageAttachmentIds = [],
     } = request;
 
-    // Resolve projectPath and connectionId from selected project if not provided
+    // From here to the saved answer is what "Worked for ..." shows.
+    const runStartedAt = Date.now();
+
+    // Resolve projectPath and connectionId from selected project if not provided.
+    // The full-window chat (`studio`) works on the project its conversation
+    // belongs to, and on the selected project when it has none.
     let { projectPath, connectionId } = request;
-    const screenKey = request.screenKey ?? 'project';
+    const scope = request.scope ?? 'project';
+    const isStudioChat = scope === STUDIO_CHAT_SCOPE;
+    // The record of the project the run works on, when it was looked up.
     let selectedProjectRecord: Project | undefined;
-    if (screenKey === 'project' && (!projectPath || !connectionId)) {
+    const conversationProject = isStudioChat
+      ? await AgentService.resolveConversationProject(conversationId)
+      : undefined;
+    if (conversationProject) {
+      selectedProjectRecord = conversationProject;
+      projectPath = conversationProject.path;
+      connectionId = connectionId ?? conversationProject.connectionId;
+    } else if (
+      (scope === 'project' || isStudioChat) &&
+      (!projectPath || !connectionId)
+    ) {
       selectedProjectRecord = await ProjectsService.getSelectedProject();
       projectPath = projectPath ?? selectedProjectRecord?.path;
       connectionId = connectionId ?? selectedProjectRecord?.connectionId;
     }
 
     try {
+      // Autopilot is saved with the conversation: the gate has to know it
+      // before the first tool of this run asks.
+      TerminalConfirmGate.setAutopilot(
+        conversationId,
+        await AgentService.getAutopilot(conversationId).catch(() => false),
+      );
+
       // Register per-conversation context (fixes race condition on concurrent runs)
       agentContexts.set(conversationId, {
         event,
         conversationId,
-        screenKey,
+        scope,
         connectionId,
         notebookId: request.notebookId,
         pageId: request.pageId,
@@ -1094,7 +1115,10 @@ COMBINED SUMMARY:`,
       const aiSettings = await loadAISettings();
 
       // 2. Resolve model and enforce single-message limits before DB write.
-      const model = await getVercelModel(requestedModel);
+      const model = await getVercelModel(requestedModel, {
+        providerId: request.providerId,
+        effort: request.effort,
+      });
       // Extract modelId safely — prefer the SDK's own property, fall back to
       // the requested model string, then 'default'. Never silently use 32K.
       const modelId: string =
@@ -1102,8 +1126,12 @@ COMBINED SUMMARY:`,
         (model as any).model ||
         requestedModel ||
         'default';
-      if (!content.trim() && imageAttachmentIds.length === 0) {
-        throw new Error('Enter a message or attach at least one image.');
+      if (
+        !content.trim() &&
+        imageAttachmentIds.length === 0 &&
+        !contextItems?.some(isChatTextAttachment)
+      ) {
+        throw new Error('Enter a message or attach at least one file.');
       }
       if (imageAttachmentIds.length > MAX_CHAT_IMAGES_PER_MESSAGE) {
         throw new Error(
@@ -1160,6 +1188,7 @@ COMBINED SUMMARY:`,
         event,
         fixedOverheadTokens,
         modelProvider,
+        request.providerId,
       );
 
       // 4. Filter tools by enabled settings
@@ -1185,8 +1214,11 @@ COMBINED SUMMARY:`,
 
       const base = await buildBaseAgentConfig({
         requestedModel,
+        providerId: request.providerId,
+        effort: request.effort,
         conversationId,
         aiSettings,
+        scope: request.scope ?? 'project',
         event,
         mainWindow,
         secondBrainContext,
@@ -1201,7 +1233,7 @@ COMBINED SUMMARY:`,
         schema?: string;
       } = {};
 
-      if (screenKey === 'project') {
+      if (scope === 'project') {
         try {
           if (connectionId) {
             const conn =
@@ -1238,7 +1270,7 @@ COMBINED SUMMARY:`,
       let projectTypeUnknown = false;
       // Decides the toolsets of extensions the project agent gets.
       let projectTypeId: string | undefined = DEFAULT_PROJECT_TYPE;
-      if (screenKey === 'project' && projectPath) {
+      if (scope === 'project' && projectPath) {
         try {
           const project =
             selectedProjectRecord?.path === projectPath
@@ -1268,10 +1300,10 @@ COMBINED SUMMARY:`,
       let sessionContextBlock = '';
       let projectToolsetContexts: Array<{ tag: string; text: string }> = [];
       const projectAiContext =
-        screenKey === 'project' && request.includeProjectAiContext
+        scope === 'project' && request.includeProjectAiContext
           ? await readProjectAgentContext(projectPath)
           : undefined;
-      if (screenKey === 'project' && projectPath) {
+      if (scope === 'project' && projectPath) {
         projectToolsetContexts = await buildProjectToolsetContexts(
           projectPath,
           { hasDbt: projectHasDbt || projectTypeUnknown, type: projectTypeId },
@@ -1299,7 +1331,7 @@ COMBINED SUMMARY:`,
       }
 
       let agent: any;
-      const isProjectAgent = (request.screenKey ?? 'project') === 'project';
+      const isProjectAgent = scope === 'project';
 
       // SQL, Notebooks, and Analytics agents should only have read access to the project
       const agentEnabledTools = { ...enabledTools };
@@ -1316,7 +1348,52 @@ COMBINED SUMMARY:`,
         delete agentEnabledTools.studio_keystore_register_placeholder;
       }
 
-      if (isProjectAgent) {
+      if (isStudioChat) {
+        // The full-window chat: every tool, most of them as toolsets the
+        // model switches on. The user's tool switches are applied through
+        // `base.disabledTools`.
+        const studioConnection = connectionId
+          ? await AgentService.resolveEnrichedConnectionMeta(connectionId)
+          : undefined;
+        const known = (value?: string) =>
+          value && value !== 'unknown' ? value : undefined;
+        // A conversation keeps its project while another one is selected
+        // in Studio's screens: the model is told, because the project list
+        // marks the selected one.
+        const selectedInStudio = conversationProject
+          ? await ProjectsService.getSelectedProject().catch(() => undefined)
+          : undefined;
+        agent = await createStudioAgent(base, {
+          conversationId,
+          toolMode: request.toolMode || 'agent',
+          skills: base.skillsPrompt,
+          project: projectPath
+            ? {
+                path: projectPath,
+                name:
+                  selectedProjectRecord?.path === projectPath
+                    ? selectedProjectRecord.name
+                    : undefined,
+                type:
+                  selectedProjectRecord?.path === projectPath
+                    ? projectTypeOf(selectedProjectRecord).id
+                    : undefined,
+                otherProjectSelected:
+                  !!conversationProject &&
+                  selectedInStudio?.id !== conversationProject.id,
+              }
+            : undefined,
+          connection: connectionId
+            ? {
+                id: connectionId,
+                name: known(studioConnection?.name),
+                type: known(studioConnection?.type),
+              }
+            : undefined,
+          notebookId: request.notebookId,
+          pageId: request.pageId,
+        });
+      } else if (isProjectAgent) {
         agent = await createProjectAgent(base, {
           projectPath,
           enabledTools,
@@ -1334,10 +1411,10 @@ COMBINED SUMMARY:`,
       } else {
         // The agent of every other screen comes from the extension that
         // owns the screen (SQL Editor, Notebooks, Analytics).
-        const createScreenAgent = getScreenAgent(screenKey);
+        const createScreenAgent = getScreenAgent(scope);
         if (!createScreenAgent) {
           throw new Error(
-            `The AI assistant of this screen is not available (${screenKey}).`,
+            `The AI assistant of this screen is not available (${scope}).`,
           );
         }
         agent = await createScreenAgent(base, {
@@ -1348,9 +1425,7 @@ COMBINED SUMMARY:`,
           notebookId: request.notebookId,
           pageId: request.pageId,
           enabledTools: agentEnabledTools,
-          disabledTools: Object.entries(aiSettings.tools ?? {})
-            .filter(([, enabled]) => enabled === false)
-            .map(([name]) => name),
+          disabledTools: base.disabledTools,
           skills: base.skillsPrompt,
         });
       }
@@ -1635,9 +1710,9 @@ COMBINED SUMMARY:`,
           // The screen's agent may know something better to say (the
           // Notebooks one describes the notebook it inspected).
           const screenFallback =
-            getScreenAgentOptions(
-              request.screenKey ?? 'project',
-            )?.emptyAnswerFallback?.(collectedToolCalls) ?? null;
+            getScreenAgentOptions(scope)?.emptyAnswerFallback?.(
+              collectedToolCalls,
+            ) ?? null;
           const fallback =
             screenFallback ||
             "I wasn't able to generate a response. Please try rephrasing your message or switching to a different model.";
@@ -1687,6 +1762,8 @@ COMBINED SUMMARY:`,
               : {}),
             orderedParts:
               collectedParts.length > 0 ? collectedParts : undefined,
+            // How long the run took, for "Worked for ..." under the answer.
+            durationMs: Date.now() - runStartedAt,
           },
         },
         undefined,
@@ -1746,18 +1823,16 @@ COMBINED SUMMARY:`,
     activeCompactions.clear();
 
     const resetError = new Error('Factory reset is in progress');
-    [pendingEditorBridgeRequests].forEach((requests) => {
-      requests.forEach(({ reject, timeout }) => {
-        clearTimeout(timeout);
-        reject(resetError);
-      });
-      requests.clear();
-    });
     factoryResetListeners.forEach((listener) => listener(resetError));
   }
 
   /**
    * List available agent tools
+   */
+  /**
+   * Every tool the user can switch off under Settings > AI: Studio's own
+   * file tools, the tools of the project types, and the toolsets extensions
+   * registered. A tool that is switched off is given to no agent.
    */
   static async listTools(): Promise<{
     success: boolean;
@@ -1765,50 +1840,44 @@ COMBINED SUMMARY:`,
     error?: string;
   }> {
     try {
-      // Return static list of available tools
-      // Note: ToolLoopAgent doesn't expose tools directly
-      const tools: AgentTool[] = [
-        // The tools of the project types (the dbt tools of dbt projects)
-        ...listProjectAgentProfileTools().map((info) => ({
+      const tools: AgentTool[] = [];
+      const seen = new Set<string>();
+      const add = (
+        category: string,
+        info: {
+          name: string;
+          description: string;
+          listDescription?: string;
+          readOnly: boolean;
+        },
+      ) => {
+        if (seen.has(info.name)) return;
+        seen.add(info.name);
+        tools.push({
           name: info.name,
           description: info.listDescription ?? info.description,
-          category: 'dbt',
-        })),
-        {
-          name: 'listDirectory',
-          description: 'List files and directories',
-          category: 'filesystem',
-        },
-        {
-          name: 'readFile',
-          description: 'Read a text file',
-          category: 'filesystem',
-        },
-        {
-          name: 'writeFile',
-          description: 'Write a text file',
-          category: 'filesystem',
-        },
-        {
-          name: 'pathExists',
-          description: 'Check if a file or directory exists',
-          category: 'filesystem',
-        },
-        // The tools extensions gave the project agent (pipelines, dbt Charts)
-        ...listProjectToolsets().flatMap((toolset) =>
-          toolset.tools.map((info) => ({
-            name: info.name,
-            description: info.listDescription ?? info.description,
-            category: 'dbt',
-          })),
-        ),
-        {
-          name: 'studio_keystore_register_placeholder',
-          description:
-            'Register a placeholder keystore entry for a required env var',
-          category: 'dbt',
-        },
-      ];
+          category,
+          readOnly: info.readOnly,
+        });
+      };
+
+      // The tools of the project types (the dbt tools of dbt projects)
+      listProjectAgentProfileTools().forEach((info) => add('project', info));
+      STUDIO_FILE_TOOLS.forEach((info) => add('files', info));
+      // The tools extensions gave the project agent (pipelines, dbt Charts)
+      listProjectToolsets().forEach((toolset) =>
+        toolset.tools.forEach((info) => add(toolset.id, info)),
+      );
+      add('project', {
+        name: 'studio_keystore_register_placeholder',
+        description:
+          'Register a placeholder keystore entry for a required env var',
+        readOnly: false,
+      });
+      // The toolsets of the screens (SQL editor, notebooks, Analytics)
+      listAiToolsets().forEach((toolset) =>
+        toolset.tools.forEach((info) => add(toolset.id, info)),
+      );
 
       return { success: true, tools };
     } catch (error) {

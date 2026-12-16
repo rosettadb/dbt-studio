@@ -1,5 +1,9 @@
 /* eslint-disable no-console */
-import { CHAT_IMAGE_TOKEN_ESTIMATE } from '../../../types/chatAttachments';
+import {
+  CHAT_IMAGE_TOKEN_ESTIMATE,
+  attachmentTextForModel,
+  isChatTextAttachment,
+} from '../../../types/chatAttachments';
 
 /**
  * Token Estimator Service
@@ -8,17 +12,15 @@ import { CHAT_IMAGE_TOKEN_ESTIMATE } from '../../../types/chatAttachments';
  * We use 3 chars/token to slightly over-estimate, which is safer for context management.
  *
  * Context window resolution order:
- *   0. ChatGPT sign-in models (provider 'chatgpt'): their own caps only
- *   1. Live cache populated by fetchAndCacheContextWindows() (called by providerManager on save)
+ *   0. A provider with its own limits for the model it built (a ChatGPT
+ *      sign-in): those only
+ *   1. Live cache filled by cacheContextWindows() with what a provider's API
+ *      reported (called by providerManager when a provider becomes active)
  *   2. Static fallback table below (covers known models at build time)
  *   3. 'default' entry (32K) if nothing matches
  */
 
-import {
-  CHATGPT_CONTEXT_WINDOWS,
-  CHATGPT_INPUT_TOKEN_LIMIT,
-  CHATGPT_PROVIDER_ID,
-} from './chatgpt/chatgptModels';
+import { listAiProviders } from './providers/aiProviders';
 
 // ─── Static Fallback Table ────────────────────────────────────────────────────
 // Last updated: April 2026. Used when the provider API is unreachable.
@@ -96,83 +98,21 @@ const CONTEXT_WINDOWS_FALLBACK: Record<string, number> = {
 };
 
 // ─── Live Cache ───────────────────────────────────────────────────────────────
-// Populated at runtime by fetchAndCacheContextWindows().
+// Populated at runtime by cacheContextWindows().
 // Keys are exact lowercase model IDs returned by provider APIs.
 const liveCache: Record<string, number> = {};
 
 /**
- * Fetches context window sizes from provider APIs and populates the live cache.
- * Call this whenever the active provider changes (e.g. after saving provider settings).
- *
- * Failures are silenced — the static fallback table is always available.
+ * Keeps the context window sizes a provider's API reported, by model id.
+ * The static fallback table stays in place for everything else.
  */
-export async function fetchAndCacheContextWindows(opts: {
-  providerType: 'openai' | 'anthropic' | 'gemini' | 'ollama';
-  apiKey?: string;
-}): Promise<void> {
-  const { providerType, apiKey } = opts;
-
-  try {
-    switch (providerType) {
-      case 'openai': {
-        if (!apiKey) return;
-        const res = await fetch('https://api.openai.com/v1/models', {
-          headers: { Authorization: `Bearer ${apiKey}` },
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        (data.data as Array<{ id: string; context_window?: number }>).forEach(
-          (m) => {
-            if (m.context_window) {
-              liveCache[m.id.toLowerCase()] = m.context_window;
-            }
-          },
-        );
-        console.log(
-          `[tokenEstimator] Cached ${Object.keys(liveCache).length} OpenAI context windows`,
-        );
-        break;
-      }
-
-      case 'gemini': {
-        if (!apiKey) return;
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        (
-          data.models as Array<{ name: string; inputTokenLimit?: number }>
-        ).forEach((m) => {
-          if (m.inputTokenLimit) {
-            // name is "models/gemini-2.5-pro" — extract the id part
-            const id = m.name.split('/').pop()?.toLowerCase();
-            if (id) liveCache[id] = m.inputTokenLimit;
-          }
-        });
-        console.log(
-          `[tokenEstimator] Cached ${Object.keys(liveCache).length} Gemini context windows`,
-        );
-        break;
-      }
-
-      case 'ollama': {
-        // Ollama /api/tags doesn't include context window — rely on fallback table.
-        break;
-      }
-
-      case 'anthropic': {
-        // Anthropic has no public models API — rely on fallback table.
-        break;
-      }
-
-      default:
-        break;
-    }
-  } catch (error) {
-    // Silently fall back to static table — never throw from here
-    console.error('[tokenEstimator] Failed to fetch context windows:', error);
-  }
+export function cacheContextWindows(windows: Record<string, number>): void {
+  Object.entries(windows).forEach(([modelId, size]) => {
+    if (size) liveCache[modelId.toLowerCase()] = size;
+  });
+  console.log(
+    `[tokenEstimator] Cached ${Object.keys(liveCache).length} context windows`,
+  );
 }
 
 /**
@@ -187,6 +127,42 @@ export function estimateTokens(
   const text = typeof input === 'string' ? input : JSON.stringify(input);
   // 3 chars/token (conservative over-estimate)
   return Math.ceil(text.length / 3);
+}
+
+/**
+ * The text of a context item that counts: of a file attached as text only
+ * the part the conversation carries, of everything else its content.
+ */
+const contextItemText = (item: {
+  type?: string;
+  name?: string;
+  content?: string | null;
+}): string =>
+  isChatTextAttachment(item)
+    ? attachmentTextForModel({ name: item.name ?? '', content: item.content })
+    : (item.content ?? '');
+
+/**
+ * Estimates tokens for the context items sent with a new message.
+ */
+export function estimateContextItemsTokens(
+  items:
+    | ReadonlyArray<{
+        type?: string;
+        name?: string;
+        content?: string | null;
+      }>
+    | undefined,
+): number {
+  if (!items?.length) return 0;
+  return items.reduce(
+    (sum, item) =>
+      sum +
+      (isChatTextAttachment(item)
+        ? estimateTokens(contextItemText(item))
+        : estimateTokens(item)),
+    0,
+  );
 }
 
 /**
@@ -221,7 +197,7 @@ export function estimateMessagesTokens(
 
     if (msg.contextItems?.length) {
       tokens += msg.contextItems.reduce(
-        (cSum, ctx) => cSum + estimateTokens(ctx.content ?? ''),
+        (cSum, ctx) => cSum + estimateTokens(contextItemText(ctx)),
         0,
       );
     }
@@ -249,19 +225,22 @@ export function estimateMessagesTokens(
 
 /**
  * Returns the context window size for a given model ID.
- * `provider` is the AI SDK model's `provider` string; pass it so a ChatGPT
- * sign-in model gets its own caps. Otherwise checks the live cache
- * (populated from provider APIs) first, then falls back to substring
- * matching against the static table.
+ * `provider` is the AI SDK model's `provider` string; pass it so a model
+ * whose provider has its own limits (a ChatGPT sign-in) gets those.
+ * Otherwise checks the live cache (populated from provider APIs) first,
+ * then falls back to substring matching against the static table.
  */
 export function getContextWindow(modelId: string, provider?: string): number {
   const normalized = (modelId || '').toLowerCase();
 
-  // 0. ChatGPT sign-in (Plan 71): its caps apply to its own model only.
-  //    Kept out of the live cache so they never leak to an API-key provider.
-  if (provider === CHATGPT_PROVIDER_ID) {
-    return CHATGPT_CONTEXT_WINDOWS[normalized] ?? CHATGPT_INPUT_TOKEN_LIMIT;
-  }
+  // 0. A provider's own limits apply to the models it built only. Kept out
+  //    of the live cache so they never leak to another provider.
+  let own: number | undefined;
+  listAiProviders().some((definition) => {
+    own = definition.contextWindowOf?.(normalized, provider);
+    return own !== undefined;
+  });
+  if (own !== undefined) return own;
 
   // 1. Exact match in live cache
   if (liveCache[normalized]) return liveCache[normalized];

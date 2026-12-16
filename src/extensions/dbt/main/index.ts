@@ -55,7 +55,7 @@ const activate = (api: ExtensionMainApi): DbtMainExports => {
 
   // What the assistant is told about the file that is open: the kind of dbt
   // file it is and what a model depends on.
-  api.agents.addFileContextEnhancer(enhanceSelectedFile);
+  api.ai.agents.addFileContextEnhancer(enhanceSelectedFile);
 
   // The dbt versions, switching between them, and the adapter packages.
   registerDbtRuntimeHandlers(api);
@@ -69,7 +69,7 @@ const activate = (api: ExtensionMainApi): DbtMainExports => {
 
   // The assistant of the project screen in a dbt project: the dbt tools
   // and the dbt instructions.
-  api.projectAgent.setProfile('dbt', dbtAgentProfile);
+  api.ai.projectAgent.setProfile('dbt', dbtAgentProfile);
 
   // What other extensions ask the dbt extension (src/extensionApi/dbt.ts).
   return {

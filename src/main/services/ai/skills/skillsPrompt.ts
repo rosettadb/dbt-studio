@@ -1,6 +1,8 @@
-import { SkillMetadata } from './skillsDiscovery';
+import type { AvailableSkill } from './availableSkills';
 
-export function buildSkillsPrompt(skills: SkillMetadata[]): string {
+export function buildSkillsPrompt(
+  skills: ReadonlyArray<Pick<AvailableSkill, 'name' | 'description'>>,
+): string {
   if (skills.length === 0) return '';
 
   const skillsList = skills

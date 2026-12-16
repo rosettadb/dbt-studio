@@ -481,15 +481,9 @@ export type ExecuteStatementType = {
   queryId?: string;
 };
 
-// AI Provider Types
-export type AIProviderType =
-  | 'openai'
-  | 'ollama'
-  | 'gemini'
-  | 'anthropic'
-  | 'openai-compatible'
-  | 'lmstudio'
-  | 'openai-codex';
+// AI Provider Types. Open: the kinds of providers are added by extensions
+// (`api.ai.providers.add`).
+export type AIProviderType = string;
 
 // Chat-related types
 export interface ChatConversation {
@@ -720,7 +714,8 @@ export type SecondBrainSettings = {
 };
 
 export type SecondBrainScope = {
-  screenKey: 'project' | 'sql' | 'notebooks' | 'analytics';
+  /** The scope of the chat the memory is used in (`project`, `sql`, ...). */
+  chatScope: string;
   projectId?: number | null;
   projectPath?: string | null;
   connectionId?: string | null;
@@ -836,7 +831,7 @@ export interface QueryResultSnapshot {
   capturedAt?: number;
 }
 
-/** Request payload for the agent:editor:get-query-results IPC channel. */
+/** What `studio_sql_get_query_results` asks the result pane of the SQL Editor for. */
 export interface GetQueryResultsRequest {
   /** Target SQL tab ID; defaults to the most-recently-executed tab. */
   tabId?: string;

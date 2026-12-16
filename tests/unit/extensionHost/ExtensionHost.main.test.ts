@@ -8,6 +8,15 @@ import type {
   ExtensionMainModule,
 } from '../../../src/extensionApi/main';
 import { getScreenAgent } from '../../../src/main/services/ai/agents/screenAgents';
+import { listAiToolsets } from '../../../src/main/services/ai/agents/aiToolsets';
+import { listProjectToolsets } from '../../../src/main/services/ai/agents/projectToolsets';
+import { getProjectAgentProfile } from '../../../src/main/services/ai/agents/projectAgentProfiles';
+import { resolveMcpServerCommand } from '../../../src/main/services/ai/mcp/mcpServerCommands';
+import { enhanceSelectedFile } from '../../../src/main/services/selectedFileEnhancers';
+import { listRegisteredSkills } from '../../../src/main/services/ai/skills/skillsRegistry';
+import { listRegisteredMcpServers } from '../../../src/main/services/ai/mcp/mcpServerRegistry';
+import { resolveAiCommandPrompt } from '../../../src/main/services/ai/commands/aiCommands';
+import { listAttachmentKinds } from '../../../src/main/services/ai/attachments/attachmentHandlers';
 
 const manifest = (name: string, extra: Record<string, unknown> = {}) => ({
   name,
@@ -73,6 +82,195 @@ describe('main extension host', () => {
     expect(order).toEqual(['sql', 'dbt']);
     expect(host.getExports('acme.dbt')).toEqual({ sqlSays: 'hello from sql' });
     expect(stateOf(host, 'acme.dbt')?.state).toBe('active');
+  });
+
+  it('gives the assistant what an extension adds under api.ai, and takes it all back', async () => {
+    const host = newHost();
+    const toolset = {
+      id: 'acme.things',
+      tools: [
+        { name: 'acme_read', description: 'Read a thing', readOnly: true },
+        { name: 'acme_write', description: 'Change a thing', readOnly: false },
+      ],
+      createTools: () => ({ acme_read: 'read', acme_write: 'write' }),
+    };
+    host.registerBuiltin(manifest('ai'), {
+      activate: (api) => {
+        api.ai.agents.add('acme', () => 'the acme agent');
+        api.ai.agents.addFileContextEnhancer(async ({ filePath }) =>
+          filePath.endsWith('.acme')
+            ? { fileType: 'acme', context: { type: 'acme', metadata: {} } }
+            : undefined,
+        );
+        api.ai.tools.add(toolset);
+        api.ai.projectAgent.addTools({
+          id: 'acme.project',
+          tools: [
+            { name: 'acme_list', description: 'List things', readOnly: true },
+          ],
+          createTools: () => ({ acme_list: 'list' }),
+        });
+        api.ai.projectAgent.setProfile('acme-project', {
+          tools: [],
+          createTools: () => ({}),
+          readOnlyToolNames: [],
+          buildInstructions: () => 'You work on an Acme project.',
+        });
+        api.ai.mcp.setServerCommand('acme-server', () => '/opt/acme/mcp');
+        // The names these calls had before they moved under `api.ai`.
+        return ['agents', 'projectAgent', 'mcp'].filter((name) => name in api);
+      },
+    });
+    const file = { filePath: '/p/a.acme', content: '', projectPath: '/p' };
+
+    await host.start();
+
+    expect(host.getExports('acme.ai')).toEqual([]);
+    expect(getScreenAgent('acme')?.({} as any, {} as any)).toBe(
+      'the acme agent',
+    );
+    await expect(enhanceSelectedFile(file)).resolves.toMatchObject({
+      fileType: 'acme',
+    });
+    expect(listAiToolsets()).toEqual([toolset]);
+    expect(listProjectToolsets().map((entry) => entry.id)).toEqual([
+      'acme.project',
+    ]);
+    expect(getProjectAgentProfile('acme-project')).toBeDefined();
+    await expect(resolveMcpServerCommand('acme-server')).resolves.toBe(
+      '/opt/acme/mcp',
+    );
+
+    await host.deactivateAll();
+
+    expect(getScreenAgent('acme')).toBeUndefined();
+    // A plain file again
+    await expect(enhanceSelectedFile(file)).resolves.toMatchObject({
+      fileType: 'other',
+    });
+    expect(listAiToolsets()).toEqual([]);
+    expect(listProjectToolsets()).toEqual([]);
+    expect(getProjectAgentProfile('acme-project')).toBeUndefined();
+    await expect(
+      resolveMcpServerCommand('acme-server'),
+    ).resolves.toBeUndefined();
+  });
+
+  it('gives the chat the skills, commands, MCP servers and attachment readers of an extension, and takes them back', async () => {
+    const host = newHost();
+    const server = {
+      name: 'Acme docs',
+      description: 'Documentation search',
+      disabled: false,
+      transport: 'http' as const,
+      url: 'https://example.test/mcp',
+    };
+    let refusedServer = '';
+    host.registerBuiltin(manifest('chat'), {
+      activate: (api) => {
+        api.ai.skills.add({
+          name: 'acme-review',
+          description: 'Reviews an Acme thing',
+          content: 'Review it carefully.',
+        });
+        api.ai.commands.add({
+          name: 'acme-hello',
+          description: 'Says hello',
+          prompt: (args) => `Say hello to ${args}.`,
+        });
+        api.ai.mcp.addServer('acme.docs', server);
+        try {
+          // Studio's own server of that id stays Studio's.
+          api.ai.mcp.addServer('rosetta', server);
+        } catch (error) {
+          refusedServer = (error as Error).message;
+        }
+        api.ai.attachments.add({
+          id: 'acme.pdf',
+          label: 'PDF documents',
+          extensions: ['pdf'],
+          read: async () => ({ text: 'the text' }),
+        });
+      },
+    });
+
+    await host.start();
+
+    expect(stateOf(host, 'acme.chat')?.error).toBeUndefined();
+    expect(refusedServer).toBe('There already is an MCP server "rosetta"');
+    expect(listRegisteredSkills().map((skill) => skill.name)).toEqual([
+      'acme-review',
+    ]);
+    expect(listRegisteredMcpServers()).toEqual({ 'acme.docs': server });
+    expect(listAttachmentKinds('sql')).toEqual([
+      { id: 'acme.pdf', label: 'PDF documents', extensions: ['pdf'] },
+    ]);
+    await expect(
+      resolveAiCommandPrompt('acme-hello', 'the team', { scope: 'sql' }),
+    ).resolves.toBe('Say hello to the team.');
+    // The skill is a command too.
+    await expect(
+      resolveAiCommandPrompt('acme-review', '', { scope: 'sql' }),
+    ).resolves.toContain('Load the skill "acme-review"');
+
+    await host.deactivateAll();
+
+    expect(listRegisteredSkills()).toEqual([]);
+    expect(listRegisteredMcpServers()).toEqual({});
+    expect(listAttachmentKinds('sql')).toEqual([]);
+    await expect(
+      resolveAiCommandPrompt('acme-hello', '', { scope: 'sql' }),
+    ).resolves.toBeNull();
+    await expect(
+      resolveAiCommandPrompt('acme-review', '', { scope: 'sql' }),
+    ).resolves.toBeNull();
+  });
+
+  it('refuses an AI tool or toolset that is already there', async () => {
+    const host = newHost();
+    const activate = jest.fn((api: any) => {
+      api.ai.tools.add({
+        id: 'acme.things',
+        tools: [{ name: 'acme_read', description: 'Read', readOnly: true }],
+        createTools: () => ({}),
+      });
+    });
+    host.registerBuiltin(manifest('first'), { activate });
+    host.registerBuiltin(manifest('same-tool'), {
+      activate: (api) => {
+        api.ai.tools.add({
+          id: 'other.things',
+          tools: [{ name: 'acme_read', description: 'Read', readOnly: true }],
+          createTools: () => ({}),
+        });
+      },
+    });
+    host.registerBuiltin(manifest('same-id'), {
+      activate: (api) => {
+        api.ai.tools.add({
+          id: 'acme.things',
+          tools: [],
+          createTools: () => ({}),
+        });
+      },
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await host.start();
+
+    expect(stateOf(host, 'acme.first')?.state).toBe('active');
+    expect(stateOf(host, 'acme.same-tool')).toMatchObject({
+      state: 'failed',
+      error: 'There already is an AI tool named "acme_read"',
+    });
+    expect(stateOf(host, 'acme.same-id')).toMatchObject({
+      state: 'failed',
+      error: 'There already is an AI toolset "acme.things"',
+    });
+    expect(listAiToolsets().map((entry) => entry.id)).toEqual(['acme.things']);
+
+    await host.deactivateAll();
+    (console.error as jest.Mock).mockRestore();
   });
 
   it('keeps the rest running when one extension fails to start', async () => {
@@ -293,7 +491,7 @@ describe('main extension host', () => {
         'agent',
         `exports.activate = (api) => {
           const { ToolLoopAgent, tool, composeAgentRuntime } = api.studio;
-          api.agents.add('acme', (base, context) => {
+          api.ai.agents.add('acme', (base, context) => {
             const tools = { acme_ping: tool({ description: 'ping' }) };
             const runtime = composeAgentRuntime(base, 'You are the Acme agent.', tools);
             return new ToolLoopAgent({ model: base.model, ...runtime, mode: context.toolMode });
@@ -385,9 +583,7 @@ describe('main extension host', () => {
 
       await host.start();
 
-      expect(
-        stateOf(host, 'fmkadmapgofadopljbjfkapdkoienihi'),
-      ).toBeUndefined();
+      expect(stateOf(host, 'fmkadmapgofadopljbjfkapdkoienihi')).toBeUndefined();
     });
 
     it('refuses a package that is not an extension', async () => {
@@ -473,6 +669,38 @@ describe('main extension host', () => {
       await expect(
         api.bridge.request('editor:read', undefined, { timeoutMs: 10 }),
       ).rejects.toThrow(/No window answered/);
+    });
+
+    it('fails what still waits for a window when the extension is switched off', async () => {
+      const { host, api } = await hostWithBridge();
+
+      const waiting = api.bridge.request('editor:read');
+      await host.deactivateAll();
+
+      await expect(waiting).rejects.toThrow(
+        'The extension acme.sql was switched off',
+      );
+    });
+
+    it('fails what still waits for a window on request: of one extension, or of all', async () => {
+      const { host, api } = await hostWithBridge();
+
+      const first = api.bridge.request('editor:read');
+      host.failPendingBridgeRequests(new Error('not this one'), 'acme.other');
+      host.failPendingBridgeRequests(new Error('Factory reset is in progress'));
+      await expect(first).rejects.toThrow('Factory reset is in progress');
+
+      // Its answer, if it still comes, is dropped.
+      const request = sent.find(
+        (message) => message.channel === 'extensions:bridge:request',
+      )!.payload;
+      expect(() =>
+        host.resolveBridgeResponse({
+          requestId: request.requestId,
+          success: true,
+          data: 'late',
+        }),
+      ).not.toThrow();
     });
   });
 });

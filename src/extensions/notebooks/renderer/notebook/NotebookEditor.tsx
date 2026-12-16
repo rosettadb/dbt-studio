@@ -54,6 +54,7 @@ import {
   useMonacoAutocomplete,
 } from '../../../../extensionApi/studio/hooks';
 import { useNotebookBridge } from '../hooks/useNotebookBridge';
+import { useRevealCell } from '../hooks/useRevealCell';
 import useSecureStorage from '../../../../extensionApi/studio/useSecureStorage';
 import { resolveConnectionCredentials } from '../../../../extensionApi/studio/connectionCredentialTransfer';
 import { useConvertSqlNotebook } from '../pythonNotebooks.controller';
@@ -84,6 +85,10 @@ interface NotebookEditorProps {
   onSchemaChange?: () => void;
   /** Called after this (deprecated) SQL notebook was converted to a Python notebook with the same id */
   onConverted?: (notebook: Notebook) => void;
+  /** A cell to scroll to: the notebook was opened at it (from the chat). */
+  revealCellId?: string;
+  /** Called once `revealCellId` was scrolled to. */
+  onCellRevealed?: () => void;
 }
 
 export const NotebookEditor: React.FC<NotebookEditorProps> = ({
@@ -92,6 +97,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   onOpenNotebook, // Callback to open notebook in new tab
   onSchemaChange,
   onConverted,
+  revealCellId,
+  onCellRevealed,
 }) => {
   const navigate = useNavigate();
   const connectionId = instanceId; // Use connectionId internally for clarity
@@ -771,10 +778,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     }
   }, [notebook, connectionId, deleteNotebook, navigate]);
 
-  // Notebook Bridge for AI Agent
-  // useMemo ensures the handlers object is only recreated when its dependencies
-  // change — not on every render. This prevents useNotebookBridge's useEffect
-  // from continuously deregistering and re-registering all IPC listeners.
+  // What the AI agent can do in this notebook while it is open. The hook
+  // reads the handlers on every request, so they are always the latest.
   const bridgeHandlers = React.useMemo(
     () => ({
       getNotebookState: () => ({
@@ -827,7 +832,14 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     [localCells, handleUpdateCell, handleRunCell],
   );
 
-  useNotebookBridge(bridgeHandlers);
+  useNotebookBridge(notebookId, bridgeHandlers);
+
+  // Opened at a cell (from a card of the chat): scroll to it.
+  useRevealCell(
+    revealCellId,
+    localCells.some((cell) => cell.id === revealCellId),
+    onCellRevealed,
+  );
 
   if (isLoading) {
     return (
@@ -988,6 +1000,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                               ref={draggableProvided.innerRef}
                               // eslint-disable-next-line react/jsx-props-no-spreading
                               {...draggableProvided.draggableProps}
+                              data-cell-id={cell.id}
                               sx={{
                                 opacity: snapshot.isDragging ? 0.8 : 1,
                                 transform: snapshot.isDragging

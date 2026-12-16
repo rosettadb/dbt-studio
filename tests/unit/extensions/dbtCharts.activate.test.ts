@@ -13,11 +13,15 @@ import {
   projectToolsetsFor,
   projectToolsetToolNames,
 } from '../../../src/main/services/ai/agents/projectToolsets';
+import { chatToolWidgets } from '../../../src/renderer/components/chat/contributions/registry';
 import { listFileViews } from '../../../src/renderer/components/fileViews/registry';
 import { listTerminalPanels } from '../../../src/renderer/components/terminal/panels/registry';
 
 // Studio's side of the API and the pieces with heavy imports, stubbed: only
 // what the extension adds to Studio is under test.
+jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
+jest.mock('remark-gfm', () => () => undefined);
+jest.mock('rehype-highlight', () => () => undefined);
 jest.mock('../../../src/main/utils/installTask', () => ({
   downloadForInstall: jest.fn(),
   runInstallTask: jest.fn(),
@@ -47,6 +51,16 @@ jest.mock('../../../src/extensions/dbt-charts/renderer/ChartsFileView', () => ({
     Component: () => null,
   },
 }));
+jest.mock(
+  '../../../src/extensions/dbt-charts/renderer/chartsChatWidget',
+  () => ({
+    chartsChatWidget: {
+      id: 'dbt-charts.board-card',
+      tools: ['studio_charts_validate', 'studio_charts_refresh_preview'],
+      Component: () => null,
+    },
+  }),
+);
 jest.mock(
   '../../../src/extensions/dbt-charts/renderer/ChartsServerPanel',
   () => ({
@@ -178,6 +192,10 @@ describe('dbt Charts extension', () => {
       expect(
         listTerminalPanels().find((panel) => panel.id === 'dbt-charts-server'),
       ).toMatchObject({ order: 900 });
+      // The card of a board in the full-window chat
+      expect(chatToolWidgets.list().map((widget) => widget.id)).toContain(
+        'dbt-charts.board-card',
+      );
 
       const [icon] = fileTreeIcons.list();
       const row = (relativePath: string, isFolder = false) => ({
@@ -202,6 +220,9 @@ describe('dbt Charts extension', () => {
         listTerminalPanels().find((panel) => panel.id === 'dbt-charts-server'),
       ).toBeUndefined();
       expect(fileTreeIcons.list()).toEqual([]);
+      expect(chatToolWidgets.list().map((widget) => widget.id)).not.toContain(
+        'dbt-charts.board-card',
+      );
     });
   });
 });

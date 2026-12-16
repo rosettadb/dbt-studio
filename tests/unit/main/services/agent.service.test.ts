@@ -13,7 +13,10 @@ import { getVercelModel } from '../../../../src/main/services/ai/agentAdapter';
 import { registerProjectToolset } from '../../../../src/main/services/ai/agents/projectToolsets';
 import { pipelineToolset } from '../../../../src/extensions/pipeline/main/pipelineToolset';
 import { registerProjectAgentProfile } from '../../../../src/main/services/ai/agents/projectAgentProfiles';
+import { registerAiToolset } from '../../../../src/main/services/ai/agents/aiToolsets';
 import { dbtAgentProfile } from '../../../../src/extensions/dbt/main/agent/dbtAgentProfile';
+import ProjectsService from '../../../../src/main/services/projects.service';
+import { TerminalConfirmGate } from '../../../../src/main/services/ai/tools/terminalConfirmGate';
 
 // The pipeline tools reach the project agent the way the Pipelines extension
 // gives them, and the dbt tools the way the dbt extension does.
@@ -50,6 +53,11 @@ jest.mock('../../../../src/main/services/ai/agents/baseAgentConfig', () => ({
 
 jest.mock('../../../../src/main/services/ai/agents/projectAgent', () => ({
   createProjectAgent: jest.fn(),
+}));
+
+// The agent of the full-window chat brings every tool of Studio with it.
+jest.mock('../../../../src/main/services/ai/agents/studioAgent', () => ({
+  createStudioAgent: jest.fn(),
 }));
 
 jest.mock('../../../../src/extensions/sql/main/sqlAgent', () => ({
@@ -122,6 +130,7 @@ jest.mock('../../../../src/extensions/pipeline/main/pipeline.tools', () => ({
 
 jest.mock('../../../../src/main/services/ai/tokenEstimator', () => ({
   estimateTokens: jest.fn().mockReturnValue(10),
+  estimateContextItemsTokens: jest.fn().mockReturnValue(10),
   estimateMessagesTokens: jest.fn().mockReturnValue(50),
   getContextWindow: jest.fn().mockReturnValue(100000),
 }));
@@ -135,6 +144,10 @@ jest.mock('../../../../src/main/services/mainDatabase.service', () => ({
     saveCompactionSummary: jest.fn(),
     addMessageWithContext: jest.fn(),
     compactConversationMessages: jest.fn(),
+    getSessionMetadata: jest.fn(),
+    setSessionMetadata: jest.fn(),
+    deleteSessionMetadata: jest.fn(),
+    getConversationScope: jest.fn(),
   },
 }));
 
@@ -142,6 +155,7 @@ jest.mock('../../../../src/main/services/projects.service', () => ({
   __esModule: true,
   default: {
     getSelectedProject: jest.fn(),
+    loadProjects: jest.fn(),
   },
 }));
 
@@ -443,6 +457,124 @@ describe('AgentService (Phase 1)', () => {
     });
   });
 
+  describe('Files attached as text', () => {
+    it('sends the text of an attachment with the message it is on', async () => {
+      (
+        MainDatabaseService.getMessagesWithContext as jest.Mock
+      ).mockResolvedValue([
+        {
+          id: 1,
+          role: 'user',
+          content: 'Summarize this.',
+          conversationId: 1,
+          contextItems: [
+            { type: 'attachment', name: 'report.pdf', content: 'The report.' },
+            // A project file added as context is not sent as text.
+            { type: 'file', name: 'orders.sql', content: 'select 1' },
+          ],
+        },
+        { id: 2, role: 'assistant', content: 'Done.', conversationId: 1 },
+        {
+          id: 3,
+          role: 'user',
+          content: '',
+          conversationId: 1,
+          contextItems: [
+            { type: 'attachment', name: 'only.pdf', content: 'Only a file.' },
+          ],
+        },
+        { id: 4, role: 'user', content: 'Plain.', conversationId: 1 },
+      ]);
+      (estimateMessagesTokens as jest.Mock).mockReturnValue(100);
+
+      const result = await (AgentService as any).buildTurnMessages(
+        1,
+        'Plain.',
+        [],
+        'test-model',
+        { sender: { send: jest.fn() } } as any,
+        { skills: 0, mcpTools: 0 },
+      );
+
+      expect(result.messages).toEqual([
+        {
+          role: 'user',
+          content:
+            'Summarize this.\n\n<attachment name="report.pdf" characters="11">\nThe report.\n</attachment>',
+        },
+        { role: 'assistant', content: 'Done.' },
+        {
+          role: 'user',
+          content:
+            '<attachment name="only.pdf" characters="12">\nOnly a file.\n</attachment>',
+        },
+        { role: 'user', content: 'Plain.' },
+      ]);
+    });
+  });
+
+  describe('The tools Settings > AI lists', () => {
+    it('come from what Studio and the extensions registered', async () => {
+      const removeToolset = registerAiToolset({
+        id: 'acme.things',
+        tools: [
+          {
+            name: 'acme_read',
+            description: 'Read a thing for the agent',
+            listDescription: 'Read a thing',
+            readOnly: true,
+          },
+          // A name Studio already lists is listed once.
+          { name: 'readFile', description: 'Another readFile', readOnly: true },
+        ],
+        createTools: () => ({}),
+      });
+
+      const { success, tools } = await AgentService.listTools();
+      removeToolset();
+
+      expect(success).toBe(true);
+      const byName = new Map(tools.map((tool) => [tool.name, tool]));
+      expect(byName.size).toBe(tools.length);
+      // Studio's own file tools
+      expect(byName.get('readFile')).toEqual({
+        name: 'readFile',
+        description: 'Read the contents of any text file within the project',
+        category: 'files',
+        readOnly: true,
+      });
+      expect(byName.get('writeFile')?.readOnly).toBe(false);
+      // The tools of a project type (the dbt extension's profile)
+      expect(byName.get('readDbtModel')?.category).toBe('project');
+      // A toolset an extension gave the project agent
+      expect(byName.get('studio_pipeline_list')?.category).toBe(
+        pipelineToolset.id,
+      );
+      // A toolset of a screen
+      expect(byName.get('acme_read')).toEqual({
+        name: 'acme_read',
+        description: 'Read a thing',
+        category: 'acme.things',
+        readOnly: true,
+      });
+      // Taken out with its extension
+      const after = await AgentService.listTools();
+      expect(after.tools.map((tool) => tool.name)).not.toContain('acme_read');
+    });
+
+    it('has every tool on unless the user switched it off', () => {
+      expect(AI_SETTINGS_DEFAULTS.tools).toEqual({});
+      const settings = normalizeAISettings({
+        tools: { writeFile: false },
+      } as any);
+
+      const tools = getToolsForMode('agent', settings);
+
+      expect(Object.keys(tools)).toContain('readFile');
+      expect(Object.keys(tools)).not.toContain('writeFile');
+    });
+  });
+
   describe('Resumed session context overhead', () => {
     it('returns fixed prompt categories without running an agent turn', async () => {
       (getVercelModel as jest.Mock).mockResolvedValue({
@@ -464,7 +596,7 @@ describe('AgentService (Phase 1)', () => {
         AgentService.getContextOverhead({
           conversationId: 7,
           projectPath: '/project',
-          screenKey: 'project',
+          scope: 'project',
           toolMode: 'agent',
         }),
       ).resolves.toEqual({
@@ -505,6 +637,250 @@ describe('AgentService (Phase 1)', () => {
           1_000_000,
         ),
       ).toThrow(/20,000 characters/);
+    });
+  });
+
+  // A run that stops where the model is asked for: everything a run settles
+  // before that (its project, Autopilot, the model it asks for) is seen.
+  const runUntilTheModel = async (request: Record<string, unknown>) => {
+    (getVercelModel as jest.Mock).mockRejectedValueOnce(
+      new Error('stopped at the model'),
+    );
+    await expect(
+      AgentService.runAgent({ sender: { send: jest.fn() } } as any, {
+        conversationId: 5,
+        content: 'hello',
+        ...request,
+      } as any),
+    ).rejects.toThrow('stopped at the model');
+  };
+
+  describe('Autopilot of a conversation', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+      setSessionMetadata: jest.Mock;
+      deleteSessionMetadata: jest.Mock;
+      getConversationScope: jest.Mock;
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      db.setSessionMetadata.mockResolvedValue(undefined);
+      db.deleteSessionMetadata.mockResolvedValue(undefined);
+      db.getConversationScope.mockResolvedValue(null);
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('is off for a conversation it was never switched on for', async () => {
+      await expect(AgentService.getAutopilot(5)).resolves.toBe(false);
+
+      expect(db.getSessionMetadata).toHaveBeenCalledWith(5, 'autopilot');
+    });
+
+    it('is on for a conversation it was saved on for, and only then', async () => {
+      db.getSessionMetadata.mockResolvedValue([{ value: 'true' }]);
+      await expect(AgentService.getAutopilot(5)).resolves.toBe(true);
+
+      db.getSessionMetadata.mockResolvedValue([{ value: 'yes' }]);
+      await expect(AgentService.getAutopilot(5)).resolves.toBe(false);
+    });
+
+    it('is saved with the conversation when switched on, and holds for what runs right now', async () => {
+      await expect(AgentService.setAutopilot(5, true)).resolves.toEqual({
+        success: true,
+        enabled: true,
+      });
+
+      expect(db.setSessionMetadata).toHaveBeenCalledWith(5, 'autopilot', 'true');
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(true);
+      // Of this conversation only
+      expect(TerminalConfirmGate.isAutopilot(6)).toBe(false);
+    });
+
+    it('is taken away again when switched off', async () => {
+      await AgentService.setAutopilot(5, true);
+
+      await expect(AgentService.setAutopilot(5, false)).resolves.toEqual({
+        success: true,
+        enabled: false,
+      });
+
+      expect(db.deleteSessionMetadata).toHaveBeenCalledWith(5, 'autopilot');
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+
+    it('is not switched on when it could not be saved', async () => {
+      db.setSessionMetadata.mockRejectedValue(new Error('database is locked'));
+
+      await expect(AgentService.setAutopilot(5, true)).rejects.toThrow(
+        'database is locked',
+      );
+
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+
+    it('is known to a run from its start: what was saved for the conversation', async () => {
+      db.getSessionMetadata.mockResolvedValue([{ value: 'true' }]);
+      await runUntilTheModel({});
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(true);
+
+      // Switched off since (in another window, or before Studio restarted)
+      db.getSessionMetadata.mockResolvedValue([]);
+      await runUntilTheModel({});
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+
+    it('is off for a run when what was saved cannot be read', async () => {
+      await AgentService.setAutopilot(5, true);
+      db.getSessionMetadata.mockRejectedValue(new Error('database is locked'));
+
+      await runUntilTheModel({});
+
+      expect(TerminalConfirmGate.isAutopilot(5)).toBe(false);
+    });
+  });
+
+  describe('The project of a conversation of the AI workspace', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+      getConversationScope: jest.Mock;
+    };
+    const projects = ProjectsService as unknown as {
+      getSelectedProject: jest.Mock;
+      loadProjects: jest.Mock;
+    };
+    const shop = { id: '1', name: 'shop', path: '/projects/shop' };
+    const lake = {
+      id: '2',
+      name: 'lake',
+      path: '/projects/lake',
+      connectionId: 'warehouse',
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      projects.loadProjects.mockResolvedValue([shop, lake]);
+      projects.getSelectedProject.mockResolvedValue(shop);
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('is the project the conversation was started in', async () => {
+      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 2 });
+
+      await expect(AgentService.resolveConversationProject(5)).resolves.toBe(
+        lake,
+      );
+      expect(db.getConversationScope).toHaveBeenCalledWith(5);
+    });
+
+    it('is none for a conversation without a project, or whose project is gone', async () => {
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: null,
+      });
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+      expect(projects.loadProjects).not.toHaveBeenCalled();
+
+      db.getConversationScope.mockResolvedValue(null);
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+
+      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 42 });
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+    });
+
+    it('is none when it cannot be looked up', async () => {
+      db.getConversationScope.mockRejectedValue(new Error('database is locked'));
+
+      await expect(
+        AgentService.resolveConversationProject(5),
+      ).resolves.toBeUndefined();
+    });
+
+    it('is what a run of the AI workspace works on, whatever is selected in Studio', async () => {
+      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 2 });
+
+      await runUntilTheModel({ scope: 'studio' });
+
+      expect(db.getConversationScope).toHaveBeenCalledWith(5);
+      // The selected project is not asked for: the conversation has its own
+      expect(projects.getSelectedProject).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the project selected in Studio for a conversation without one', async () => {
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: null,
+      });
+
+      await runUntilTheModel({ scope: 'studio' });
+
+      expect(projects.getSelectedProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not looked at for the chats of the IDE', async () => {
+      await runUntilTheModel({ scope: 'sql', connectionId: 'warehouse' });
+      await runUntilTheModel({ scope: 'project' });
+      await runUntilTheModel({});
+
+      expect(db.getConversationScope).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('The model a conversation picked', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      (ProjectsService.getSelectedProject as jest.Mock).mockResolvedValue(
+        undefined,
+      );
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('is what the run asks for: the saved provider, its model and the effort', async () => {
+      await runUntilTheModel({
+        requestedModel: 'claude-opus-5-5',
+        providerId: 9,
+        effort: 'high',
+      });
+
+      expect(getVercelModel).toHaveBeenCalledWith('claude-opus-5-5', {
+        providerId: 9,
+        effort: 'high',
+      });
+    });
+
+    it('is the active provider as it was set up when nothing was picked', async () => {
+      await runUntilTheModel({});
+
+      expect(getVercelModel).toHaveBeenCalledWith(undefined, {
+        providerId: undefined,
+        effort: undefined,
+      });
     });
   });
 });

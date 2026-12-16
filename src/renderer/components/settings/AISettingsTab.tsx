@@ -11,15 +11,10 @@ import {
   IconButton,
 } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import EditIcon from '@mui/icons-material/Edit';
 import ArticleIcon from '@mui/icons-material/Article';
-import SearchIcon from '@mui/icons-material/Search';
-import TerminalIcon from '@mui/icons-material/Terminal';
 import LanguageIcon from '@mui/icons-material/Language';
 import PsychologyIcon from '@mui/icons-material/Psychology';
 import PatchIcon from '@mui/icons-material/MergeType';
-import CreateIcon from '@mui/icons-material/NoteAdd';
 import StorageIcon from '@mui/icons-material/Storage';
 import ChatBubbleOutline from '@mui/icons-material/ChatBubbleOutline';
 import Tune from '@mui/icons-material/Tune';
@@ -31,6 +26,7 @@ import {
   useSaveAISettings,
   useGetAISettingsFilePath,
 } from '../../controllers/aiSettings.controller';
+import { useListAgentTools } from '../../controllers/agent.controller';
 import type { AISettingsConfig } from '../../../types/backend';
 import { SettingsRow, SettingsSection, SettingsStack } from './SettingsLayout';
 
@@ -45,74 +41,19 @@ interface ToolItem {
 }
 
 // ─── Tools ────────────────────────────────────────────────────────────────────
-// Available = implemented in dbt.tools.ts + filesystem.tools.ts (Phases 4-5 ✅)
+// Available = what Studio and the extensions registered (asked from the
+//             main process, so a new toolset shows without a change here)
 // Planned   = roadmap from Plan 28 (MCP, Skills, database, cloud)
 
-const TOOLS: ToolItem[] = [
-  // ── dbt tools (src/main/services/ai/tools/dbt.tools.ts) ───────────────────
-  {
-    id: 'readDbtModel',
-    label: 'readDbtModel',
-    description:
-      'Read a dbt model, macro, schema.yml, or config file from the project',
-    icon: <ArticleIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'writeDbtModel',
-    label: 'writeDbtModel',
-    description:
-      'Write or update a dbt model SQL or YAML file (confirms before overwriting)',
-    icon: <EditIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'runDbtCommand',
-    label: 'runDbtCommand',
-    description:
-      'Execute dbt CLI commands: run, test, compile, docs, debug, deps, source',
-    icon: <TerminalIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'listDbtModels',
-    label: 'listDbtModels',
-    description:
-      'List all dbt model .sql files in the project, with optional name filter',
-    icon: <SearchIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'getDbtLogs',
-    label: 'getDbtLogs',
-    description:
-      'Read recent dbt run logs to diagnose errors and understand command output',
-    icon: <ArticleIcon sx={{ fontSize: 16 }} />,
-  },
+// A tool that only reads, and one that changes something.
+const toolIcon = (readOnly: boolean): React.ReactNode =>
+  readOnly ? (
+    <ArticleIcon sx={{ fontSize: 16 }} />
+  ) : (
+    <BuildOutlined sx={{ fontSize: 16 }} />
+  );
 
-  // ── Filesystem tools (src/main/services/ai/tools/filesystem.tools.ts) ──────
-  {
-    id: 'listDirectory',
-    label: 'listDirectory',
-    description:
-      'List files and directories in the project (recursive optional)',
-    icon: <FolderOpenIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'readFile',
-    label: 'readFile',
-    description: 'Read the contents of any text file within the project',
-    icon: <ArticleIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'writeFile',
-    label: 'writeFile',
-    description: 'Write content to any text file — creates or overwrites',
-    icon: <CreateIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'pathExists',
-    label: 'pathExists',
-    description: 'Check if a file or directory exists at a given path',
-    icon: <SearchIcon sx={{ fontSize: 16 }} />,
-  },
-
+const PLANNED_TOOLS: ToolItem[] = [
   // ── Planned — MCP Servers (Plan 28a, Wk 5-6) ──────────────────────────────
   {
     id: 'mcp_rosetta',
@@ -171,64 +112,6 @@ const TOOLS: ToolItem[] = [
     icon: <PatchIcon sx={{ fontSize: 16 }} />,
     planned: true,
   },
-  // ── Notebooks ─────────────────────────────────────────────────────────────
-  {
-    id: 'notebooks_get_state',
-    label: 'notebooks_get_state',
-    description:
-      'List the cells in the open notebook with their type, status and output',
-    icon: <SearchIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_cell_read',
-    label: 'notebooks_cell_read',
-    description: 'Read the source of a Python, SQL or Markdown cell',
-    icon: <ArticleIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_cell_add',
-    label: 'notebooks_cell_add',
-    description: 'Add a Python, SQL or Markdown cell to the notebook',
-    icon: <CreateIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_cell_update',
-    label: 'notebooks_cell_update',
-    description: "Change a cell's source, type or SQL result variable",
-    icon: <EditIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_cell_run',
-    label: 'notebooks_cell_run',
-    description:
-      'Run a cell. Python, shell commands and SQL that changes data ask first',
-    icon: <TerminalIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_cell_result',
-    label: 'notebooks_cell_result',
-    description: "Read a cell's status and outputs",
-    icon: <StorageIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_variables',
-    label: 'notebooks_variables',
-    description: 'Inspect DataFrames and other variables in the Python kernel',
-    icon: <PsychologyIcon sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_packages_list',
-    label: 'notebooks_packages_list',
-    description: "List the packages in a Python notebook's environment",
-    icon: <BuildOutlined sx={{ fontSize: 16 }} />,
-  },
-  {
-    id: 'notebooks_packages_install',
-    label: 'notebooks_packages_install',
-    description:
-      "pip install packages into a Python notebook's environment (always asks first)",
-    icon: <BuildOutlined sx={{ fontSize: 16 }} />,
-  },
 ];
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -237,6 +120,17 @@ export const AISettingsTab: React.FC = () => {
   const { data: saved, isLoading } = useGetAISettings();
   const { mutate: save } = useSaveAISettings();
   const { data: filePath } = useGetAISettingsFilePath();
+  const { data: toolList } = useListAgentTools();
+  const availableTools = React.useMemo<ToolItem[]>(
+    () =>
+      (toolList?.tools ?? []).map((tool) => ({
+        id: tool.name,
+        label: tool.name,
+        description: tool.description,
+        icon: toolIcon(tool.readOnly),
+      })),
+    [toolList],
+  );
 
   // Derive local state from saved config (falls back to defaults while loading)
   const cfg = saved;
@@ -272,7 +166,8 @@ export const AISettingsTab: React.FC = () => {
 
   const toggleTool = (id: string) => {
     if (!cfg) return;
-    update({ tools: { ...cfg.tools, [id]: !cfg.tools[id] } });
+    // A tool is on unless it is saved as `false`.
+    update({ tools: { ...cfg.tools, [id]: cfg.tools[id] === false } });
   };
 
   if (isLoading || !cfg) {
@@ -363,11 +258,11 @@ export const AISettingsTab: React.FC = () => {
         icon={<Tune />}
         description="Tools available to the AI agent. Implemented tools are active now; planned tools are on the roadmap."
       >
-        {TOOLS.filter((t) => !t.planned).map(toolRow)}
+        {availableTools.map(toolRow)}
       </SettingsSection>
 
       <SettingsSection title="Planned tools" icon={<ScheduleOutlined />}>
-        {TOOLS.filter((t) => t.planned).map(toolRow)}
+        {PLANNED_TOOLS.map(toolRow)}
       </SettingsSection>
 
       <SettingsSection title="Configuration" icon={<SettingsOutlined />}>
