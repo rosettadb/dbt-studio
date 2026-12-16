@@ -32,7 +32,7 @@ import { toast } from 'react-toastify';
 import 'reactflow/dist/style.css';
 import { Box, Tooltip, useTheme } from '@mui/material';
 import { RestartAlt } from '@mui/icons-material';
-import type { ErGraph, ErTable } from './buildErGraph';
+import type { ErGraph, ErRelationship, ErTable } from './buildErGraph';
 import {
   ER_HEADER_HEIGHT,
   ER_NODE_WIDTH,
@@ -95,47 +95,181 @@ const exportFileName = (name: string) =>
 const tableHeight = (table: ErTable) =>
   ER_HEADER_HEIGHT + table.columns.length * ER_ROW_HEIGHT + 2;
 
-/**
- * Tables with lines are laid out left to right by dagre, the tables they
- * point at on the left. Tables without lines go in a grid underneath, so a
- * schema with no relationships is not one very tall column.
- */
-const layoutTables = (graph: ErGraph): Node<ErTable>[] => {
+// A group of linked tables whose dagre picture is more than this many times
+// taller than wide has its columns folded.
+const FOLD_WHEN_TALLER_THAN = 2;
+// Folded groups, and the groups placed in rows, aim for this width to height,
+// about the shape of a screen.
+const TARGET_WIDTH_TO_HEIGHT = 1.6;
+
+type LinkedGroup = { tables: ErTable[]; relationships: ErRelationship[] };
+type GroupLayout = {
+  width: number;
+  height: number;
+  positions: Map<string, XYPosition>;
+};
+
+/** Tables joined by lines, directly or through other tables, are one group. */
+const linkedTableGroups = (graph: ErGraph): LinkedGroup[] => {
+  const parentOf = new Map<string, string>();
+  const groupRoot = (id: string): string => {
+    const parent = parentOf.get(id) ?? id;
+    if (parent === id) return id;
+    const root = groupRoot(parent);
+    parentOf.set(id, root);
+    return root;
+  };
+  graph.relationships.forEach((r) => {
+    const childRoot = groupRoot(r.childTableId);
+    const parentRoot = groupRoot(r.parentTableId);
+    if (childRoot !== parentRoot) parentOf.set(childRoot, parentRoot);
+  });
+
+  const groups = new Map<string, LinkedGroup>();
+  const groupOf = (id: string) => {
+    const root = groupRoot(id);
+    let group = groups.get(root);
+    if (!group) {
+      group = { tables: [], relationships: [] };
+      groups.set(root, group);
+    }
+    return group;
+  };
   const linkedIds = new Set<string>();
   graph.relationships.forEach((r) => {
     linkedIds.add(r.parentTableId);
     linkedIds.add(r.childTableId);
+    groupOf(r.childTableId).relationships.push(r);
   });
-  const linked = graph.tables.filter((t) => linkedIds.has(t.id));
-  const unlinked = graph.tables.filter((t) => !linkedIds.has(t.id));
+  graph.tables
+    .filter((table) => linkedIds.has(table.id))
+    .forEach((table) => groupOf(table.id).tables.push(table));
+  return [...groups.values()];
+};
 
-  const positions = new Map<string, { x: number; y: number }>();
-  let bottom = 0;
+/**
+ * dagre lays a group out left to right, the tables pointed at on the left.
+ * When many tables point at a few, dagre's columns get very long and the
+ * group is a tall strip; then each long column is folded into several side
+ * by side, in dagre's order, so the group is about screen-shaped.
+ */
+const layoutLinkedGroup = (group: LinkedGroup): GroupLayout => {
+  const dagreGraph = new dagre.graphlib.Graph();
+  dagreGraph.setDefaultEdgeLabel(() => ({}));
+  dagreGraph.setGraph({ rankdir: 'LR', nodesep: GAP, ranksep: GAP * 2 });
+  group.tables.forEach((table) =>
+    dagreGraph.setNode(table.id, {
+      width: ER_NODE_WIDTH,
+      height: tableHeight(table),
+    }),
+  );
+  group.relationships.forEach((r) =>
+    dagreGraph.setEdge(r.parentTableId, r.childTableId),
+  );
+  dagre.layout(dagreGraph);
 
-  if (linked.length > 0) {
-    const dagreGraph = new dagre.graphlib.Graph();
-    dagreGraph.setDefaultEdgeLabel(() => ({}));
-    dagreGraph.setGraph({ rankdir: 'LR', nodesep: GAP, ranksep: GAP * 2 });
-    linked.forEach((table) =>
-      dagreGraph.setNode(table.id, {
-        width: ER_NODE_WIDTH,
-        height: tableHeight(table),
-      }),
-    );
-    graph.relationships.forEach((r) =>
-      dagreGraph.setEdge(r.parentTableId, r.childTableId),
-    );
-    dagre.layout(dagreGraph);
-
-    linked.forEach((table) => {
+  const positions = new Map<string, XYPosition>();
+  const { width = 0, height = 0 } = dagreGraph.graph();
+  if (height <= width * FOLD_WHEN_TALLER_THAN) {
+    group.tables.forEach((table) => {
       const { x, y } = dagreGraph.node(table.id);
-      const height = tableHeight(table);
-      positions.set(table.id, { x: x - ER_NODE_WIDTH / 2, y: y - height / 2 });
-      bottom = Math.max(bottom, y + height / 2);
+      positions.set(table.id, {
+        x: x - ER_NODE_WIDTH / 2,
+        y: y - tableHeight(table) / 2,
+      });
     });
-    bottom += GAP * 2;
+    return { width, height, positions };
   }
 
+  // dagre's columns left to right, each one's tables top to bottom. Every
+  // table of a column has the same middle, as they are all as wide.
+  const columnsByMiddle = new Map<number, ErTable[]>();
+  group.tables.forEach((table) => {
+    const middle = Math.round(dagreGraph.node(table.id).x);
+    const column = columnsByMiddle.get(middle) ?? [];
+    column.push(table);
+    columnsByMiddle.set(middle, column);
+  });
+  const columns = [...columnsByMiddle.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, column]) =>
+      column.sort(
+        (a, b) => dagreGraph.node(a.id).y - dagreGraph.node(b.id).y,
+      ),
+    );
+
+  // With every table stacked in one column, folding it at this height gives
+  // about the target shape.
+  const stackedHeight = group.tables.reduce(
+    (sum, table) => sum + tableHeight(table) + GAP,
+    0,
+  );
+  const foldHeight = Math.max(
+    ...group.tables.map(tableHeight),
+    Math.sqrt(
+      (stackedHeight * (ER_NODE_WIDTH + GAP)) / TARGET_WIDTH_TO_HEIGHT,
+    ),
+  );
+
+  let left = 0;
+  let groupHeight = 0;
+  columns.forEach((column) => {
+    let top = 0;
+    column.forEach((table) => {
+      if (top > 0 && top + tableHeight(table) > foldHeight) {
+        left += ER_NODE_WIDTH + GAP;
+        top = 0;
+      }
+      positions.set(table.id, { x: left, y: top });
+      groupHeight = Math.max(groupHeight, top + tableHeight(table));
+      top += tableHeight(table) + GAP;
+    });
+    left += ER_NODE_WIDTH + GAP * 2;
+  });
+  return { width: left - GAP * 2, height: groupHeight, positions };
+};
+
+/**
+ * Each group of linked tables is laid out on its own, and the groups are
+ * placed in rows like words on a page, the biggest first. Tables without
+ * lines go in a grid underneath, so a schema with no relationships is not
+ * one very tall column.
+ */
+const layoutTables = (graph: ErGraph): Node<ErTable>[] => {
+  const positions = new Map<string, XYPosition>();
+  let bottom = 0;
+
+  const groupLayouts = linkedTableGroups(graph)
+    .map(layoutLinkedGroup)
+    .sort((a, b) => b.width * b.height - a.width * a.height);
+  if (groupLayouts.length > 0) {
+    const area = groupLayouts.reduce(
+      (sum, group) => sum + (group.width + GAP * 2) * (group.height + GAP * 2),
+      0,
+    );
+    const rowWidth = Math.max(
+      ...groupLayouts.map((group) => group.width),
+      Math.sqrt(area * TARGET_WIDTH_TO_HEIGHT),
+    );
+    let left = 0;
+    let rowTop = 0;
+    let rowHeight = 0;
+    groupLayouts.forEach((group) => {
+      if (left > 0 && left + group.width > rowWidth) {
+        rowTop += rowHeight + GAP * 2;
+        left = 0;
+        rowHeight = 0;
+      }
+      group.positions.forEach((position, id) =>
+        positions.set(id, { x: position.x + left, y: position.y + rowTop }),
+      );
+      left += group.width + GAP * 2;
+      rowHeight = Math.max(rowHeight, group.height);
+    });
+    bottom = rowTop + rowHeight + GAP * 2;
+  }
+
+  const unlinked = graph.tables.filter((table) => !positions.has(table.id));
   const perRow = Math.max(1, Math.ceil(Math.sqrt(unlinked.length)));
   let rowTop = bottom;
   for (let start = 0; start < unlinked.length; start += perRow) {
