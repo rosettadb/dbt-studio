@@ -41,25 +41,30 @@ const config = {
 describe('Postgres foreign keys', () => {
   const pgAnswers = (foreignKeys: () => unknown) =>
     answerBy([
-      [
-        'information_schema.schemata',
-        () => ({ rows: [{ schema_name: 'shop' }] }),
-      ],
-      ['pg_constraint', foreignKeys],
+      ["contype = 'f'", foreignKeys],
+      ["contype = 'p'", () => ({ rows: [] })],
       [
         'information_schema.tables',
         () => ({
-          rows: [{ table_name: 'customers' }, { table_name: 'orders' }],
+          rows: ['customers', 'orders'].map((name) => ({
+            table_schema: 'shop',
+            table_name: name,
+            table_type: 'BASE TABLE',
+          })),
         }),
       ],
-      ['information_schema.views', () => ({ rows: [] })],
       [
         'information_schema.columns',
-        (params) => ({
-          rows:
-            params?.[1] === 'orders'
-              ? [{ column_name: 'id' }, { column_name: 'customer_id' }]
-              : [{ column_name: 'id' }],
+        () => ({
+          rows: [
+            ['customers', 'id'],
+            ['orders', 'id'],
+            ['orders', 'customer_id'],
+          ].map(([table, column]) => ({
+            table_schema: 'shop',
+            table_name: table,
+            column_name: column,
+          })),
         }),
       ],
     ]);

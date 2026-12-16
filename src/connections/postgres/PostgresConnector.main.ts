@@ -4,6 +4,7 @@ import type { QueryContext, TestResult } from '../core/Connection.main';
 import type { AgentHintContext } from '../core/agentHints.main';
 import {
   postgresDescriptor,
+  resolvePgSslMode,
   type PostgresConnection,
   type PostgresDBTConnection,
 } from './postgres.shared';
@@ -50,6 +51,8 @@ export class PostgresConnector extends ConnectionDbt<
       password: conn.password,
       port: conn.port,
       ssl: conn.ssl,
+      sslMode: conn.sslMode,
+      sslRootCert: conn.sslRootCert,
       sslRejectUnauthorized: conn.sslRejectUnauthorized,
     });
     try {
@@ -100,6 +103,7 @@ export class PostgresConnector extends ConnectionDbt<
   async toProfileOutput(
     conn: PostgresConnection,
   ): Promise<Record<string, unknown>> {
+    const sslMode = resolvePgSslMode(conn);
     return {
       type: 'postgres',
       host: this.profileRef(conn, 'host'),
@@ -109,7 +113,9 @@ export class PostgresConnector extends ConnectionDbt<
       dbname: this.profileRef(conn, 'dbname'),
       schema: this.profileRef(conn, 'schema'),
       threads: 4,
-      ...(conn.ssl && { sslmode: 'require' }),
+      ...(sslMode !== 'disable' && { sslmode: sslMode }),
+      ...(sslMode !== 'require' &&
+        conn.sslRootCert && { sslrootcert: conn.sslRootCert }),
     };
   }
 

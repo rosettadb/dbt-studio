@@ -8,16 +8,23 @@ import {
   TextField,
   useTheme,
   CircularProgress,
+  MenuItem,
   FormControlLabel,
   Checkbox,
 } from '@mui/material';
-import { Visibility, VisibilityOff } from '@mui/icons-material';
+import { FolderOpen, Visibility, VisibilityOff } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import { ConnectionModel, PostgresConnection } from '../../types/backend';
+import {
+  PG_SSL_MODES,
+  resolvePgSslMode,
+  type PgSslMode,
+} from './postgres.shared';
 import connectionIcons from '../../../assets/connectionIcons';
 import {
   useConfigureConnection,
   useTestConnection,
+  useFilePicker,
   useUpdateConnection,
   useGetConnections,
 } from '../../renderer/controllers';
@@ -72,7 +79,12 @@ export const Postgres: React.FC<Props> = ({
     username: '',
     password: '',
     ssl: existingConnection?.ssl ?? duplicateConnection?.ssl ?? false,
+    sslMode: resolvePgSslMode(existingConnection ?? duplicateConnection ?? {}),
+    sslRootCert:
+      existingConnection?.sslRootCert ?? duplicateConnection?.sslRootCert,
   });
+  const sslMode = resolvePgSslMode(formState);
+  const { mutate: getFiles } = useFilePicker();
 
   const [showPassword, setShowPassword] = React.useState(false);
   const [connectionStatus, setConnectionStatus] = React.useState<
@@ -231,6 +243,33 @@ export const Postgres: React.FC<Props> = ({
     });
   };
 
+  const handleSslModeChange = (mode: PgSslMode) => {
+    setFormState((prev) => ({
+      ...prev,
+      sslMode: mode,
+      ssl: mode !== 'disable',
+      sslRejectUnauthorized: undefined,
+    }));
+    setConnectionStatus('idle');
+  };
+
+  const handleRootCertBrowse = () => {
+    getFiles(
+      { properties: ['openFile'] },
+      {
+        onSuccess: (filePaths) => {
+          if (filePaths?.[0]) {
+            setFormState((prev) => ({ ...prev, sslRootCert: filePaths[0] }));
+            setConnectionStatus('idle');
+          }
+        },
+        onError: () => {
+          toast.error('Failed to select certificate file');
+        },
+      },
+    );
+  };
+
   const handleTest = () => {
     setConnectionStatus('idle');
     testConnection(formState);
@@ -375,12 +414,57 @@ export const Postgres: React.FC<Props> = ({
           control={
             <Checkbox
               name="ssl"
-              checked={formState.ssl || false}
-              onChange={handleChange}
+              checked={sslMode !== 'disable'}
+              onChange={(e) =>
+                handleSslModeChange(e.target.checked ? 'require' : 'disable')
+              }
             />
           }
           label="Enable SSL/TLS (Recommended for production)"
         />
+
+        {sslMode !== 'disable' && (
+          <TextField
+            select
+            label="SSL mode"
+            name="sslMode"
+            value={sslMode}
+            onChange={(e) => handleSslModeChange(e.target.value as PgSslMode)}
+            fullWidth
+          >
+            {PG_SSL_MODES.map((mode) => (
+              <MenuItem key={mode} value={mode}>
+                {mode}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
+
+        {sslMode !== 'disable' && sslMode !== 'require' && (
+          <TextField
+            label="Root certificate"
+            name="sslRootCert"
+            value={formState.sslRootCert || ''}
+            onChange={handleChange}
+            fullWidth
+            placeholder="/path/to/root.crt"
+            slotProps={{
+              input: {
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      onClick={handleRootCertBrowse}
+                      edge="end"
+                      title="Browse for certificate file"
+                    >
+                      <FolderOpen />
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              },
+            }}
+          />
+        )}
 
         <Box
           sx={{

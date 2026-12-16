@@ -1,6 +1,8 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop, consistent-return */
 import { Client } from 'pg';
 import { Column, ForeignKey, Table } from '../../types/backend';
+import { buildPgSsl } from './postgres.ssl.main';
+import type { PgSslMode } from './postgres.shared';
 
 export default class PGSchemaExtractor {
   private client: Client;
@@ -12,6 +14,8 @@ export default class PGSchemaExtractor {
     password: string;
     port: number;
     ssl?: boolean;
+    sslMode?: PgSslMode;
+    sslRootCert?: string;
     sslRejectUnauthorized?: boolean;
   }) {
     const clientConfig: any = {
@@ -22,26 +26,8 @@ export default class PGSchemaExtractor {
       port: config.port,
     };
 
-    if (config.ssl) {
-      // Default to secure (true) if not specified, unless strictly documented otherwise.
-      // However, to maintain some compatibility or valid default behavior:
-      // The prompt asked: "rejectUnauthorized is set from config.sslRejectUnauthorized (default true when not provided)"
-      const rejectUnauthorized =
-        config.sslRejectUnauthorized !== undefined
-          ? config.sslRejectUnauthorized
-          : true;
-
-      clientConfig.ssl = {
-        rejectUnauthorized,
-      };
-
-      if (!rejectUnauthorized) {
-        // eslint-disable-next-line no-console
-        console.warn(
-          'Postgres connection: SSL certificate verification is disabled (rejectUnauthorized: false). This is insecure.',
-        );
-      }
-    }
+    const ssl = buildPgSsl(config);
+    if (ssl) clientConfig.ssl = ssl;
 
     this.client = new Client(clientConfig);
   }
@@ -54,40 +40,50 @@ export default class PGSchemaExtractor {
     await this.client.end();
   }
 
-  private async getSchemas(): Promise<string[]> {
+  private async getRelations(): Promise<
+    { schema: string; name: string; type: 'TABLE' | 'VIEW' }[]
+  > {
     const res = await this.client.query(`
-      SELECT schema_name
-      FROM information_schema.schemata
-      WHERE schema_name NOT IN ('pg_catalog', 'information_schema');
+      SELECT table_schema, table_name, table_type
+      FROM information_schema.tables
+      WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+        AND table_type IN ('BASE TABLE', 'VIEW')
+      ORDER BY table_schema, table_type, table_name;
     `);
-    return res.rows.map((row) => row.schema_name);
+    return res.rows.map((row) => ({
+      schema: row.table_schema,
+      name: row.table_name,
+      type: row.table_type === 'VIEW' ? 'VIEW' : 'TABLE',
+    }));
   }
 
-  private async getTables(schema: string): Promise<string[]> {
-    const res = await this.client.query(
-      `SELECT table_name FROM information_schema.tables
-       WHERE table_schema = $1 AND table_type = 'BASE TABLE';`,
-      [schema],
+  private async getPrimaryKeyColumns(): Promise<Set<string>> {
+    const res = await this.client.query(`
+      SELECT ns.nspname AS schema, cl.relname AS table_name,
+        att.attname AS column_name
+      FROM pg_constraint con
+      JOIN pg_class cl ON cl.oid = con.conrelid
+      JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+      CROSS JOIN LATERAL unnest(con.conkey) AS k(col)
+      JOIN pg_attribute att
+        ON att.attrelid = con.conrelid AND att.attnum = k.col
+      WHERE con.contype = 'p'
+        AND ns.nspname NOT IN ('pg_catalog', 'information_schema');
+    `);
+    return new Set(
+      res.rows.map(
+        (row) => `${row.schema}\0${row.table_name}\0${row.column_name}`,
+      ),
     );
-    return res.rows.map((row) => row.table_name);
   }
 
-  private async getViews(schema: string): Promise<string[]> {
-    const res = await this.client.query(
-      `SELECT table_name FROM information_schema.views
-       WHERE table_schema = $1;`,
-      [schema],
-    );
-    return res.rows.map((row) => row.table_name);
-  }
-
-  private async getDetailedColumns(
-    schema: string,
-    table: string,
-  ): Promise<Column[]> {
-    const res = await this.client.query(
-      `
+  private async getColumns(
+    primaryKeys: Set<string>,
+  ): Promise<Map<string, Column[]>> {
+    const res = await this.client.query(`
       SELECT
+        c.table_schema,
+        c.table_name,
         c.column_name,
         c.data_type,
         c.ordinal_position,
@@ -95,44 +91,34 @@ export default class PGSchemaExtractor {
         c.character_maximum_length,
         c.numeric_precision,
         c.numeric_scale,
-        c.column_default,
-        EXISTS (
-          SELECT 1
-          FROM information_schema.table_constraints tc
-          JOIN information_schema.key_column_usage kcu
-            ON tc.constraint_schema = kcu.constraint_schema
-            AND tc.constraint_name = kcu.constraint_name
-            AND tc.table_schema = kcu.table_schema
-            AND tc.table_name = kcu.table_name
-          WHERE tc.constraint_type = 'PRIMARY KEY'
-            AND tc.table_schema = c.table_schema
-            AND tc.table_name = c.table_name
-            AND kcu.column_name = c.column_name
-        ) AS is_primary
+        c.column_default
       FROM information_schema.columns c
-      WHERE c.table_schema = $1 AND c.table_name = $2
-      ORDER BY c.ordinal_position;
-      `,
-      [schema, table],
-    );
+      WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema')
+      ORDER BY c.table_schema, c.table_name, c.ordinal_position;
+    `);
 
-    return res.rows.map((row, index) => {
-      const autoincrement = row.column_default?.includes('nextval') || false;
-      return {
+    const byTable = new Map<string, Column[]>();
+    for (const row of res.rows) {
+      const tableKey = `${row.table_schema}\0${row.table_name}\0`;
+      const columns = byTable.get(tableKey) ?? [];
+      const isPrimary = primaryKeys.has(tableKey + row.column_name);
+      columns.push({
         name: row.column_name,
         typeName: row.data_type,
         ordinalPosition: row.ordinal_position,
-        primaryKeySequenceId: row.is_primary ? index + 1 : 0,
+        primaryKeySequenceId: isPrimary ? columns.length + 1 : 0,
         columnDisplaySize:
           row.character_maximum_length || row.numeric_precision || 0,
         scale: row.numeric_scale || 0,
         precision: row.numeric_precision || 0,
         columnProperties: [],
-        autoincrement,
-        primaryKey: row.is_primary,
+        autoincrement: row.column_default?.includes('nextval') || false,
+        primaryKey: isPrimary,
         nullable: row.is_nullable === 'YES',
-      };
-    });
+      });
+      byTable.set(tableKey, columns);
+    }
+    return byTable;
   }
 
   /**
@@ -195,38 +181,28 @@ export default class PGSchemaExtractor {
   }
 
   async extractSchema(): Promise<{ tables: Table[] }> {
-    const schemas = await this.getSchemas();
+    const relations = await this.getRelations();
+    const primaryKeys = await this.getPrimaryKeyColumns();
+    const columnsByTable = await this.getColumns(primaryKeys);
     const foreignKeys = await this.getForeignKeys();
-    const allTables: Table[] = [];
 
-    for (const schema of schemas) {
-      const tables = await this.getTables(schema);
-      for (const table of tables) {
-        const columns = await this.getDetailedColumns(schema, table);
-        allTables.push({
-          name: table,
-          type: 'TABLE',
-          schema,
-          columns: columns.map((column) => ({
-            ...column,
-            foreignKeys:
-              foreignKeys.get(`${schema}\0${table}\0${column.name}`) ?? [],
-          })),
-        });
-      }
+    const tables = relations.map(({ schema, name, type }): Table => {
+      const columns = columnsByTable.get(`${schema}\0${name}\0`) ?? [];
+      return {
+        name,
+        type,
+        schema,
+        columns:
+          type === 'TABLE'
+            ? columns.map((column) => ({
+                ...column,
+                foreignKeys:
+                  foreignKeys.get(`${schema}\0${name}\0${column.name}`) ?? [],
+              }))
+            : columns,
+      };
+    });
 
-      const views = await this.getViews(schema);
-      for (const view of views) {
-        const columns = await this.getDetailedColumns(schema, view);
-        allTables.push({
-          name: view,
-          type: 'VIEW',
-          schema,
-          columns,
-        });
-      }
-    }
-
-    return { tables: allTables };
+    return { tables };
   }
 }
