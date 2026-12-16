@@ -193,9 +193,7 @@ const layoutLinkedGroup = (group: LinkedGroup): GroupLayout => {
   const columns = [...columnsByMiddle.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, column]) =>
-      column.sort(
-        (a, b) => dagreGraph.node(a.id).y - dagreGraph.node(b.id).y,
-      ),
+      column.sort((a, b) => dagreGraph.node(a.id).y - dagreGraph.node(b.id).y),
     );
 
   // With every table stacked in one column, folding it at this height gives
@@ -206,9 +204,7 @@ const layoutLinkedGroup = (group: LinkedGroup): GroupLayout => {
   );
   const foldHeight = Math.max(
     ...group.tables.map(tableHeight),
-    Math.sqrt(
-      (stackedHeight * (ER_NODE_WIDTH + GAP)) / TARGET_WIDTH_TO_HEIGHT,
-    ),
+    Math.sqrt((stackedHeight * (ER_NODE_WIDTH + GAP)) / TARGET_WIDTH_TO_HEIGHT),
   );
 
   let left = 0;
