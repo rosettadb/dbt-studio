@@ -83,6 +83,19 @@ describe('buildPgSsl', () => {
     expect(ssl?.ca).toBe('CERT');
     expect(ssl?.checkServerIdentity?.('other.host', {} as any)).toBeUndefined();
   });
+
+  it('returns a query error when the root certificate cannot be read', async () => {
+    const result = await executePostgresQuery(
+      {
+        ...base,
+        sslMode: 'verify-full',
+        sslRootCert: path.join(os.tmpdir(), 'missing-pg-ca.pem'),
+      },
+      'select 1',
+    );
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/ENOENT/);
+  });
 });
 
 describe('dbt profile carries the SSL mode', () => {

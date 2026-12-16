@@ -40,8 +40,12 @@ export const executePostgresQuery = async (
     connectionTimeoutMillis: 5000,
   };
 
-  const ssl = buildPgSsl(config);
-  if (ssl) clientConfig.ssl = ssl;
+  try {
+    const ssl = buildPgSsl(config);
+    if (ssl) clientConfig.ssl = ssl;
+  } catch (err: any) {
+    return { success: false, error: err?.message };
+  }
 
   const client = new pg.Client(clientConfig);
 
