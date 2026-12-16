@@ -43,7 +43,21 @@ interface OutputPanelProps {
   notebookId: string;
   cellId: string;
   sql: string; // Original SQL query for pagination
+  /**
+   * For a narrow place (the side panel of the AI workspace): the buttons of
+   * the toolbar are their icons.
+   */
+  compact?: boolean;
 }
+
+// A toolbar button that is its icon only.
+const compactButtonSx = {
+  height: 28,
+  minWidth: 0,
+  px: 0.75,
+  '& .MuiButton-startIcon': { mx: 0 },
+  '& .MuiButton-endIcon': { ml: 0, mr: -0.5 },
+} as const;
 
 export const OutputPanel: React.FC<OutputPanelProps> = ({
   output,
@@ -51,6 +65,7 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
   notebookId,
   cellId,
   sql,
+  compact = false,
 }) => {
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(10);
@@ -675,9 +690,10 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
         startIcon={viewMode === 'table' ? <CsvIcon /> : <BarChartIcon />}
         endIcon={<ArrowDropDownIcon />}
         onClick={handlePreviewMenuOpen}
-        sx={{ height: 28, minWidth: 90 }}
+        aria-label={compact ? 'View as table or chart' : undefined}
+        sx={compact ? compactButtonSx : { height: 28, minWidth: 90 }}
       >
-        {viewMode === 'table' ? 'Table' : 'Chart'}
+        {!compact && (viewMode === 'table' ? 'Table' : 'Chart')}
       </Button>
 
       {/* Preview menu */}
@@ -736,9 +752,10 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({
         endIcon={<ArrowDropDownIcon />}
         onClick={handleExportMenuOpen}
         disabled={!paginatedData || paginatedData.length === 0 || isExporting}
-        sx={{ minWidth: 100, height: 28 }}
+        aria-label={compact ? 'Export' : undefined}
+        sx={compact ? compactButtonSx : { minWidth: 100, height: 28 }}
       >
-        {isExporting ? 'Exporting...' : 'Export'}
+        {!compact && (isExporting ? 'Exporting...' : 'Export')}
       </Button>
 
       {/* Export menu */}

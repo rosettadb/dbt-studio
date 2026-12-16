@@ -368,6 +368,15 @@ export interface PythonNotebookAgentOps {
     result: AgentRunResult;
   };
   'cell-result': { args: { cellId: string }; result: AgentCellResult };
+  /**
+   * The outputs of a cell as the notebook holds them (images, HTML, tables),
+   * not summarized: for a card of the chat that shows them to the user. The
+   * agent's tools read `cell-result`.
+   */
+  'cell-outputs': {
+    args: { cellId: string };
+    result: { outputs: PythonCellOutput[] };
+  };
 }
 
 export type PythonNotebookAgentOp = keyof PythonNotebookAgentOps;

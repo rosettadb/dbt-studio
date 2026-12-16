@@ -23,7 +23,7 @@ const activate = (api: ExtensionMainApi): void => {
 
   registerDbtChartsHandlers(api);
 
-  api.projectAgent.addTools(createChartsToolset(api.log));
+  api.ai.projectAgent.addTools(createChartsToolset(api.log));
 };
 
 // The board server is stopped when the extension stops, which includes

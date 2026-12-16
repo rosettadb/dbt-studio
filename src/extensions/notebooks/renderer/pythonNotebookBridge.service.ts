@@ -1,74 +1,58 @@
 /**
- * Python notebook agent bridge (renderer side)
+ * The Python notebooks that are open in this window, for the AI agent.
  *
- * Answers the Notebooks agent's requests (`agent:python-notebook:request`)
- * with the ops of the open PythonNotebookEditor. One IPC subscription serves
- * every registered notebook, and a request is answered only by the editor of
- * the notebook it names (the chat's notebook, set by main from the agent
- * context). While any Python notebook is open, every request gets a
- * response; with none open, main's timeout says to open the notebook.
+ * The main half of the extension asks for an open notebook over `api.bridge`
+ * (one operation, `pythonNotebook`). A PythonNotebookEditor that is mounted
+ * registers the agent ops of its notebook here; a request for a notebook
+ * that is not open is answered at once with `open: false`, and the main half
+ * then works on the stored notebook.
  */
 
-import type {
-  PythonNotebookAgentHandlers,
-  PythonNotebookAgentRequest,
-  PythonNotebookAgentResponse,
-} from '../../../extensionApi/studio/pythonNotebooksTypes';
-import { ipc } from './ipc';
+import type { ExtensionRendererApi } from '../../../extensionApi/renderer';
+import type { PythonNotebookAgentHandlers } from '../../../extensionApi/studio/pythonNotebooksTypes';
+import {
+  PYTHON_NOTEBOOK_OPERATION,
+  type OpenNotebookAnswer,
+  type PythonNotebookRequest,
+} from '../shared/notebookBridge';
 
-export const OTHER_NOTEBOOK_ERROR =
-  'This chat belongs to another notebook. Open it to continue.';
-
-const registry = new Map<string, PythonNotebookAgentHandlers>();
-let unsubscribe: (() => void) | null = null;
-
-const respond = (response: PythonNotebookAgentResponse) =>
-  ipc.invoke('agent:python-notebook:response', response);
-
-async function handleRequest(request: PythonNotebookAgentRequest) {
-  try {
-    const handlers = registry.get(request.notebookId);
-    if (!handlers) throw new Error(OTHER_NOTEBOOK_ERROR);
-    if (!Object.prototype.hasOwnProperty.call(handlers, request.op)) {
-      throw new Error(`Unknown notebook op: ${String(request.op)}`);
-    }
-    const handler = handlers[request.op] as (args: unknown) => Promise<unknown>;
-    const data = await handler(request.args ?? {});
-    await respond({ requestId: request.requestId, success: true, data });
-  } catch (error) {
-    await respond({
-      requestId: request.requestId,
-      success: false,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-}
+// The agent ops of the mounted editors, by the id of their notebook.
+const openNotebooks = new Map<string, PythonNotebookAgentHandlers>();
 
 /**
  * Answer agent requests for `notebookId` with `handlers` until the returned
- * function is called (FE-03: the subscription lives here, not in components).
+ * function is called (FE-03: the registry lives here, not in components).
  */
 export function registerPythonNotebookBridge(
   notebookId: string,
   handlers: PythonNotebookAgentHandlers,
 ): () => void {
-  registry.set(notebookId, handlers);
-  if (!unsubscribe) {
-    const unsub = ipc.on(
-      'agent:python-notebook:request',
-      (...args: unknown[]) => {
-        handleRequest(args[0] as PythonNotebookAgentRequest).catch(
-          () => undefined,
-        );
-      },
-    );
-    unsubscribe = typeof unsub === 'function' ? unsub : () => undefined;
-  }
+  openNotebooks.set(notebookId, handlers);
   return () => {
-    if (registry.get(notebookId) === handlers) registry.delete(notebookId);
-    if (registry.size === 0 && unsubscribe) {
-      unsubscribe();
-      unsubscribe = null;
+    if (openNotebooks.get(notebookId) === handlers) {
+      openNotebooks.delete(notebookId);
     }
   };
 }
+
+/**
+ * Answers a request of the main half. An error of the editor (a cell that
+ * is running, an unknown cell id) is thrown, and fails the request with its
+ * text.
+ */
+export const answerPythonNotebookRequest = async (
+  request: PythonNotebookRequest,
+): Promise<OpenNotebookAnswer<unknown>> => {
+  const handlers = openNotebooks.get(request?.notebookId);
+  if (!handlers) return { open: false };
+  if (!Object.prototype.hasOwnProperty.call(handlers, request.op)) {
+    throw new Error(`Unknown notebook op: ${String(request.op)}`);
+  }
+  const handler = handlers[request.op] as (args: unknown) => Promise<unknown>;
+  return { open: true, data: await handler(request.args ?? {}) };
+};
+
+/** Called once in `activate`. */
+export const bindPythonNotebookBridge = (api: ExtensionRendererApi): void => {
+  api.bridge.handle(PYTHON_NOTEBOOK_OPERATION, answerPythonNotebookRequest);
+};

@@ -77,11 +77,11 @@
 
   <releases>
     <!-- Auto-updated by npm version via .erb/scripts/sync-version.js — do not edit manually. -->
-    <release version="1.8.2" date="2026-12-14">
+    <release version="2.0.0" date="2026-12-16">
       <description>
         <p>See the full release notes at the link below.</p>
       </description>
-      <url>https://github.com/rosettadb/dbt-studio/releases/tag/1.8.2</url>
+      <url>https://github.com/rosettadb/dbt-studio/releases/tag/2.0.0</url>
     </release>
   </releases>
 

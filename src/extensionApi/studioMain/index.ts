@@ -14,8 +14,10 @@
 export * from './aiSdk';
 export * from './agentBase';
 export * from './agentFileContext';
+export * from './agentQueryRuns';
 export { default as AgentService } from './agentService';
 export * from './agentTypes';
+export * from './aiToolsets';
 export * from './composeAgentRuntime';
 export { default as FileMutationRollbackService } from './fileMutationRollback';
 export * from './projectAgent';
@@ -27,6 +29,9 @@ export * from './cloudTools';
 export * from './connectionsTools';
 export * from './duckLakeTools';
 export * from './filesystemTools';
+export * from './sqlEditorLink';
+// `isMutationSql` of the same file is in the list through './sqlTools'
+export { getFirstSqlVerb } from './sqlMutation';
 export * from './sqlTools';
 // Connections and data
 export * from './connectionEvents';

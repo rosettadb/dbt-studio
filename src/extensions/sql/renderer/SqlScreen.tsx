@@ -37,7 +37,15 @@ import {
   DuckLakeService,
 } from '../../../extensionApi/studio/services';
 import { QueryResultStore } from './queryResultStore';
-import { registerQueryResultBridge } from './agentEditorBridge.service';
+import {
+  answerSqlEditorRequest,
+  registerQueryResultBridge,
+} from './editorBridge.service';
+import {
+  appendStatement,
+  SQL_RUN_RESULT_CHANNEL,
+} from '../shared/editorBridge';
+import type { SqlEditorOpenRequest } from './sqlChatWidgets';
 import type { QueryResultSnapshot } from '../../../extensionApi/studio/types';
 import { useLocalStorage } from '../../../extensionApi/studio/hooks';
 import { ConnectionInput, Table } from '../../../extensionApi/studio/types';
@@ -130,7 +138,8 @@ const Sql = () => {
   const { selectedProject, projects, isChatOpen, setIsChatOpen } =
     useContext(AppContext);
   const tabManager = useSqlTabManager();
-  const { data: connections = [] } = useGetConnections();
+  const { data: connections = [], isLoading: isLoadingConnections } =
+    useGetConnections();
   const {
     data: duckLakeInstances = [],
     isLoading: isLoadingDuckLakeInstances,
@@ -237,9 +246,9 @@ const Sql = () => {
     };
   // The assistant follows the selected tab: the SQL one, or the one a
   // contributed tab asks for.
-  const assistant: { screenKey: string; pageId?: string } =
+  const assistant: { scope: string; pageId?: string } =
     activeContributedTab?.assistant?.(activeContributedState) ?? {
-      screenKey: 'sql',
+      scope: 'sql',
     };
 
   // Check if active connection is DuckLake
@@ -664,7 +673,7 @@ const Sql = () => {
       // Push result to main process so studio_sql_get_agent_run_result can read it.
       // Include pushedAt so the main process can detect freshness vs. stale pushes.
       const pushedAt = Date.now();
-      ipc.invoke('agent:editor:query-run-result', {
+      ipc.invoke(SQL_RUN_RESULT_CHANNEL, {
         snapshot,
         pushedAt,
       });
@@ -707,7 +716,7 @@ const Sql = () => {
       // produce a false 'Unknown error' and race with the real execution result.
       if (error != null) {
         const pushedAt = Date.now();
-        ipc.invoke('agent:editor:query-run-result', {
+        ipc.invoke(SQL_RUN_RESULT_CHANNEL, {
           snapshot: errorSnapshot,
           pushedAt,
         });
@@ -716,8 +725,8 @@ const Sql = () => {
     [activeTabId, setTabError],
   );
 
-  // Register the renderer-side IPC bridge so the AI Agent can read results.
-  // The actual ipcRenderer.on lives in the service (rule FE-03).
+  // While the screen is mounted, the AI agents can read its result pane
+  // (QueryResultStore) through the extension's bridge.
   useEffect(() => {
     const cleanup = registerQueryResultBridge();
     return cleanup;
@@ -791,6 +800,82 @@ const Sql = () => {
     openCount: number;
   } | null>(null);
   const closeSchemaView = useCallback(() => setOpenSchemaView(null), []);
+
+  // Opened from a chat ("Open in SQL Editor") with `state.open`: the tab of
+  // that connection, with the statement added to its SQL when it is not in
+  // it yet. What the user has in the editor is never replaced.
+  const openRequest = (location.state as { open?: SqlEditorOpenRequest } | null)
+    ?.open;
+  const { isHydrated: areTabsHydrated, getTabByConnectionId } = tabManager;
+  useEffect(() => {
+    const requested = openRequest?.connectionId;
+    if (!requested || !areTabsHydrated) return;
+
+    const isDuckLake = requested.startsWith('ducklake-');
+    const instance = isDuckLake
+      ? duckLakeInstances.find((inst) => `ducklake-${inst.id}` === requested)
+      : undefined;
+    const connection = isDuckLake
+      ? undefined
+      : connections.find((conn) => conn.id === requested);
+    let target: { id: string; name: string; type: string } | undefined;
+    if (instance) {
+      target = { id: requested, name: instance.name, type: 'ducklake' };
+    } else if (connection) {
+      target = {
+        id: connection.id,
+        name: connection.connection.name,
+        type: connection.connection.type,
+      };
+    }
+    if (!target) {
+      // Still loading: the effect runs again when the list is there.
+      if (isDuckLake ? isLoadingDuckLakeInstances : isLoadingConnections) {
+        return;
+      }
+      toast.info('The connection of this query is no longer there.');
+      navigate(location.pathname, { replace: true, state: {} });
+      return;
+    }
+
+    // Handled once: a back-navigation does not open it again.
+    navigate(location.pathname, { replace: true, state: {} });
+    const sql = openRequest.sql?.trim();
+    const { id: connectionId } = target;
+    (async () => {
+      const tabId = await openConnectionTab(target);
+      closeSchemaView();
+      if (!sql) return;
+      // The mounted editor of the connection holds what the user typed;
+      // without one (the tab is new, or was not the one on show) the SQL
+      // of the tab is what the editor is about to show.
+      const shown = await answerSqlEditorRequest({
+        op: 'show',
+        connectionId,
+        args: { sql },
+      });
+      if (shown.open) return;
+      const current =
+        getTabByConnectionId(connectionId)?.query ??
+        (await connectorsServices
+          .getConnectionQuery(connectionId)
+          .catch(() => ''));
+      const next = appendStatement(current ?? '', sql);
+      if (next === current) return;
+      updateTabQuery(tabId, next);
+      connectorsServices
+        .updateConnectionQuery(connectionId, next)
+        .catch(() => undefined);
+    })().catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    openRequest,
+    areTabsHydrated,
+    connections,
+    duckLakeInstances,
+    isLoadingConnections,
+    isLoadingDuckLakeInstances,
+  ]);
   const shownSchemaView =
     openSchemaView?.openedFor === tabAndConnection
       ? schemaViews.find((view) => view.id === openSchemaView.viewId)
@@ -1634,8 +1719,8 @@ const Sql = () => {
           >
             {isChatOpen && !isNarrow && (
               <ChatWindow
-                key={`${assistant.screenKey}-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
-                screenKey={assistant.screenKey as ChatWindowProps['screenKey']}
+                key={`${assistant.scope}-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
+                scope={assistant.scope as ChatWindowProps['scope']}
                 connectionId={sqlAgentConnectionId}
                 pageId={assistant.pageId}
                 projectId={
@@ -1663,8 +1748,8 @@ const Sql = () => {
             }}
           >
             <ChatWindow
-              key={`${assistant.screenKey}-mobile-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
-              screenKey={assistant.screenKey as ChatWindowProps['screenKey']}
+              key={`${assistant.scope}-mobile-${sqlAgentConnectionId ?? 'none'}-${assistant.pageId ?? 'none'}`}
+              scope={assistant.scope as ChatWindowProps['scope']}
               connectionId={sqlAgentConnectionId}
               pageId={assistant.pageId}
               projectId={

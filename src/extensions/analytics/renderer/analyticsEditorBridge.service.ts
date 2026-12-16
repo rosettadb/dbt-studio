@@ -1,130 +1,87 @@
-import { ipc } from './ipc';
+/**
+ * The Analytics pages that are open in this window, for the AI agent.
+ *
+ * The main half of the extension asks for an open page over `api.bridge`
+ * (one operation, `page`). An editor that is mounted registers its page here;
+ * a request for a page that is not open is answered at once with
+ * `open: false`, and the main half then works on the stored page.
+ */
+import type { ExtensionRendererApi } from '../../../extensionApi/renderer';
+import {
+  ANALYTICS_PAGE_OPERATION,
+  type AnalyticsPageAnswer,
+  type AnalyticsPageRequest,
+  type AnalyticsPageResultsSummary,
+} from '../shared/pageBridge';
 
-type AnalyticsBridgeRequestPayload = {
-  requestId: string;
-  conversationId: number;
-  connectionId: string;
-  pageId: string;
-};
-
-type AnalyticsUpdateRequestPayload = AnalyticsBridgeRequestPayload & {
-  markdownContent: string;
-};
-
-export interface AnalyticsQueryResultSummary {
-  rowCount: number;
-  columns: string[];
-  rowsPreview: any[];
-}
-
-export interface AnalyticsEditorResultsSummary {
-  statuses: Record<string, 'idle' | 'running' | 'success' | 'error'>;
-  errors: Record<string, string | null>;
-  durations: Record<string, number | undefined>;
-  results: Record<string, AnalyticsQueryResultSummary>;
-}
+export type {
+  AnalyticsQueryResultSummary,
+  AnalyticsPageResultsSummary as AnalyticsEditorResultsSummary,
+} from '../shared/pageBridge';
 
 export interface AnalyticsEditorBridgeHandlers {
   getContent: () => string;
   setContent: (markdownContent: string) => Promise<void> | void;
   runQueries: () => Promise<void>;
-  getResults: () => AnalyticsEditorResultsSummary;
+  getResults: () => AnalyticsPageResultsSummary;
 }
 
-const getErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : 'Analytics bridge request failed';
+interface OpenPage {
+  connectionId: string;
+  handlers: AnalyticsEditorBridgeHandlers;
+}
 
+// The mounted editors, by the id of their page.
+const openPages = new Map<string, OpenPage>();
+
+/**
+ * Makes the page of a mounted editor reachable for the agent, until the
+ * returned function is called.
+ */
 export const registerAnalyticsEditorBridge = (
+  page: { connectionId: string; pageId: string },
   handlers: AnalyticsEditorBridgeHandlers,
 ): (() => void) => {
-  const onReadRequest = async (...args: unknown[]) => {
-    const payload = args[0] as AnalyticsBridgeRequestPayload;
-
-    try {
-      const markdownContent = handlers.getContent();
-      await ipc.invoke('agent:analytics:read-response', {
-        requestId: payload.requestId,
-        success: true,
-        markdownContent,
-      });
-    } catch (error) {
-      await ipc.invoke('agent:analytics:read-response', {
-        requestId: payload.requestId,
-        success: false,
-        error: getErrorMessage(error),
-      });
-    }
-  };
-
-  const onUpdateRequest = async (...args: unknown[]) => {
-    const payload = args[0] as AnalyticsUpdateRequestPayload;
-
-    try {
-      await handlers.setContent(payload.markdownContent ?? '');
-      await ipc.invoke('agent:analytics:update-response', {
-        requestId: payload.requestId,
-        success: true,
-        applied: true,
-      });
-    } catch (error) {
-      await ipc.invoke('agent:analytics:update-response', {
-        requestId: payload.requestId,
-        success: false,
-        applied: false,
-        error: getErrorMessage(error),
-      });
-    }
-  };
-
-  const onRunRequest = async (...args: unknown[]) => {
-    const payload = args[0] as AnalyticsBridgeRequestPayload;
-
-    try {
-      await handlers.runQueries();
-      await ipc.invoke('agent:analytics:run-response', {
-        requestId: payload.requestId,
-        success: true,
-      });
-    } catch (error) {
-      await ipc.invoke('agent:analytics:run-response', {
-        requestId: payload.requestId,
-        success: false,
-        error: getErrorMessage(error),
-      });
-    }
-  };
-
-  const onResultsRequest = async (...args: unknown[]) => {
-    const payload = args[0] as AnalyticsBridgeRequestPayload;
-
-    try {
-      const results = handlers.getResults();
-      await ipc.invoke('agent:analytics:query-results-response', {
-        requestId: payload.requestId,
-        success: true,
-        ...results,
-      });
-    } catch (error) {
-      await ipc.invoke('agent:analytics:query-results-response', {
-        requestId: payload.requestId,
-        success: false,
-        error: getErrorMessage(error),
-      });
-    }
-  };
-
-  const unsubRead = ipc.on('agent:analytics:read-request', onReadRequest);
-  const unsubUpdate = ipc.on('agent:analytics:update-request', onUpdateRequest);
-  const unsubRun = ipc.on('agent:analytics:run-request', onRunRequest);
-  const unsubResults = ipc.on(
-    'agent:analytics:query-results-request',
-    onResultsRequest,
-  );
-
+  const entry: OpenPage = { connectionId: page.connectionId, handlers };
+  openPages.set(page.pageId, entry);
   return () => {
-    if (typeof unsubRead === 'function') unsubRead();
-    if (typeof unsubUpdate === 'function') unsubUpdate();
-    if (typeof unsubRun === 'function') unsubRun();
-    if (typeof unsubResults === 'function') unsubResults();
+    if (openPages.get(page.pageId) === entry) openPages.delete(page.pageId);
   };
+};
+
+/**
+ * Answers a request of the main half. An error of the editor (a read-only
+ * example that is written to) is thrown, and fails the request with its text.
+ */
+export const answerAnalyticsPageRequest = async (
+  request: AnalyticsPageRequest,
+): Promise<AnalyticsPageAnswer> => {
+  const page = openPages.get(request?.pageId);
+  if (!page || page.connectionId !== request.connectionId) {
+    return { open: false };
+  }
+  const { handlers } = page;
+
+  switch (request.op) {
+    case 'read':
+      return {
+        open: true,
+        data: { markdownContent: handlers.getContent() },
+      };
+    case 'write':
+      await handlers.setContent(request.args?.markdownContent ?? '');
+      return { open: true, data: { applied: true } };
+    case 'run':
+      await handlers.runQueries();
+      return { open: true, data: {} };
+    case 'results':
+      return { open: true, data: handlers.getResults() };
+    default:
+      throw new Error(`Unknown Analytics page request: ${String(request.op)}`);
+  }
+};
+
+/** Called once in `activate`. */
+export const bindAnalyticsPageBridge = (api: ExtensionRendererApi): void => {
+  api.bridge.handle(ANALYTICS_PAGE_OPERATION, answerAnalyticsPageRequest);
 };

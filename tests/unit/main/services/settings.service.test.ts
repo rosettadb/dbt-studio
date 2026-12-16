@@ -40,8 +40,11 @@ jest.mock('../../../../src/main/services/agent.service', () => ({
   __esModule: true,
   default: { cancelAllForFactoryReset: jest.fn() },
 }));
-jest.mock('../../../../src/main/services/ai/agentEditorBridge.service', () => ({
-  AgentEditorBridgeService: { resetForFactoryReset: jest.fn() },
+jest.mock('../../../../src/main/services/ai/agentQueryRuns.service', () => ({
+  AgentQueryRunsService: { resetForFactoryReset: jest.fn() },
+}));
+jest.mock('../../../../src/extensionHost/main/index.main', () => ({
+  extensionHost: { failPendingBridgeRequests: jest.fn() },
 }));
 jest.mock('../../../../src/main/services/taskManager.service', () => ({
   TaskManagerService: { cancelAll: jest.fn().mockReturnValue(0) },

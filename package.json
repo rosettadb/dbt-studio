@@ -1,5 +1,5 @@
 {
-  "version": "1.8.2",
+  "version": "2.0.0",
   "name": "rosetta-dbt-studio",
   "description": "Turn Raw Data into Business Insights—Faster with RosettaDB",
   "keywords": [
@@ -307,7 +307,10 @@
       "hardenedRuntime": true,
       "entitlements": "assets/entitlements.mac.plist",
       "entitlementsInherit": "assets/entitlements.mac.plist",
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Rosetta DBT Studio uses the microphone when you dictate a message to the AI assistant."
+      }
     },
     "dmg": {
       "background": "assets/dmg-background.png",

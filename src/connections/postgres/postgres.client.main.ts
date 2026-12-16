@@ -1,6 +1,7 @@
 /* eslint-disable prefer-promise-reject-errors, consistent-return */
 import pg, { QueryResult } from 'pg';
 import { PostgresConnection, QueryResponseType } from '../../types/backend';
+import { buildPgSsl } from './postgres.ssl.main';
 
 export async function testPostgresConnection(
   config: PostgresConnection,
@@ -14,11 +15,8 @@ export async function testPostgresConnection(
     connectionTimeoutMillis: 5000,
   };
 
-  if (config.ssl) {
-    clientConfig.ssl = {
-      rejectUnauthorized: false,
-    };
-  }
+  const ssl = buildPgSsl(config);
+  if (ssl) clientConfig.ssl = ssl;
 
   const client = new pg.Client(clientConfig);
 
@@ -42,10 +40,11 @@ export const executePostgresQuery = async (
     connectionTimeoutMillis: 5000,
   };
 
-  if (config.ssl) {
-    clientConfig.ssl = {
-      rejectUnauthorized: false,
-    };
+  try {
+    const ssl = buildPgSsl(config);
+    if (ssl) clientConfig.ssl = ssl;
+  } catch (err: any) {
+    return { success: false, error: err?.message };
   }
 
   const client = new pg.Client(clientConfig);

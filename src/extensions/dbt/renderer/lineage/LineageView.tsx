@@ -31,6 +31,11 @@ type LineageViewProps = {
   modelId?: string;
   filePath?: string;
   onExpandClick?: () => void;
+  /**
+   * For a narrow place (the side panel of the AI workspace): the details of
+   * the selected model go under the graph instead of next to it.
+   */
+  stacked?: boolean;
 };
 
 export const LineageView: React.FC<LineageViewProps> = ({
@@ -38,6 +43,7 @@ export const LineageView: React.FC<LineageViewProps> = ({
   modelId: initialModelId,
   filePath,
   onExpandClick,
+  stacked = false,
 }) => {
   const [depth, setDepth] = useState(
     DEFAULT_LINEAGE_SETTINGS.lineageDefaults.depth,
@@ -302,8 +308,22 @@ export const LineageView: React.FC<LineageViewProps> = ({
     }
 
     return (
-      <Box sx={{ display: 'flex', height: '100%', overflow: 'hidden', mt: 1 }}>
-        <Box sx={{ flex: 1, minWidth: 0, height: '100%' }}>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: stacked ? 'column' : 'row',
+          height: '100%',
+          overflow: 'hidden',
+          mt: 1,
+        }}
+      >
+        <Box
+          sx={
+            stacked
+              ? { flex: 1, minWidth: 0, minHeight: 220 }
+              : { flex: 1, minWidth: 0, height: '100%' }
+          }
+        >
           <LineageGraph
             nodes={localGraph.nodes}
             edges={localGraph.edges}
@@ -317,10 +337,10 @@ export const LineageView: React.FC<LineageViewProps> = ({
         </Box>
         <Box
           sx={{
-            width: 350,
-            borderLeft: 1,
+            ...(stacked
+              ? { width: '100%', height: '40%', flexShrink: 0, borderTop: 1 }
+              : { width: 350, height: '100%', borderLeft: 1 }),
             borderColor: 'divider',
-            height: '100%',
             overflow: onExpandClick ? 'hidden' : 'auto',
             display: 'flex',
             flexDirection: 'column',

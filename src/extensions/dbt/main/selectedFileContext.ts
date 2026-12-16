@@ -409,7 +409,7 @@ const notesOf = (enhancement: DBTContextEnhancement): string[] => {
   return notes;
 };
 
-/** Given to `api.agents.addFileContextEnhancer`. */
+/** Given to `api.ai.agents.addFileContextEnhancer`. */
 export const enhanceSelectedFile = async (file: {
   filePath: string;
   content: string;

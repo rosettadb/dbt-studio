@@ -44,12 +44,31 @@ import {
   onWillSaveFile,
 } from './documents.renderer';
 import { registerFileView } from '../../renderer/components/fileViews/registry';
+import { registerAiProviderUi } from '../../renderer/components/ai/providers/aiProviderUi';
+import {
+  getSpeechCapabilities,
+  requestMicrophoneAccess,
+  synthesizeSpeech,
+  transcribeSpeech,
+} from '../../renderer/services/aiSpeech.service';
 import { registerTerminalPanel } from '../../renderer/components/terminal/panels/registry';
 import { registerCommand } from '../../renderer/components/commandPalette/commands';
 import { registerConnectionUi } from '../../connections/core/uiRegistry.renderer';
 import { registerProjectTypeUi } from '../../renderer/components/projectTypes';
 import { registerProjectType } from '../../shared/projectTypes';
 import { completeExtensionDescriptor } from '../../connections/registry.shared';
+import {
+  chatCodeBlockRenderers,
+  chatCommands,
+  chatHeaderActions,
+  chatHeaderMenuItems,
+  chatInputActions,
+  chatMessageActions,
+  chatScopes,
+  chatSidePanels,
+  chatToolCallRenderers,
+  chatToolWidgets,
+} from '../../renderer/components/chat/contributions/registry';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -412,6 +431,52 @@ export class ExtensionHostRenderer {
       },
       statusBar: {
         addItem: (item) => track(statusBarItems.add(item)),
+      },
+      ai: {
+        providers: {
+          add: (provider) => track(registerAiProviderUi(provider)),
+        },
+        speech: {
+          capabilities: getSpeechCapabilities,
+          transcribe: transcribeSpeech,
+          synthesize: synthesizeSpeech,
+          requestMicrophone: requestMicrophoneAccess,
+        },
+        chat: {
+          addScope: (scope) => track(chatScopes.add(scope)),
+          header: {
+            addAction: (action) => track(chatHeaderActions.add(action)),
+            addMenuItem: (item) => track(chatHeaderMenuItems.add(item)),
+          },
+          input: {
+            addAction: (action) => track(chatInputActions.add(action)),
+          },
+          commands: {
+            add: (command) => {
+              if (!/^[a-z0-9][a-z0-9:_-]*$/.test(command.name)) {
+                throw new Error(
+                  `"${command.name}" is not a command name: use lowercase letters, digits, "-", "_" and ":"`,
+                );
+              }
+              return track(chatCommands.add(command));
+            },
+          },
+          message: {
+            addAction: (action) => track(chatMessageActions.add(action)),
+          },
+          renderers: {
+            addCodeBlock: (renderer) =>
+              track(chatCodeBlockRenderers.add(renderer)),
+            addToolCall: (renderer) =>
+              track(chatToolCallRenderers.add(renderer)),
+          },
+          widgets: {
+            add: (widget) => track(chatToolWidgets.add(widget)),
+          },
+          panels: {
+            add: (panel) => track(chatSidePanels.add(panel)),
+          },
+        },
       },
       ipc: {
         // Extension channels are not in Studio's channel list, hence the cast.

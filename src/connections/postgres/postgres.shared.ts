@@ -4,14 +4,32 @@ import {
   type ConnectionDescriptor,
 } from '../core/descriptor.shared';
 
+export type PgSslMode = 'disable' | 'require' | 'verify-ca' | 'verify-full';
+
+export const PG_SSL_MODES: PgSslMode[] = [
+  'require',
+  'verify-ca',
+  'verify-full',
+];
+
 export type PostgresConnection = ConnectionBase & {
   type: 'postgres';
   host: string;
   port: number;
   keepalives_idle?: number;
   ssl?: boolean;
+  sslMode?: PgSslMode;
+  sslRootCert?: string;
   sslRejectUnauthorized?: boolean;
 };
+
+export function resolvePgSslMode(
+  conn: Pick<PostgresConnection, 'ssl' | 'sslMode' | 'sslRejectUnauthorized'>,
+): PgSslMode {
+  if (conn.sslMode) return conn.sslMode;
+  if (!conn.ssl) return 'disable';
+  return conn.sslRejectUnauthorized ? 'verify-full' : 'require';
+}
 
 export type PostgresDBTConnection = DBTConnectionBase & {
   type: 'postgres';

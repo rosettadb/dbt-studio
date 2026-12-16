@@ -682,7 +682,8 @@ export default class SettingsService {
   private static async stopFactoryResetResources(): Promise<void> {
     const [
       { default: AgentService },
-      { AgentEditorBridgeService },
+      { AgentQueryRunsService },
+      { extensionHost },
       { TaskManagerService },
       { FlowfileService },
       { MCPClientManager },
@@ -692,7 +693,8 @@ export default class SettingsService {
       { default: MainDatabaseService },
     ] = await Promise.all([
       import('./agent.service'),
-      import('./ai/agentEditorBridge.service'),
+      import('./ai/agentQueryRuns.service'),
+      import('../../extensionHost/main/index.main'),
       import('./taskManager.service'),
       import('./flowfile.service'),
       import('./ai/mcp/mcpClientManager'),
@@ -703,7 +705,11 @@ export default class SettingsService {
     ]);
 
     AgentService.cancelAllForFactoryReset();
-    AgentEditorBridgeService.resetForFactoryReset();
+    AgentQueryRunsService.resetForFactoryReset();
+    // What an extension still asks a window for (an open editor) fails now.
+    extensionHost.failPendingBridgeRequests(
+      new Error('Factory reset is in progress'),
+    );
     const uncancelledTaskCount = TaskManagerService.cancelAll();
     if (uncancelledTaskCount > 0) {
       throw new Error(

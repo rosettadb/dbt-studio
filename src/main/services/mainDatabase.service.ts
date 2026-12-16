@@ -45,7 +45,7 @@ import {
   NewAIUsageLog,
   ChatConversationWithMessages,
 } from '../schemas/mainDatabase.schema';
-import type { AgentScreenKey } from '../../types/agentEvents';
+import type { AgentScope } from '../../types/agentEvents';
 import {
   AnalyticsPage,
   NewAnalyticsPage,
@@ -54,7 +54,7 @@ import {
 
 export interface GetConversationsFilter {
   projectId?: number;
-  screenKey?: AgentScreenKey;
+  scope?: AgentScope;
   connectionId?: string | null;
   notebookId?: string | null;
   pageId?: string | null;
@@ -70,7 +70,7 @@ export type SecondBrainSessionEvidenceRow = {
   conversationId: number;
   conversationTitle: string;
   projectId: number | null;
-  screenKey: string;
+  scope: string;
   connectionId: string | null;
   notebookId: string | null;
   pageId: string | null;
@@ -750,7 +750,7 @@ export default class MainDatabaseService {
     title: string,
     projectId?: number,
     providerId?: number,
-    screenKey?: AgentScreenKey,
+    scope?: AgentScope,
     connectionId?: string,
     notebookId?: string,
     pageId?: string,
@@ -764,7 +764,7 @@ export default class MainDatabaseService {
           title,
           projectId,
           providerId,
-          screenKey: screenKey ?? 'project',
+          scope: scope ?? 'project',
           connectionId,
           notebookId,
           pageId,
@@ -794,8 +794,8 @@ export default class MainDatabaseService {
       const conditions = [];
       if (opts.projectId !== undefined)
         conditions.push(eq(schema.chatConversations.projectId, opts.projectId));
-      if (opts.screenKey !== undefined)
-        conditions.push(eq(schema.chatConversations.screenKey, opts.screenKey));
+      if (opts.scope !== undefined)
+        conditions.push(eq(schema.chatConversations.scope, opts.scope));
       if (opts.connectionId !== undefined) {
         if (opts.connectionId === null) {
           conditions.push(isNull(schema.chatConversations.connectionId));
@@ -870,7 +870,7 @@ export default class MainDatabaseService {
   static async getConversationScope(id: number): Promise<{
     id: number;
     projectId: number | null;
-    screenKey: string;
+    scope: string;
     connectionId: string | null;
     notebookId: string | null;
     pageId: string | null;
@@ -880,7 +880,7 @@ export default class MainDatabaseService {
       .select({
         id: schema.chatConversations.id,
         projectId: schema.chatConversations.projectId,
-        screenKey: schema.chatConversations.screenKey,
+        scope: schema.chatConversations.scope,
         connectionId: schema.chatConversations.connectionId,
         notebookId: schema.chatConversations.notebookId,
         pageId: schema.chatConversations.pageId,
@@ -927,7 +927,7 @@ export default class MainDatabaseService {
         conversationId: schema.chatConversations.id,
         conversationTitle: schema.chatConversations.title,
         projectId: schema.chatConversations.projectId,
-        screenKey: schema.chatConversations.screenKey,
+        scope: schema.chatConversations.scope,
         connectionId: schema.chatConversations.connectionId,
         notebookId: schema.chatConversations.notebookId,
         pageId: schema.chatConversations.pageId,
@@ -1720,6 +1720,59 @@ export default class MainDatabaseService {
     } catch (error) {
       throw error;
     }
+  }
+
+  /**
+   * The context items of one type that the messages of a conversation
+   * still have, oldest first (the text attachments of a chat).
+   */
+  static async getConversationContextItems(
+    conversationId: number,
+    type: string,
+  ): Promise<ContextItem[]> {
+    const db = await this.getDatabase();
+    const rows = await db
+      .select({ item: schema.contextItems })
+      .from(schema.contextItems)
+      .innerJoin(
+        schema.chatMessages,
+        eq(schema.contextItems.messageId, schema.chatMessages.id),
+      )
+      .where(
+        and(
+          eq(schema.chatMessages.conversationId, conversationId),
+          eq(schema.contextItems.type, type),
+        ),
+      )
+      .orderBy(schema.contextItems.id);
+    return rows.map((row: { item: ContextItem }) => row.item);
+  }
+
+  /**
+   * The finished calls of one tool in a conversation, oldest first (which
+   * toolsets a chat switched on).
+   */
+  static async getConversationToolCalls(
+    conversationId: number,
+    toolName: string,
+  ): Promise<ToolCall[]> {
+    const db = await this.getDatabase();
+    const rows = await db
+      .select({ call: schema.toolCalls })
+      .from(schema.toolCalls)
+      .innerJoin(
+        schema.chatMessages,
+        eq(schema.toolCalls.messageId, schema.chatMessages.id),
+      )
+      .where(
+        and(
+          eq(schema.chatMessages.conversationId, conversationId),
+          eq(schema.toolCalls.toolName, toolName),
+          eq(schema.toolCalls.status, 'completed'),
+        ),
+      )
+      .orderBy(schema.toolCalls.id);
+    return rows.map((row: { call: ToolCall }) => row.call);
   }
 
   // Enhanced Message Methods with Context

@@ -4,13 +4,17 @@ import { Cable, CheckCircle, Error as ErrorIcon } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import { useTestTemporaryProvider } from '../../controllers/aiProviders.controller';
 import type { NewAIProvider } from '../../controllers/aiProviders.controller';
+import { findAiProviderUi, useAiProviderUis } from './providers/aiProviderUi';
 
 interface TestProviderConnectionProps {
   providerType: string;
   apiKey?: string;
   baseUrl?: string;
-  /** ChatGPT sign-in (Plan 71): the pending login to test with. */
-  pendingLoginId?: string;
+  /**
+   * What the kind's own part of the dialog (a sign-in) sends with the test.
+   * A kind with such a part cannot be tested while this is undefined.
+   */
+  credentials?: Record<string, unknown>;
   onTestComplete?: (success: boolean, models?: any[]) => void;
   disabled?: boolean;
   size?: 'small' | 'medium' | 'large';
@@ -20,11 +24,12 @@ export const TestProviderConnection: React.FC<TestProviderConnectionProps> = ({
   providerType,
   apiKey,
   baseUrl,
-  pendingLoginId,
+  credentials: ownCredentials,
   onTestComplete,
   disabled = false,
   size = 'medium',
 }) => {
+  const kind = findAiProviderUi(useAiProviderUis(), providerType);
   const [lastResult, setLastResult] = React.useState<{
     success: boolean;
     error?: string;
@@ -66,7 +71,7 @@ export const TestProviderConnection: React.FC<TestProviderConnectionProps> = ({
     // Create a temporary provider config for testing
     const config: NewAIProvider = {
       name: 'Test Provider',
-      type: providerType as any,
+      type: providerType,
       config: JSON.stringify({
         baseUrl: baseUrl || undefined,
       }),
@@ -77,28 +82,17 @@ export const TestProviderConnection: React.FC<TestProviderConnectionProps> = ({
     if (apiKey) {
       credentials.apiKey = apiKey;
     }
-    if (providerType === 'openai-codex' && pendingLoginId) {
-      credentials.pendingLoginId = pendingLoginId;
-    }
+    Object.assign(credentials, ownCredentials);
 
     testTemporaryProvider({ config, credentials });
   };
 
   const canTest = () => {
-    switch (providerType) {
-      case 'openai':
-      case 'anthropic':
-      case 'gemini':
-        return !!apiKey;
-      case 'ollama':
-      case 'lmstudio':
-      case 'openai-compatible':
-        return true;
-      case 'openai-codex':
-        return !!pendingLoginId;
-      default:
-        return false;
-    }
+    // A kind nobody added cannot be tested.
+    if (!kind) return false;
+    // A sign-in: once the kind's own part has something to test with.
+    if (kind.FormSection) return ownCredentials !== undefined;
+    return kind.apiKey?.required ? !!apiKey : true;
   };
 
   const getButtonIcon = () => {
@@ -124,26 +118,8 @@ export const TestProviderConnection: React.FC<TestProviderConnectionProps> = ({
     return 'primary';
   };
 
-  const getRequirementText = () => {
-    switch (providerType) {
-      case 'openai':
-        return 'Enter OpenAI API key to test';
-      case 'anthropic':
-        return 'Enter Anthropic API key to test';
-      case 'gemini':
-        return 'Enter Google AI API key to test';
-      case 'ollama':
-        return 'Blank URL uses local Ollama';
-      case 'lmstudio':
-        return 'Blank URL uses local LM Studio (port 1234)';
-      case 'openai-compatible':
-        return 'Enter Base URL to test';
-      case 'openai-codex':
-        return 'Sign in with ChatGPT to test';
-      default:
-        return 'Select provider type first';
-    }
-  };
+  const getRequirementText = () =>
+    kind?.testRequirement ?? 'Select provider type first';
 
   return (
     <div>

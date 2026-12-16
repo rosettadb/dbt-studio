@@ -89,6 +89,19 @@ describe('pythonNotebooks.ipcHandlers', () => {
       __esModule: true,
       default: { onFactoryReset: jest.fn(), getAgentContext: jest.fn() },
     }));
+    // Nor are the tools the agent gets for the open notebook.
+    jest.doMock(
+      '../../../../src/extensions/notebooks/main/notebooks.tools',
+      () => ({ createStudioNotebooksTools: jest.fn() }),
+    );
+    jest.doMock(
+      '../../../../src/extensions/notebooks/main/pythonNotebook.tools',
+      () => ({ createPythonNotebookTools: jest.fn() }),
+    );
+    jest.doMock(
+      '../../../../src/extensions/notebooks/main/notebookLibrary.tools',
+      () => ({ createNotebookLibraryTools: jest.fn() }),
+    );
     // The SQL notebooks store is not under test here.
     jest.doMock(
       '../../../../src/extensions/notebooks/main/notebooks.service',

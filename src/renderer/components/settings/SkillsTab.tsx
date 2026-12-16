@@ -21,8 +21,10 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import AddIcon from '@mui/icons-material/Add';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import PsychologyOutlined from '@mui/icons-material/PsychologyOutlined';
+import ExtensionOutlined from '@mui/icons-material/ExtensionOutlined';
 import {
   useGetSkills,
+  useGetExtensionSkills,
   useGetSkillsDir,
   useDeleteSkill,
   useCreateSkill,
@@ -38,6 +40,7 @@ import {
 
 export const SkillsTab: React.FC = () => {
   const { data: skills, isLoading, isError } = useGetSkills();
+  const { data: extensionSkills = [] } = useGetExtensionSkills();
   const { data: skillsDir } = useGetSkillsDir();
   const deleteSkillMutation = useDeleteSkill();
   const createSkillMutation = useCreateSkill();
@@ -209,6 +212,28 @@ export const SkillsTab: React.FC = () => {
       >
         {renderContent()}
       </SettingsSection>
+
+      {extensionSkills.length > 0 && (
+        <SettingsSection
+          title="From extensions"
+          icon={<ExtensionOutlined />}
+          description="Skills that extensions added. They are there while the extension is on; a skill of your own with the same name is used in its place."
+        >
+          {extensionSkills.map((skill) => (
+            <SettingsRow
+              key={skill.name}
+              label={skill.name}
+              description={skill.description}
+            >
+              {skill.scopes && (
+                <Typography variant="caption" color="text.secondary">
+                  {skill.scopes.join(', ')}
+                </Typography>
+              )}
+            </SettingsRow>
+          ))}
+        </SettingsSection>
+      )}
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={!!skillToDelete} onClose={() => setSkillToDelete(null)}>

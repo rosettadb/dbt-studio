@@ -9,24 +9,13 @@ import SplitPane, { Pane } from 'split-pane-react';
 import 'split-pane-react/esm/themes/default.css';
 import { Editor } from '../../../extensionApi/studio/editor';
 import { ChartsPreviewPane } from './ChartsPreviewPane';
-import { ChartsSetupState } from './ChartsSetupState';
 import { useChartsMarkers } from './useChartsMarkers';
+import { useChartsBoardServer } from './useChartsBoardServer';
 import { useTabs } from '../../../extensionApi/studio/tabs';
-import { useTaskManager } from '../../../extensionApi/studio/taskManager';
 import { useRefreshProjectFiles } from '../../../extensionApi/studio/refreshProjectFiles';
-import { useDbtRuntime } from './dbtApi';
-import {
-  chartsErrorMessage,
-  useChartsInstallLine,
-  useChartsServer,
-  useChartsValidation,
-  useInstallDbtCharts,
-  useProjectChartsState,
-  useRunChartsDbtParse,
-} from './dbtCharts.controller';
+import { useChartsValidation } from './dbtCharts.controller';
 import { subscribeToToolResult } from '../../../extensionApi/studio/agentEvents';
 import {
-  DBT_CHARTS_INSTALL_TASK,
   DBT_CHARTS_REFRESH_MUTATION,
   boardUrlPath,
   chartsRelativePath,
@@ -123,36 +112,12 @@ const ValidationStatus: React.FC<{
 const ChartsBoardView: React.FC<FileViewProps> = ({ tab, project }) => {
   const { updateTabContent, markTabSaved, setTabError, openFile } = useTabs();
   const refreshProjectFiles = useRefreshProjectFiles();
-  const dbtRuntime = useDbtRuntime();
-  const { tasks, cancel: cancelTask } = useTaskManager();
-  const installLine = useChartsInstallLine();
-  const installMutation = useInstallDbtCharts();
-  const parseMutation = useRunChartsDbtParse();
-  const stateQuery = useProjectChartsState(project.path);
-  const state = stateQuery.data;
 
   const relativePath = chartsRelativePath(project.path, tab.path);
   const isPartial = isChartsPartial(tab.path);
-  const installTask = tasks.find(
-    (task) =>
-      task.type === DBT_CHARTS_INSTALL_TASK &&
-      (task.status === 'pending' || task.status === 'running'),
+  const { state, installTask, ready, server, setup } = useChartsBoardServer(
+    project.path,
   );
-  const ready =
-    !!state && state.support.supported && state.extraInstalled && !installTask;
-
-  // An install started from any board tab: re-read the state when it ends.
-  const installing = !!installTask;
-  const { refetch } = stateQuery;
-  React.useEffect(() => {
-    if (!installing) refetch();
-  }, [installing, refetch]);
-
-  const {
-    status: server,
-    startError,
-    retry,
-  } = useChartsServer(project.path, ready);
   const { result, checking, validate } = useChartsValidation(
     project.path,
     tab.path,
@@ -195,105 +160,6 @@ const ChartsBoardView: React.FC<FileViewProps> = ({ tab, project }) => {
     writeLayout(next);
   };
   const [sizes, setSizes] = React.useState<(string | number)[]>(['50%', '50%']);
-
-  const [installError, setInstallError] = React.useState<string | null>(null);
-  const install = () => {
-    setInstallError(null);
-    installMutation
-      .mutateAsync(project.path)
-      .catch((error) => setInstallError(chartsErrorMessage(error)));
-  };
-  const runParse = () => {
-    parseMutation
-      .mutateAsync(project.path)
-      .then((parsed) => (parsed.ok ? retry() : undefined))
-      .catch(() => undefined);
-  };
-
-  const dbtV2 = dbtRuntime.engine === 'v2';
-
-  const renderSetup = (): React.ReactNode | null => {
-    if (stateQuery.isLoading || !state) {
-      return <ChartsSetupState kind="loading" />;
-    }
-    if (!state.support.supported) {
-      return (
-        <ChartsSetupState
-          kind="unsupported"
-          adapter={state.adapter}
-          reason={state.support.reason}
-        />
-      );
-    }
-    if (installTask) {
-      return (
-        <ChartsSetupState
-          kind="installing"
-          installLine={installLine}
-          onCancelInstall={
-            installTask.cancellable
-              ? () => cancelTask(installTask.id)
-              : undefined
-          }
-        />
-      );
-    }
-    if (!state.extraInstalled) {
-      return (
-        <ChartsSetupState
-          kind={state.installed ? 'missing-extra' : 'not-installed'}
-          adapter={state.adapter}
-          extra={state.support.extra}
-          installError={installError}
-          dbtV2={dbtV2}
-          onInstall={install}
-        />
-      );
-    }
-    if (parseMutation.isLoading || server.state === 'parsing') {
-      return <ChartsSetupState kind="parsing" dbtV2={dbtV2} />;
-    }
-    if (server.state === 'parse-failed') {
-      return (
-        <ChartsSetupState
-          kind="parse-failed"
-          lines={
-            parseMutation.data && !parseMutation.data.ok
-              ? parseMutation.data.lines
-              : server.lines
-          }
-          dbtV2={dbtV2}
-          onRunParse={runParse}
-        />
-      );
-    }
-    if (startError || server.state === 'crashed') {
-      return (
-        <ChartsSetupState
-          kind="crashed"
-          error={startError ?? server.error}
-          lines={server.lines}
-          onRetry={() => {
-            retry().catch(() => undefined);
-          }}
-        />
-      );
-    }
-    if (server.state === 'stopped' && server.userStopped) {
-      return (
-        <ChartsSetupState
-          kind="stopped"
-          onStart={() => {
-            retry().catch(() => undefined);
-          }}
-        />
-      );
-    }
-    if (server.state !== 'running') {
-      return <ChartsSetupState kind="starting" />;
-    }
-    return null;
-  };
 
   const editor = (
     <Editor
@@ -369,7 +235,7 @@ const ChartsBoardView: React.FC<FileViewProps> = ({ tab, project }) => {
         serverUrl={server.url}
         reloadKey={reloadKey}
         errorCount={result?.errorCount ?? 0}
-        setup={renderSetup()}
+        setup={setup}
         onReload={reload}
       />
     </Box>

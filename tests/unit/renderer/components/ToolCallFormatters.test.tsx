@@ -4,24 +4,33 @@ import {
   renderArguments,
   renderResult,
 } from '../../../../src/renderer/components/chat/ToolCallFormatters';
+import type {
+  ChatToolCall,
+  ChatToolCallRenderer,
+} from '../../../../src/renderer/components/chat/contributions/types';
 
-jest.mock('react-markdown', () => ({
-  __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => (
-    <span>{children}</span>
-  ),
-}));
-jest.mock('remark-gfm', () => () => undefined);
-jest.mock('rehype-highlight', () => () => undefined);
+const call = (
+  toolName: string,
+  args: Record<string, unknown>,
+  result?: unknown,
+): ChatToolCall => ({
+  id: `${toolName}-1`,
+  toolName,
+  args,
+  result,
+  status: 'done',
+});
 
-describe('ToolCallFormatters arguments', () => {
+describe('ToolCallFormatters', () => {
   it('renders persisted arguments for wiki and unknown tools', () => {
     render(
       <>
-        {renderArguments('wiki_update', {
-          pageId: 'projects/project-key/index.md',
-          rationale: 'Document the active project',
-        })}
+        {renderArguments(
+          call('wiki_update', {
+            pageId: 'projects/project-key/index.md',
+            rationale: 'Document the active project',
+          }),
+        )}
       </>,
     );
 
@@ -30,18 +39,33 @@ describe('ToolCallFormatters arguments', () => {
   });
 
   it('states when a tool genuinely has no arguments', () => {
-    render(<>{renderArguments('wiki_status', {})}</>);
+    const renderer: ChatToolCallRenderer = {
+      id: 'test.status',
+      tools: ['wiki_status'],
+      renderArguments: () => <span>from the renderer</span>,
+    };
+    render(<>{renderArguments(call('wiki_status', {}), renderer)}</>);
 
     expect(screen.getByText('No arguments provided')).toBeTruthy();
+    expect(screen.queryByText('from the renderer')).toBeNull();
   });
 
   it('renders a structured tool error message instead of object coercion', () => {
     render(
       <>
-        {renderResult('wiki_read', {
-          ok: false,
-          error: { code: 'NOT_FOUND', message: 'Wiki Memory page not found.' },
-        })}
+        {renderResult(
+          call(
+            'wiki_read',
+            {},
+            {
+              ok: false,
+              error: {
+                code: 'NOT_FOUND',
+                message: 'Wiki Memory page not found.',
+              },
+            },
+          ),
+        )}
       </>,
     );
 
@@ -51,123 +75,76 @@ describe('ToolCallFormatters arguments', () => {
     expect(screen.queryByText('[object Object]')).toBeNull();
   });
 
-  it('renders pipeline reads without exposing YAML or content hashes', () => {
+  it("shows what the tool's renderer gives for its arguments and result", () => {
+    const renderer: ChatToolCallRenderer = {
+      id: 'test.greet',
+      tools: ['greet'],
+      renderArguments: (toolCall) => (
+        <span>To: {String(toolCall.args.to)}</span>
+      ),
+      renderResult: (toolCall) => (
+        <span>Said: {(toolCall.result as { said: string }).said}</span>
+      ),
+    };
+    const greeting = call('greet', { to: 'Ada' }, { said: 'hello Ada' });
     render(
       <>
-        {renderArguments('studio_pipeline_read', {
-          path: 'rosetta/pipelines/nightly.yml',
-        })}
-        {renderResult('studio_pipeline_read', {
-          success: true,
-          path: 'rosetta/pipelines/nightly.yml',
-          bytes: 128,
-          valid: true,
-          content: 'name: secret-pipeline',
-          contentHash: 'a'.repeat(64),
-          issues: [],
-          warnings: [],
-        })}
+        {renderArguments(greeting, renderer)}
+        {renderResult(greeting, renderer)}
       </>,
     );
 
-    expect(
-      screen.getAllByText(/rosetta\/pipelines\/nightly\.yml/u),
-    ).toHaveLength(2);
-    expect(screen.getByText(/128 bytes.*valid/u)).toBeTruthy();
-    expect(screen.queryByText(/secret-pipeline/u)).toBeNull();
-    expect(screen.queryByText('a'.repeat(64))).toBeNull();
+    expect(screen.getByText('To: Ada')).toBeTruthy();
+    expect(screen.getByText('Said: hello Ada')).toBeTruthy();
   });
 
-  it('bounds pipeline lists and validation diagnostics', () => {
+  it('falls back to the general display where the renderer has nothing to show', () => {
+    const renderer: ChatToolCallRenderer = {
+      id: 'test.greet',
+      tools: ['greet'],
+      renderArguments: () => undefined,
+      renderResult: () => undefined,
+    };
+    const greeting = call('greet', { to: 'Ada' }, { message: 'Greeted Ada' });
     render(
       <>
-        {renderResult('studio_pipeline_list', {
-          success: true,
-          count: 24,
-          pipelines: Array.from({ length: 24 }, (_, index) => ({
-            path: `rosetta/pipelines/${index}.yml`,
-          })),
-        })}
-        {renderResult('studio_pipeline_update', {
-          success: false,
-          code: 'INVALID_PIPELINE',
-          error: 'Pipeline validation failed',
-          issues: Array.from({ length: 8 }, (_, index) => ({
-            message: `Issue ${index}`,
-          })),
-        })}
+        {renderArguments(greeting, renderer)}
+        {renderResult(greeting, renderer)}
       </>,
     );
 
-    expect(screen.getByText('More pipelines omitted')).toBeTruthy();
-    expect(screen.queryByText('rosetta/pipelines/20.yml')).toBeNull();
-    expect(screen.getByText('More diagnostics omitted')).toBeTruthy();
-    expect(screen.queryByText('Issue 5')).toBeNull();
+    expect(screen.getByText(/"to": "Ada"/u)).toBeTruthy();
+    expect(screen.getByText('Greeted Ada')).toBeTruthy();
   });
 
-  it('renders stale pipeline updates concisely', () => {
+  it('keeps the row readable when the display of a tool throws', () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const renderer: ChatToolCallRenderer = {
+      id: 'test.broken',
+      tools: ['greet'],
+      renderResult: () => {
+        throw new Error('unexpected result shape');
+      },
+    };
     render(
       <>
-        {renderResult('studio_pipeline_update', {
-          success: false,
-          code: 'STALE_CONTENT',
-          error: 'Pipeline changed since it was read',
-          stale: true,
-        })}
+        {renderResult(
+          call('greet', { to: 'Ada' }, { success: true }),
+          renderer,
+        )}
       </>,
     );
 
-    expect(
-      screen.getByText(/Pipeline changed since it was read/u),
-    ).toBeTruthy();
+    expect(screen.getByText('Completed successfully')).toBeTruthy();
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
   });
 
-  it('removes YAML source excerpts from persisted diagnostics', () => {
-    render(
-      <>
-        {renderResult('studio_pipeline_read', {
-          success: true,
-          path: 'rosetta/pipelines/malformed.yml',
-          bytes: 191,
-          valid: false,
-          issues: [
-            {
-              path: '$',
-              message:
-                'missed comma between flow collection entries (8:7)\n 7 | args: { command: run\n 8 | - name: step2\n-----^',
-            },
-          ],
-          warnings: [],
-        })}
-      </>,
+  it('shows nothing for a call that has no result yet', () => {
+    const { container } = render(
+      <>{renderResult(call('greet', { to: 'Ada' }))}</>,
     );
 
-    expect(
-      screen.getByText('missed comma between flow collection entries (8:7)'),
-    ).toBeTruthy();
-    expect(screen.queryByText(/args: \{ command: run/u)).toBeNull();
-    expect(screen.queryByText(/\^/u)).toBeNull();
-  });
-
-  it('renders bounded plugin warning strings', () => {
-    render(
-      <>
-        {renderResult('studio_pipeline_read', {
-          success: true,
-          path: 'rosetta/pipelines/compatibility.yml',
-          bytes: 120,
-          valid: true,
-          issues: [],
-          warnings: [
-            'jobs.0.steps.0.plugin: Unknown plugin "future@v2"; preserve existing data',
-          ],
-        })}
-      </>,
-    );
-
-    expect(
-      screen.getByText(/Unknown plugin "future@v2"; preserve existing data/u),
-    ).toBeTruthy();
-    expect(screen.queryByText('Pipeline warning')).toBeNull();
+    expect(container.textContent).toBe('');
   });
 });

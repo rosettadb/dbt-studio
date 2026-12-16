@@ -4,6 +4,18 @@ export const getSkills = async (): Promise<SkillMetadata[]> => {
   return window.electron.ipcRenderer.invoke('skills:list');
 };
 
+/** A skill an extension added: it cannot be edited or deleted here. */
+export interface ExtensionSkillInfo {
+  name: string;
+  description: string;
+  /** The chats it is offered in; without it, every chat. */
+  scopes?: string[];
+}
+
+export const getExtensionSkills = async (): Promise<ExtensionSkillInfo[]> => {
+  return window.electron.ipcRenderer.invoke('skills:list-extension');
+};
+
 export const getSkillsDir = async (): Promise<string> => {
   return window.electron.ipcRenderer.invoke('skills:get-directory');
 };

@@ -39,7 +39,7 @@ const activate = (api: ExtensionMainApi): void => {
   registerPipelineTemplatesHandlers(api);
 
   // The pipeline authoring tools of the project agent.
-  api.projectAgent.addTools(pipelineToolset);
+  api.ai.projectAgent.addTools(pipelineToolset);
 
   // The local runner of this app version (path and version), or null.
   api.ipc.handle('runner:info', async () => {

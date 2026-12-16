@@ -8,13 +8,8 @@ import {
   Button,
 } from '@mui/material';
 import ChatIcon from '@mui/icons-material/Chat';
-import CodeIcon from '@mui/icons-material/Code';
-import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
-import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
-import BugReportIcon from '@mui/icons-material/BugReport';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import TipsAndUpdatesIcon from '@mui/icons-material/TipsAndUpdates';
-import HistoryEduIcon from '@mui/icons-material/HistoryEdu';
 import ExploreIcon from '@mui/icons-material/Explore';
 import { useGetChatMessagesWithContext } from '../../controllers/chat.controller';
 import { useGetAISettings } from '../../controllers/aiSettings.controller';
@@ -22,7 +17,11 @@ import { MessageRenderer } from './MessageRenderer';
 import { ToolCallRow } from './ToolCallRow';
 import { TerminalConfirmBanner } from './TerminalConfirmBanner';
 import { AgentErrorAlert } from './AgentErrorAlert';
+import { RunElapsed } from './RunDuration';
+import { useChatLook } from './chatLook';
 import { subscribeToContextCompacted } from '../../services/agentEvents.service';
+import { useChatScope, type ChatEmptyState } from './contributions';
+import { WorkspaceEmptyState } from './WorkspaceEmptyState';
 import type {
   AgentStreamState,
   ToolCallContentPart,
@@ -39,7 +38,7 @@ interface ChatMessageListProps {
   lastUsage?: TokenUsage | null;
   streamState?: AgentStreamState;
   isAgentRunning?: boolean;
-  screenKey?: 'project' | 'sql' | 'notebooks' | 'analytics';
+  scope?: string;
   onConfirmTerminal?: (allow: boolean, remember?: boolean) => void;
   onClearError?: () => void;
   onOpenFile?: (path: string) => void;
@@ -51,12 +50,36 @@ interface ChatMessageListProps {
   };
 }
 
+/** The width of the conversation column in the AI workspace. */
+const WORKSPACE_MESSAGE_COLUMN = 1040;
+
+/** The empty chat of the project screen, and of a scope without its own. */
+const DEFAULT_EMPTY_STATE: ChatEmptyState = {
+  title: 'dbt Agent Ready',
+  subtitle:
+    'Use the dbt agent to plan, write, and improve models with project context.',
+  bullets: [
+    {
+      text: 'Create or refactor dbt models and tests',
+      icon: AccountTreeIcon,
+    },
+    {
+      text: 'Explain lineage and transformation intent',
+      icon: ExploreIcon,
+    },
+    {
+      text: 'Suggest best-practice project improvements',
+      icon: TipsAndUpdatesIcon,
+    },
+  ],
+};
+
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   sessionId,
   lastUsage,
   streamState,
   isAgentRunning,
-  screenKey = 'project',
+  scope = 'project',
   onConfirmTerminal,
   onClearError,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -66,6 +89,8 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   const { data: messages = [], isLoading } =
     useGetChatMessagesWithContext(sessionId);
   const { data: aiSettings } = useGetAISettings();
+  // The AI workspace shows the same list with larger type.
+  const isWorkspaceLook = useChatLook() === 'workspace';
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const bottomRef = React.useRef<HTMLDivElement | null>(null);
   const projectMemoryAssistantRole = 'assistant' as const;
@@ -170,71 +195,8 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     };
   }, [scrollToBottom]);
 
-  const emptyState = React.useMemo(() => {
-    if (screenKey === 'sql') {
-      return {
-        title: 'SQL Agent Ready',
-        subtitle:
-          'Run queries, inspect schema, and iterate faster with connection-aware assistance.',
-        bullets: [
-          {
-            text: 'Write and refine SQL for the active connection',
-            icon: <CodeIcon sx={{ fontSize: '0.9rem' }} />,
-          },
-          {
-            text: 'Explain query errors and suggest safe fixes',
-            icon: <ErrorOutlineIcon sx={{ fontSize: '0.9rem' }} />,
-          },
-          {
-            text: 'Generate quick exploration queries from plain language',
-            icon: <AutoFixHighIcon sx={{ fontSize: '0.9rem' }} />,
-          },
-        ],
-      };
-    }
-
-    if (screenKey === 'notebooks') {
-      return {
-        title: 'Notebook Agent Ready',
-        subtitle:
-          'Write and run Python and SQL cells with context from your notebook and connection.',
-        bullets: [
-          {
-            text: 'Write Python and SQL cells from a goal',
-            icon: <HistoryEduIcon sx={{ fontSize: '0.9rem' }} />,
-          },
-          {
-            text: 'Explain and fix failing cells',
-            icon: <BugReportIcon sx={{ fontSize: '0.9rem' }} />,
-          },
-          {
-            text: 'Explore DataFrames and variables in memory',
-            icon: <ExploreIcon sx={{ fontSize: '0.9rem' }} />,
-          },
-        ],
-      };
-    }
-
-    return {
-      title: 'dbt Agent Ready',
-      subtitle:
-        'Use the dbt agent to plan, write, and improve models with project context.',
-      bullets: [
-        {
-          text: 'Create or refactor dbt models and tests',
-          icon: <AccountTreeIcon sx={{ fontSize: '0.9rem' }} />,
-        },
-        {
-          text: 'Explain lineage and transformation intent',
-          icon: <ExploreIcon sx={{ fontSize: '0.9rem' }} />,
-        },
-        {
-          text: 'Suggest best-practice project improvements',
-          icon: <TipsAndUpdatesIcon sx={{ fontSize: '0.9rem' }} />,
-        },
-      ],
-    };
-  }, [screenKey]);
+  // What an empty chat says comes from whoever owns the scope.
+  const emptyState = useChatScope(scope)?.emptyState ?? DEFAULT_EMPTY_STATE;
 
   if (!sessionId) {
     return (
@@ -280,6 +242,28 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
         overflowY: 'auto',
         gap: 1,
         backgroundColor: 'background.paper',
+        // In the AI workspace the list scrolls over the whole pane (its
+        // scrollbar at the pane's edge) and the conversation keeps a
+        // readable column in the middle of it.
+        ...(isWorkspaceLook
+          ? {
+              '& > *': {
+                width: '100%',
+                maxWidth: WORKSPACE_MESSAGE_COLUMN,
+                alignSelf: 'center',
+                boxSizing: 'border-box',
+              },
+              scrollbarWidth: 'thin',
+              '&::-webkit-scrollbar': { width: 10 },
+              '&::-webkit-scrollbar-track': { background: 'transparent' },
+              '&::-webkit-scrollbar-thumb': {
+                backgroundColor: 'action.disabled',
+                borderRadius: 999,
+                border: '3px solid transparent',
+                backgroundClip: 'content-box',
+              },
+            }
+          : null),
       }}
     >
       {isLoading && (
@@ -291,63 +275,198 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       messages.length === 0 &&
       !isAgentRunning &&
       !projectMemoryPrompt ? (
-        <Box
-          sx={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            px: 3,
-            textAlign: 'center',
-          }}
-        >
-          <Stack spacing={1} sx={{ maxWidth: 420, alignItems: 'center' }}>
-            <Typography
-              variant="body2"
-              sx={{ fontWeight: 600, color: 'text.primary' }}
+        <>
+          {isWorkspaceLook && <WorkspaceEmptyState emptyState={emptyState} />}
+          {!isWorkspaceLook && (
+            <Box
+              sx={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                px: 3,
+                textAlign: 'center',
+              }}
             >
-              {emptyState.title}
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{ color: 'text.secondary', lineHeight: 1.5 }}
-            >
-              {emptyState.subtitle}
-            </Typography>
-            <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
-              {emptyState.bullets.map((item) => (
-                <Box
-                  key={item.text}
+              <Stack
+                spacing={isWorkspaceLook ? 1.5 : 1}
+                sx={{
+                  maxWidth: isWorkspaceLook ? 520 : 420,
+                  alignItems: 'center',
+                }}
+              >
+                <Typography
+                  variant="body2"
                   sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1,
-                    color: 'text.secondary',
-                    textAlign: 'left',
+                    fontWeight: 600,
+                    color: 'text.primary',
+                    ...(isWorkspaceLook ? { fontSize: 22 } : null),
                   }}
                 >
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      color: 'primary.main',
-                      opacity: 0.8,
-                    }}
-                  >
-                    {item.icon}
-                  </Box>
-                  <Typography variant="caption" sx={{ lineHeight: 1.45 }}>
-                    {item.text}
-                  </Typography>
-                </Box>
-              ))}
-            </Stack>
-          </Stack>
-        </Box>
+                  {emptyState.title}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    color: 'text.secondary',
+                    lineHeight: 1.5,
+                    ...(isWorkspaceLook ? { fontSize: 13.5 } : null),
+                  }}
+                >
+                  {emptyState.subtitle}
+                </Typography>
+                <Stack
+                  spacing={0.75}
+                  sx={{
+                    alignItems: 'flex-start',
+                    ...(isWorkspaceLook
+                      ? { '& .MuiTypography-caption': { fontSize: 13 } }
+                      : null),
+                  }}
+                >
+                  {emptyState.bullets.map((item) => (
+                    <Box
+                      key={item.text}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        color: 'text.secondary',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          color: 'primary.main',
+                          opacity: 0.8,
+                        }}
+                      >
+                        <item.icon sx={{ fontSize: '0.9rem' }} />
+                      </Box>
+                      <Typography variant="caption" sx={{ lineHeight: 1.45 }}>
+                        {item.text}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              </Stack>
+            </Box>
+          )}
+        </>
       ) : (
         <Stack
           spacing={0.25}
-          sx={{ minWidth: 0, overflowX: 'hidden', px: 1.5, pb: '50px' }}
+          sx={{
+            minWidth: 0,
+            overflowX: 'hidden',
+            // In the AI workspace the list keeps its full height, so the
+            // pane around it scrolls (scrollbar at the pane's edge) and not
+            // this column: `overflowX: hidden` would let it scroll itself.
+            ...(isWorkspaceLook ? { flexShrink: 0 } : null),
+            px: 1.5,
+            pb: '50px',
+            // Larger type in the AI workspace. The markdown parts set
+            // their size inline, hence the `!important`.
+            ...(isWorkspaceLook
+              ? {
+                  pt: 1.5,
+                  // New messages ease in.
+                  '@keyframes chatMessageIn': {
+                    from: { opacity: 0, transform: 'translateY(4px)' },
+                    to: { opacity: 1, transform: 'none' },
+                  },
+                  '& > *': { animation: 'chatMessageIn 0.28s ease-out' },
+                  '& .markdown-content': {
+                    '& p, & li, & ul, & ol': {
+                      fontSize: '14px !important',
+                      lineHeight: '1.65 !important',
+                    },
+                    // A little air between paragraphs and lists.
+                    '& p:not(:last-child)': { marginBottom: '10px !important' },
+                    '& ul, & ol': {
+                      margin: '8px 0 !important',
+                      paddingLeft: '22px !important',
+                      listStylePosition: 'outside !important',
+                    },
+                    '& li': { margin: '4px 0 !important', paddingLeft: '2px' },
+                    '& li::marker': { color: 'text.disabled' },
+                    // Headings: a touch larger, with room above them.
+                    '& h1, & h2, & h3, & h4, & h5, & h6': {
+                      fontWeight: '650 !important',
+                      letterSpacing: '-0.01em',
+                      margin: '18px 0 6px !important',
+                      lineHeight: 1.35,
+                    },
+                    '& > :first-child, & > :first-child > :first-child': {
+                      marginTop: '0 !important',
+                    },
+                    '& h1': { fontSize: '1.3rem !important' },
+                    '& h2': { fontSize: '1.15rem !important' },
+                    '& h3': { fontSize: '1.02rem !important' },
+                    '& h4, & h5, & h6': { fontSize: '0.92rem !important' },
+                    // Inline code: a soft grey pill, not red text.
+                    '& code.inline-code': {
+                      fontFamily:
+                        'ui-monospace, SFMono-Regular, Menlo, monospace !important',
+                      fontSize: '12.5px !important',
+                      fontWeight: '500 !important',
+                      color: (theme: any) =>
+                        `${theme.palette.text.primary} !important`,
+                      padding: '1px 6px !important',
+                      borderRadius: '6px !important',
+                      border: '1px solid',
+                      borderColor: (theme: any) =>
+                        theme.palette.mode === 'dark'
+                          ? 'rgba(255, 255, 255, 0.08)'
+                          : 'rgba(16, 24, 40, 0.08)',
+                    },
+                    '& a': {
+                      color: 'primary.main',
+                      textUnderlineOffset: '3px',
+                      textDecorationThickness: '1px',
+                    },
+                    '& blockquote': {
+                      margin: '10px 0',
+                      padding: '2px 0 2px 14px',
+                      borderLeft: '3px solid',
+                      borderColor: 'divider',
+                      color: 'text.secondary',
+                    },
+                    '& hr': {
+                      border: 0,
+                      height: '1px',
+                      margin: '18px 0',
+                      bgcolor: 'divider',
+                    },
+                    // Tables: a soft rounded frame, quiet header row.
+                    '& table': {
+                      borderCollapse: 'separate',
+                      borderSpacing: 0,
+                      margin: '10px 0',
+                      fontSize: '13px',
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                    },
+                    '& th': {
+                      fontWeight: 600,
+                      textAlign: 'left',
+                      color: 'text.secondary',
+                      bgcolor: 'action.hover',
+                    },
+                    '& th, & td': {
+                      padding: '7px 12px',
+                      borderBottom: '1px solid',
+                      borderColor: 'divider',
+                    },
+                    '& tr:last-child td': { borderBottom: 0 },
+                  },
+                }
+              : null),
+          }}
         >
           {messages.map((m, index) => {
             const showInlineCompactionDivider =
@@ -443,6 +562,12 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   }
                   showTokenCount={aiSettings?.chat?.showTokenCount}
                   orderedParts={m.metadata?.orderedParts}
+                  runDurationMs={
+                    m.role === 'assistant' &&
+                    typeof m.metadata?.durationMs === 'number'
+                      ? m.metadata.durationMs
+                      : undefined
+                  }
                 />
               </React.Fragment>
             );
@@ -573,7 +698,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 variant="caption"
                 sx={{
                   color: 'text.secondary',
-                  fontSize: '0.72rem',
+                  fontSize: isWorkspaceLook ? '0.82rem' : '0.72rem',
                   fontStyle: 'italic',
                   '@keyframes workingPulse': {
                     '0%, 100%': { opacity: 0.45 },
@@ -586,6 +711,21 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   ? 'Waiting for user input'
                   : 'Working'}
               </Typography>
+              {/* Since the message was sent; it keeps counting while the
+                  chat is off screen and while a prompt waits. */}
+              {streamState?.startedAt ? (
+                <Typography
+                  variant="caption"
+                  aria-label="Time since the message was sent"
+                  sx={{
+                    color: 'text.secondary',
+                    fontSize: isWorkspaceLook ? '0.82rem' : '0.72rem',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <RunElapsed startedAt={streamState.startedAt} />
+                </Typography>
+              ) : null}
               {!streamState?.pendingConfirm &&
                 [0, 1, 2].map((i) => (
                   <Box

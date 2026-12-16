@@ -10,6 +10,8 @@
 import type React from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import type * as monaco from 'monaco-editor';
+import type { AiProviderUi } from '../renderer/components/ai/providers/aiProviderUi';
+import type { AiSpeechCapabilities } from '../types/aiSpeech';
 import type { EditorTabState } from '../types/editor';
 import type {
   FileOpenCloseEvent,
@@ -44,10 +46,47 @@ import type {
   TerminalPanelDefinition,
   TerminalPanelState,
 } from '../renderer/components/terminal/panels/types';
+import type {
+  ChatCodeBlockProps,
+  ChatCodeBlockRenderer,
+  ChatCommand,
+  ChatCommandContext,
+  ChatContext,
+  ChatEmptyState,
+  ChatFileChangeDiscard,
+  ChatHeaderAction,
+  ChatHeaderMenuItem,
+  ChatInputAction,
+  ChatInputActionProps,
+  ChatMessageAction,
+  ChatMessageActionProps,
+  ChatScope,
+  ChatSidePanel,
+  ChatToolCall,
+  ChatToolCallRenderer,
+  ChatToolCallSummary,
+  ChatToolFileChange,
+  ChatToolWidget,
+  ChatToolWidgetProps,
+} from '../renderer/components/chat/contributions/types';
 
 export type { ConnectionFormProps, ConnectionUi };
 
+// How a kind of AI provider shows (`api.ai.providers.add`).
+export type {
+  AiProviderApiKeyField,
+  AiProviderBaseUrlField,
+  AiProviderCardActionsProps,
+  AiProviderErrorKind,
+  AiProviderFormSectionProps,
+  AiProviderFormState,
+  AiProviderOfferedModel,
+  AiProviderUi,
+} from '../renderer/components/ai/providers/aiProviderUi';
+
 export type { ProjectRunOption, ProjectTypeDefinition, ProjectTypeUi };
+
+export type { AiSpeechCapabilities };
 
 /**
  * A database an extension adds, UI side: its facts (`descriptor`, the same
@@ -59,6 +98,30 @@ export interface ExtensionConnectionUi {
   descriptor: ExtensionConnectionDescriptor;
   ui: Omit<ConnectionUi<any>, 'type'>;
 }
+
+export type {
+  ChatCodeBlockProps,
+  ChatCodeBlockRenderer,
+  ChatCommand,
+  ChatCommandContext,
+  ChatContext,
+  ChatEmptyState,
+  ChatFileChangeDiscard,
+  ChatHeaderAction,
+  ChatHeaderMenuItem,
+  ChatInputAction,
+  ChatInputActionProps,
+  ChatMessageAction,
+  ChatMessageActionProps,
+  ChatScope,
+  ChatSidePanel,
+  ChatToolCall,
+  ChatToolCallRenderer,
+  ChatToolCallSummary,
+  ChatToolFileChange,
+  ChatToolWidget,
+  ChatToolWidgetProps,
+};
 
 export type {
   EditorTabState,
@@ -404,7 +467,7 @@ export interface WorkspaceTab<S = any> {
   Sidebar: React.ComponentType<WorkspaceTabProps<S>>;
   Main: React.ComponentType<WorkspaceTabProps<S>>;
   /** The AI assistant to use while this tab is selected. */
-  assistant?: (state: S | null) => { screenKey: string; pageId?: string };
+  assistant?: (state: S | null) => { scope: string; pageId?: string };
 }
 
 /** What a schema view gets from the screen that shows it. */
@@ -635,6 +698,106 @@ export interface ExtensionRendererApi {
   readonly statusBar: {
     /** An entry at the right end of the status bar. */
     addItem: (item: StatusBarItem) => Disposable;
+  };
+  /**
+   * The AI assistant. The chat is Studio's; an extension adds to it. Every
+   * contribution gets the `ChatContext` of the chat it shows in, and
+   * leaves itself out of other chats with `when` (for example
+   * `when: (chat) => chat.scope === 'sql'`).
+   */
+  readonly ai: {
+    readonly providers: {
+      /**
+       * Says how a kind of AI provider shows: its entry in the Provider
+       * Type list and its fields in the Add/Edit dialog, its card in the
+       * settings, its image in the model picker of the chat, and the errors
+       * the chat words differently. The main half adds the same `type` with
+       * `api.ai.providers.add`.
+       */
+      add: (provider: AiProviderUi) => Disposable;
+    };
+    /**
+     * Speech, done by the AI providers the user configured (a kind of
+     * provider says it can with `speech` in its main-half definition). The
+     * API key never reaches the window.
+     */
+    readonly speech: {
+      /** What can be done right now. Ask again after the providers change. */
+      capabilities: () => Promise<AiSpeechCapabilities>;
+      /** The words of a recording (at most 25 MB). */
+      transcribe: (
+        audio: Blob,
+        options?: { language?: string },
+      ) => Promise<string>;
+      /** A text (at most 4 000 characters), spoken: the audio to play. */
+      synthesize: (text: string) => Promise<Blob>;
+      /**
+       * Asks the operating system for the microphone before the first
+       * recording. False when the user has to allow it in the system
+       * settings.
+       */
+      requestMicrophone: () => Promise<boolean>;
+    };
+    readonly chat: {
+      /**
+       * Says how the chat of one scope presents itself: its header badge,
+       * when it cannot be used yet, and its text while empty. For the
+       * extension that owns the screen whose chat uses the scope.
+       */
+      addScope: (scope: ChatScope) => Disposable;
+      readonly header: {
+        /** A button in the chat header, left of New Chat. */
+        addAction: (action: ChatHeaderAction) => Disposable;
+        /** An entry in the three-dots menu of the chat header. */
+        addMenuItem: (item: ChatHeaderMenuItem) => Disposable;
+      };
+      readonly input: {
+        /** A button under the message input, left of Send. */
+        addAction: (action: ChatInputAction) => Disposable;
+      };
+      readonly commands: {
+        /**
+         * Adds a slash command that does something in the window: `/name`
+         * in the message input runs it. A command that only sends a prompt
+         * is added from the main half (`api.ai.commands.add`). When both
+         * halves have a command of one name, this one runs.
+         */
+        add: (command: ChatCommand) => Disposable;
+      };
+      readonly message: {
+        /** A button under a finished assistant message, next to Copy. */
+        addAction: (action: ChatMessageAction) => Disposable;
+      };
+      readonly renderers: {
+        /**
+         * Renders the fenced code blocks of some languages in messages, in
+         * place of Studio's code box.
+         */
+        addCodeBlock: (renderer: ChatCodeBlockRenderer) => Disposable;
+        /**
+         * Says how the calls of some tools show in the chat: the line, the
+         * arguments and the result, and which project file a call wrote. A
+         * tool without a renderer gets Studio's general display.
+         */
+        addToolCall: (renderer: ChatToolCallRenderer) => Disposable;
+      };
+      readonly widgets: {
+        /**
+         * Shows a component right under the finished calls of some tools,
+         * without the user opening the call: a result as a table, a chart.
+         * It is how the full-window chat (scope `studio`) shows what the
+         * assistant did in place of a screen.
+         */
+        add: (widget: ChatToolWidget) => Disposable;
+      };
+      readonly panels: {
+        /**
+         * Adds a panel next to the conversation of the full-window chat,
+         * with its button in the chat header.
+         */
+        add: (panel: ChatSidePanel) => Disposable;
+      };
+    };
   };
   readonly ipc: {
     /** Calls a handler the main half registered with `api.ipc.handle`. */

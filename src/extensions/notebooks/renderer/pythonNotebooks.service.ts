@@ -47,6 +47,17 @@ export const pythonNotebooksService = {
   list: (connectionId: string): Promise<PythonNotebook[]> =>
     ipcRenderer.invoke('pythonNotebooks:list', connectionId),
 
+  /**
+   * The Python notebooks of a connection changed outside this window's own
+   * actions (the AI assistant created one).
+   */
+  onListChanged: (handler: (connectionId: string) => void): (() => void) =>
+    ipcRenderer.on('pythonNotebooks:list:changed', (...args: unknown[]) => {
+      const connectionId = (args[0] as { connectionId?: string } | undefined)
+        ?.connectionId;
+      if (connectionId) handler(connectionId);
+    }),
+
   get: (
     connectionId: string,
     notebookId: string,

@@ -1,141 +1,95 @@
+import type { ExtensionMainApi } from '../../../extensionApi/main';
 import AgentService from '../../../extensionApi/studioMain/agentService';
+import {
+  ANALYTICS_PAGE_OPERATION,
+  type AnalyticsPageAnswer,
+  type AnalyticsPageOp,
+  type AnalyticsPageRequest,
+} from '../shared/pageBridge';
 
-const pendingAnalyticsBridgeRequests = new Map<
-  string,
-  {
-    resolve: (value: any) => void;
-    reject: (reason?: unknown) => void;
-    timeout: ReturnType<typeof setTimeout>;
-    type: string;
-  }
->();
+/** Sent to the windows after the agent changed a stored page. */
+export const ANALYTICS_PAGES_CHANGED_CHANNEL = 'analyticsPages:changed';
 
-/** Fails everything that is waiting for the Analytics editor to answer. */
-export const rejectPendingAnalyticsRequests = (error: Error): void => {
-  pendingAnalyticsBridgeRequests.forEach(({ reject, timeout }) => {
-    clearTimeout(timeout);
-    reject(error);
-  });
-  pendingAnalyticsBridgeRequests.clear();
+/**
+ * How long `run` waits for the queries of an open page. The page runs them
+ * one after the other and answers when the last one is done, so this is much
+ * longer than the 15 s a bridge request gets by default.
+ */
+export const ANALYTICS_RUN_TIMEOUT_MS = 120_000;
+// The host gives up a little later, so the text below is what the agent gets.
+const HOST_TIMEOUT_MARGIN_MS = 5_000;
+
+let api: Pick<ExtensionMainApi, 'bridge' | 'ipc'> | null = null;
+
+/** Called once in `activate`. */
+export const bindAnalyticsBridge = (
+  mainApi: Pick<ExtensionMainApi, 'bridge' | 'ipc'>,
+): void => {
+  api = mainApi;
 };
 
 /**
- * The AI agent's way to the Analytics page that is open in the window: it
- * asks the Analytics editor over IPC and waits for the answer.
+ * The AI agent's way to an Analytics page that is open in the window of its
+ * chat: asks the Analytics editor over `api.bridge`. The window answers
+ * `open: false` at once when the page is not open there; the page tools then
+ * work on the stored page. An error of the editor is thrown with its text.
  */
-export class AnalyticsAgentBridge {
-  private static async requestAnalyticsBridge(
-    conversationId: number,
-    type: string,
-    requestChannel: string,
-    responseChannel: string,
-    payload: object = {},
-  ): Promise<any> {
-    const context = AgentService.getAgentContext(conversationId);
-    if (!context) {
-      throw new Error(`No active context for conversation ${conversationId}`);
-    }
-    if (context.screenKey !== 'analytics') {
-      throw new Error(
-        `Analytics bridge only available in Analytics screen (current: ${context.screenKey})`,
-      );
-    }
-    if (!context.connectionId) {
-      throw new Error('Analytics bridge requires an active connectionId');
-    }
-    if (!context.pageId) {
-      throw new Error('Analytics bridge requires an active pageId');
-    }
+export const askOpenAnalyticsPage = async <T>(
+  conversationId: number,
+  page: { connectionId: string; pageId: string },
+  op: AnalyticsPageOp,
+  args?: AnalyticsPageRequest['args'],
+): Promise<AnalyticsPageAnswer<T>> => {
+  if (!api) {
+    throw new Error('The Analytics extension is not running');
+  }
+  const request: AnalyticsPageRequest = { ...page, op, ...(args && { args }) };
+  // The window the chat is in; every window when the chat is not known.
+  const target = AgentService.getAgentContext(conversationId)?.event.sender;
 
-    const requestId = `analytics-bridge-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
+  if (op !== 'run') {
+    return api.bridge.request<AnalyticsPageAnswer<T>>(
+      ANALYTICS_PAGE_OPERATION,
+      request,
+      { target },
+    );
+  }
 
-    return new Promise<any>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        pendingAnalyticsBridgeRequests.delete(requestId);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stillRunning = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () =>
         reject(
           new Error(
-            `Timed out waiting for ${type} response from Analytics renderer`,
+            `The queries of the page are still running after ${
+              ANALYTICS_RUN_TIMEOUT_MS / 1000
+            } s. Read their state with analytics_active_page_get_results.`,
           ),
-        );
-      }, 15000);
-
-      pendingAnalyticsBridgeRequests.set(requestId, {
-        resolve,
-        reject,
-        timeout,
-        type: responseChannel,
-      });
-
-      context.event.sender.send(requestChannel, {
-        requestId,
-        conversationId,
-        connectionId: context.connectionId,
-        pageId: context.pageId,
-        ...payload,
-      });
-    });
-  }
-
-  public static resolveAnalyticsBridgeResponse(payload: {
-    requestId: string;
-    success: boolean;
-    error?: string;
-    [key: string]: any;
-  }): void {
-    const request = pendingAnalyticsBridgeRequests.get(payload.requestId);
-    if (!request) return;
-
-    pendingAnalyticsBridgeRequests.delete(payload.requestId);
-    clearTimeout(request.timeout);
-
-    if (payload.success) {
-      request.resolve(payload);
-    } else {
-      request.reject(
-        new Error(payload.error || 'Analytics renderer request failed'),
-      );
-    }
-  }
-
-  public static async requestAnalyticsEditorRead(conversationId: number) {
-    return this.requestAnalyticsBridge(
-      conversationId,
-      'analytics-read',
-      'agent:analytics:read-request',
-      'agent:analytics:read-response',
+        ),
+      ANALYTICS_RUN_TIMEOUT_MS,
     );
+  });
+  const answer = api.bridge.request<AnalyticsPageAnswer<T>>(
+    ANALYTICS_PAGE_OPERATION,
+    request,
+    { target, timeoutMs: ANALYTICS_RUN_TIMEOUT_MS + HOST_TIMEOUT_MARGIN_MS },
+  );
+  // Whichever loses the race still settles: nobody is left to hear it.
+  answer.catch(() => undefined);
+  try {
+    return await Promise.race([answer, stillRunning]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+};
 
-  public static async requestAnalyticsEditorUpdate(
-    conversationId: number,
-    markdownContent: string,
-  ) {
-    return this.requestAnalyticsBridge(
-      conversationId,
-      'analytics-update',
-      'agent:analytics:update-request',
-      'agent:analytics:update-response',
-      { markdownContent },
-    );
-  }
-
-  public static async requestAnalyticsEditorRun(conversationId: number) {
-    return this.requestAnalyticsBridge(
-      conversationId,
-      'analytics-run',
-      'agent:analytics:run-request',
-      'agent:analytics:run-response',
-    );
-  }
-
-  public static async requestAnalyticsEditorResults(conversationId: number) {
-    return this.requestAnalyticsBridge(
-      conversationId,
-      'analytics-query-results',
-      'agent:analytics:query-results-request',
-      'agent:analytics:query-results-response',
-    );
-  }
-}
+/**
+ * Tells the windows that a stored page changed, so the page list they hold
+ * is read again before the page is opened.
+ */
+export const notifyAnalyticsPagesChanged = (
+  connectionId: string,
+  pageId: string,
+): void => {
+  api?.ipc.send(ANALYTICS_PAGES_CHANGED_CHANNEL, { connectionId, pageId });
+};

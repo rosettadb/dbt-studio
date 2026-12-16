@@ -53,7 +53,7 @@ describe('Second Brain bounded performance gates', () => {
   it('keeps expected-size reads, searches, and prompt maps inside hard budgets', async () => {
     const runtime = new SecondBrainRuntimeService(service);
     const scope: SecondBrainScope = {
-      screenKey: 'project',
+      chatScope: 'project',
       projectId: 42,
       projectPath: '/tmp/project',
     };

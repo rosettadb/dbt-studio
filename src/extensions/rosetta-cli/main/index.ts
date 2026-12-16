@@ -66,7 +66,7 @@ const activate = (api: ExtensionMainApi): RosettaCliMainExports => {
 
   // The `rosetta` MCP server, when it is set to run locally, is the
   // installed CLI.
-  api.mcp.setServerCommand(
+  api.ai.mcp.setServerCommand(
     'rosetta',
     async () => (await SettingsService.loadSettings()).rosettaPath || undefined,
   );
