@@ -186,6 +186,7 @@ const Sql = () => {
     openConnectionTab,
     switchTab,
     closeTab,
+    closeTabs,
     closeTabsToLeft,
     closeTabsToRight,
     closeOtherTabs,
@@ -800,17 +801,18 @@ const Sql = () => {
   const showEditorTab = useCallback(() => {
     if (editorTabId && editorTabId !== activeTabId) switchTab(editorTabId);
   }, [editorTabId, activeTabId, switchTab]);
-  // A schema view tab whose view went away (its extension was switched
-  // off) is closed.
+  // Schema view tabs whose view went away (its extension was switched
+  // off) are closed, all at once so a tab that is left gets selected.
   useEffect(() => {
-    tabs
+    const goneTabIds = tabs
       .filter(
         (tab) =>
           tab.schemaView &&
           !schemaViews.some((view) => view.id === tab.schemaView?.viewId),
       )
-      .forEach((tab) => closeTab(tab.id));
-  }, [tabs, schemaViews, closeTab]);
+      .map((tab) => tab.id);
+    if (goneTabIds.length > 0) closeTabs(goneTabIds);
+  }, [tabs, schemaViews, closeTabs]);
 
   // Opened from a chat ("Open in SQL Editor") with `state.open`: the tab of
   // that connection, with the statement added to its SQL when it is not in

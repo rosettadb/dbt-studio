@@ -90,9 +90,17 @@ export const DataLakeInstanceDetails: React.FC<
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [currentTab, setCurrentTab] = useState(0);
-  // The ER Diagram tab comes from an extension; without one it isn't shown.
-  const hasErDiagram =
-    useSlot(STUDIO_SLOTS.dataLakeInstanceErDiagram).length > 0;
+  // The ER Diagram tab comes from an extension; without one that shows for
+  // this instance it isn't shown.
+  const erDiagramProps = {
+    instanceId: instance.id,
+    instanceName: instance.name,
+  };
+  const hasErDiagram = useSlot<Record<string, unknown>>(
+    STUDIO_SLOTS.dataLakeInstanceErDiagram,
+  ).some(
+    (contribution) => !contribution.when || contribution.when(erDiagramProps),
+  );
   // Its extension switched off while it is shown: back to the first tab.
   useEffect(() => {
     if (!hasErDiagram && currentTab === 4) setCurrentTab(0);
@@ -1001,7 +1009,7 @@ export const DataLakeInstanceDetails: React.FC<
             <React.Fragment key={instance.id}>
               <Slot
                 id={STUDIO_SLOTS.dataLakeInstanceErDiagram}
-                props={{ instanceId: instance.id, instanceName: instance.name }}
+                props={erDiagramProps}
               />
             </React.Fragment>
           )}

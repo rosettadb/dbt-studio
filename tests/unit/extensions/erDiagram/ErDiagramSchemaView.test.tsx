@@ -101,6 +101,46 @@ describe('ErDiagramSchemaView', () => {
     expect(screen.getByTestId('diagram')).toHaveTextContent('events');
   });
 
+  // A query that succeeds in the editor reloads the connection's tables;
+  // the open tab redraws from them and stays on its schema.
+  it('redraws its schema when the screen reloads the tables after a query', () => {
+    const before = [
+      { name: 'customers', schema: 'pk_a', columns: [] },
+      { name: 'events', schema: 'audit', columns: [] },
+    ] as unknown as SchemaViewProps['tables'];
+    const after = [
+      ...before,
+      { name: 'orders', schema: 'pk_a', columns: [] },
+    ] as unknown as SchemaViewProps['tables'];
+    const props: SchemaViewProps = {
+      connectionId: 'conn-1',
+      schema: 'pk_a',
+      tables: before,
+      schemaNames: ['audit', 'pk_a'],
+      isLoading: false,
+      error: null,
+      onClose: () => {},
+    };
+    const view = (changes: Partial<SchemaViewProps>) => (
+      <ThemeProvider theme={theme}>
+        {/* eslint-disable-next-line react/jsx-props-no-spreading */}
+        <ErDiagramSchemaView {...props} {...changes} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(view({}));
+    expect(screen.getByTestId('diagram')).toHaveTextContent('customers');
+
+    // While the tables reload they are empty: loading, not another schema.
+    rerender(view({ tables: [], isLoading: true }));
+    expect(screen.queryByTestId('diagram')).not.toBeInTheDocument();
+
+    rerender(view({ tables: after }));
+    expect(screen.getByTestId('diagram')).toHaveTextContent('customers,orders');
+    expect(screen.getByRole('combobox', { name: /Schema/ })).toHaveTextContent(
+      'pk_a',
+    );
+  });
+
   it('has no way back to the editor: it is a tab of its own', () => {
     show();
     expect(screen.getByText('ER Diagram')).toBeInTheDocument();

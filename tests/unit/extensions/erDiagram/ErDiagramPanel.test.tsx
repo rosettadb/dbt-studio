@@ -349,6 +349,25 @@ describe('ErDiagramPanel', () => {
       expect(diagram).toHaveAttribute('data-export-name', 'sales');
     });
 
+    it('remembers the layout and schema of an unnamed schema too', () => {
+      const unnamed = [{ ...tables[0], schema: '' }];
+      wrap(
+        <ErDiagramPanel
+          tables={unnamed}
+          storageKey="conn-1"
+          initialSchema=""
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveAttribute(
+        'data-layout-key',
+        JSON.stringify(['conn-1', '']),
+      );
+      expect(
+        window.localStorage.getItem('dbt-studio:er-diagram:last-schema:conn-1'),
+      ).toBe(JSON.stringify(''));
+    });
+
     it('remembers nothing without a storage key', () => {
       wrap(<ErDiagramPanel tables={tables} initialSchema="sales" />);
 

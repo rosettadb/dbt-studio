@@ -76,12 +76,6 @@ export const DataLakeTableDetails: React.FC = () => {
     tableName: string;
   }>();
   const [currentTab, setCurrentTab] = useState(0);
-  // The ER Diagram tab comes from an extension; without one it isn't shown.
-  const hasErDiagram = useSlot(STUDIO_SLOTS.dataLakeTableErDiagram).length > 0;
-  // Its extension switched off while it is shown: back to the first tab.
-  useEffect(() => {
-    if (!hasErDiagram && currentTab === 8) setCurrentTab(0);
-  }, [hasErDiagram, currentTab]);
 
   // Acquire connection for this DuckLake instance
   useDuckLakeConnection(instanceId);
@@ -91,6 +85,23 @@ export const DataLakeTableDetails: React.FC = () => {
     isLoading,
     error,
   } = useDuckLakeTableDetails(instanceId || '', tableName || '');
+
+  // The ER Diagram tab comes from an extension; without one that shows for
+  // this table it isn't shown.
+  const erDiagramProps = {
+    instanceId: instanceId || '',
+    schemaName: tableDetails?.schemaName,
+    tableName: tableDetails?.tableName,
+  };
+  const hasErDiagram = useSlot<Record<string, unknown>>(
+    STUDIO_SLOTS.dataLakeTableErDiagram,
+  ).some(
+    (contribution) => !contribution.when || contribution.when(erDiagramProps),
+  );
+  // Its extension switched off while it is shown: back to the first tab.
+  useEffect(() => {
+    if (!hasErDiagram && currentTab === 8) setCurrentTab(0);
+  }, [hasErDiagram, currentTab]);
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
     setCurrentTab(newValue);
@@ -235,14 +246,7 @@ export const DataLakeTableDetails: React.FC = () => {
       </TabPanel>
 
       <TabPanel value={currentTab} index={8}>
-        <Slot
-          id={STUDIO_SLOTS.dataLakeTableErDiagram}
-          props={{
-            instanceId: instanceId || '',
-            schemaName: tableDetails.schemaName,
-            tableName: tableDetails.tableName,
-          }}
-        />
+        <Slot id={STUDIO_SLOTS.dataLakeTableErDiagram} props={erDiagramProps} />
       </TabPanel>
     </Box>
   );

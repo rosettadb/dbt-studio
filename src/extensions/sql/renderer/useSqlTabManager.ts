@@ -102,6 +102,8 @@ export interface UseSqlTabManagerReturn {
   ) => SqlTabId;
   switchTab: (tabId: SqlTabId) => void;
   closeTab: (tabId: SqlTabId) => void;
+  /** Closes these tabs at once; the open tab, if closed, moves to the nearest one left. */
+  closeTabs: (tabIds: ReadonlyArray<SqlTabId>) => void;
   closeTabsToLeft: (tabId: SqlTabId) => void;
   closeTabsToRight: (tabId: SqlTabId) => void;
   closeOtherTabs: (tabId: SqlTabId) => void;
@@ -193,6 +195,27 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
       performClose(tabId);
     },
     [performClose],
+  );
+
+  const closeTabs = React.useCallback(
+    (tabIds: ReadonlyArray<SqlTabId>) => {
+      tabIds.forEach((tabId) => QueryResultStore.clear(tabId));
+      setTabs((current) => {
+        const isClosed = (tab: SqlTabState) => tabIds.includes(tab.id);
+        if (activeTabId && tabIds.includes(activeTabId)) {
+          const index = current.findIndex((tab) => tab.id === activeTabId);
+          const nextTab =
+            current.slice(index + 1).find((tab) => !isClosed(tab)) ??
+            current
+              .slice(0, index)
+              .reverse()
+              .find((tab) => !isClosed(tab));
+          setActiveTabId(nextTab ? nextTab.id : null);
+        }
+        return current.filter((tab) => !isClosed(tab));
+      });
+    },
+    [activeTabId],
   );
 
   const closeTabsToLeft = React.useCallback(
@@ -507,6 +530,7 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
     setSchemaViewTabSchema,
     switchTab,
     closeTab,
+    closeTabs,
     closeTabsToLeft,
     closeTabsToRight,
     closeOtherTabs,

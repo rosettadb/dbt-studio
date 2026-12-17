@@ -106,6 +106,67 @@ describe('SQL tab manager: schema view tabs', () => {
     expect(result.current.getTabByConnectionId('c1')?.query).toBe('select 1');
   });
 
+  describe('closing several tabs at once', () => {
+    // A SQL tab, then two schema view tabs: [sql, sales, audit].
+    const openThree = async () => {
+      const view = setUp();
+      const ids = { sql: '', sales: '', audit: '' };
+      await act(async () => {
+        ids.sql = await view.result.current.openConnectionTab(warehouse);
+      });
+      act(() => {
+        ids.sales = view.result.current.openSchemaViewTab(
+          warehouse,
+          er('sales'),
+        );
+      });
+      act(() => {
+        ids.audit = view.result.current.openSchemaViewTab(
+          warehouse,
+          er('audit'),
+        );
+      });
+      return { ...view, ids };
+    };
+
+    it('selects a tab that is left when the open one is closed', async () => {
+      const { result, ids } = await openThree();
+      act(() => result.current.switchTab(ids.sales));
+
+      act(() => result.current.closeTabs([ids.sales, ids.audit]));
+
+      expect(result.current.tabs.map((tab) => tab.id)).toEqual([ids.sql]);
+      expect(result.current.activeTabId).toBe(ids.sql);
+    });
+
+    it('moves to the next tab that is left, to the right first', async () => {
+      const { result, ids } = await openThree();
+      act(() => result.current.switchTab(ids.sql));
+
+      act(() => result.current.closeTabs([ids.sql, ids.sales]));
+
+      expect(result.current.activeTabId).toBe(ids.audit);
+    });
+
+    it('keeps the open tab when it is not closed', async () => {
+      const { result, ids } = await openThree();
+      act(() => result.current.switchTab(ids.sql));
+
+      act(() => result.current.closeTabs([ids.sales, ids.audit]));
+
+      expect(result.current.activeTabId).toBe(ids.sql);
+    });
+
+    it('selects nothing when no tab is left', async () => {
+      const { result, ids } = await openThree();
+
+      act(() => result.current.closeTabs([ids.sql, ids.sales, ids.audit]));
+
+      expect(result.current.tabs).toEqual([]);
+      expect(result.current.activeTabId).toBeNull();
+    });
+  });
+
   it('remembers schema view tabs across restarts', () => {
     const first = setUp();
     act(() => {

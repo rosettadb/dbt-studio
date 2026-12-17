@@ -117,7 +117,9 @@ export const ErDiagramPanel: React.FC<Props> = ({
     ) ?? schemaNames[0];
 
   useEffect(() => {
-    if (storageKey && shownSchema) saveErLastSchema(storageKey, shownSchema);
+    // An unnamed schema ('') is a schema too, so it is remembered as well.
+    if (storageKey && shownSchema !== undefined)
+      saveErLastSchema(storageKey, shownSchema);
   }, [storageKey, shownSchema]);
 
   const graph = useMemo(
@@ -188,7 +190,7 @@ export const ErDiagramPanel: React.FC<Props> = ({
           exportPrefix ? `${exportPrefix}-${shownSchema}` : shownSchema
         }
         layoutKey={
-          storageKey && shownSchema
+          storageKey && shownSchema !== undefined
             ? erLayoutKey(storageKey, shownSchema)
             : undefined
         }

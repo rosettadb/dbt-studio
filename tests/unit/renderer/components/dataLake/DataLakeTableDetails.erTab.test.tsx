@@ -75,6 +75,29 @@ describe('DataLake table page: ER Diagram tab', () => {
     }
   });
 
+  it('is not there when its only extension does not show for this table', () => {
+    const when = jest.fn(() => false);
+    const added = slotRegistry(STUDIO_SLOTS.dataLakeTableErDiagram).add({
+      id: 'er-diagram',
+      when,
+      Component: () => <div data-testid="table-er" />,
+    });
+    const view = show();
+    try {
+      expect(
+        screen.queryByRole('tab', { name: 'ER Diagram' }),
+      ).not.toBeInTheDocument();
+      expect(when).toHaveBeenCalledWith({
+        instanceId: 'lake-1',
+        schemaName: 'sales',
+        tableName: 'orders',
+      });
+    } finally {
+      view.unmount();
+      added.dispose();
+    }
+  });
+
   it('goes back to the first tab when its extension is switched off', () => {
     const added = slotRegistry(STUDIO_SLOTS.dataLakeTableErDiagram).add({
       id: 'er-diagram',
