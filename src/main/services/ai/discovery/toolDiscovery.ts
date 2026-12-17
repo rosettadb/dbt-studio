@@ -22,6 +22,13 @@ export interface DeferredToolset {
   description: string;
   /** The tools of the set, by name. */
   tools: Record<string, any>;
+  /**
+   * How to use the set (rules, formats, the state of the project), for a
+   * set whose tools cannot be used well from their descriptions alone.
+   * `useTools` returns it when the set is switched on; a set that is on
+   * from the start has it in the instructions (see `guidesOfActive`).
+   */
+  guide?: () => Promise<string> | string;
 }
 
 export interface ToolDiscovery {
@@ -43,9 +50,47 @@ export interface ToolDiscovery {
   activeTools: () => string[] | undefined;
   /** The ids of the toolsets that are switched on. */
   activeToolsets: () => string[];
+  /**
+   * Switches on the sets of tools the model called anyway (a call that
+   * failed validation never reaches the tool), so their definitions are
+   * offered from the next step on. For `prepareStep`.
+   */
+  noteCalledTools?: (toolNames: ReadonlyArray<string>) => void;
 }
 
 export const USE_TOOLS = 'useTools';
+
+/** The guide of a set, or '' when it has none or it cannot be built. */
+const guideOf = async (toolset: DeferredToolset): Promise<string> => {
+  if (!toolset.guide) return '';
+  try {
+    return (await toolset.guide()).trim();
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * The guides of the sets that are switched on, for the instructions: a set
+ * switched on in an earlier turn has no `useTools` result in this one.
+ */
+export async function guidesOfActive(
+  deferred: ReadonlyArray<DeferredToolset>,
+  discovery: ToolDiscovery,
+): Promise<string> {
+  const on = new Set(discovery.activeToolsets());
+  const guides = await Promise.all(
+    deferred
+      .filter((toolset) => on.has(toolset.id))
+      .map(async (toolset) => {
+        const guide = await guideOf(toolset);
+        return guide
+          ? `## How to use ${toolset.title ?? toolset.id}\n\n${guide}`
+          : '';
+      }),
+  );
+  return guides.filter(Boolean).join('\n\n');
+}
 
 /**
  * Sets up discovery for one run of an agent.
@@ -76,6 +121,19 @@ export function createToolDiscovery(options: {
   const active = new Set(
     (options.initiallyActive ?? []).filter((id) => byId.has(id)),
   );
+  // Sets whose guide the model has: given by useTools, or in the
+  // instructions for a set that is on from the start (guidesOfActive).
+  const guided = new Set(active);
+  // The set of each deferred tool. The tools that are always there win
+  // over a deferred one of the same name.
+  const setOfTool = new Map<string, DeferredToolset>();
+  deferred.forEach((toolset) =>
+    Object.keys(toolset.tools).forEach((name) => {
+      if (!(name in alwaysOn) && !setOfTool.has(name)) {
+        setOfTool.set(name, toolset);
+      }
+    }),
+  );
 
   const useTools = tool({
     description:
@@ -89,21 +147,69 @@ export function createToolDiscovery(options: {
     execute: async ({ toolsets }) => {
       const known = toolsets.filter((id) => byId.has(id));
       const unknown = toolsets.filter((id) => !byId.has(id));
-      known.forEach((id) => active.add(id));
-      return {
-        switchedOn: known.map((id) => {
+      known.forEach((id) => {
+        active.add(id);
+        guided.add(id);
+      });
+      const switchedOn = await Promise.all(
+        known.map(async (id) => {
           const toolset = byId.get(id)!;
+          const guide = await guideOf(toolset);
           return {
             id,
             ...(toolset.title ? { title: toolset.title } : {}),
             tools: Object.keys(toolset.tools),
+            ...(guide ? { guide } : {}),
           };
         }),
+      );
+      return {
+        switchedOn,
         ...(unknown.length > 0
           ? { unknown, available: Array.from(byId.keys()) }
           : {}),
       };
     },
+  });
+
+  // The model can call a tool of a set it never switched on: the AI SDK
+  // runs any tool of the agent; activeTools only decides which definitions
+  // the model is shown. It then guesses the parameters, and skips the
+  // set's guide. Such a call is not run: the set is switched on and the
+  // model is told to call again, with the guide.
+  const guardedTool = (
+    name: string,
+    original: any,
+    toolset: DeferredToolset,
+  ) =>
+    typeof original?.execute !== 'function'
+      ? original
+      : {
+          ...original,
+          execute: async (input: unknown, callOptions: unknown) => {
+            if (
+              active.has(toolset.id) &&
+              (guided.has(toolset.id) || !toolset.guide)
+            ) {
+              return original.execute(input, callOptions);
+            }
+            const wasOn = active.has(toolset.id);
+            active.add(toolset.id);
+            guided.add(toolset.id);
+            const guide = await guideOf(toolset);
+            return {
+              ok: false,
+              error: wasOn
+                ? `Read the guide of the ${toolset.title ?? toolset.id} tools first, then call ${name} again.`
+                : `${name} was not run: the ${toolset.title ?? toolset.id} tools ("${toolset.id}") were not switched on, so their parameters were not known. They are switched on now: call ${name} again with the parameters of its definition.`,
+              ...(guide ? { guide } : {}),
+            };
+          },
+        };
+
+  const deferredTools: Record<string, any> = {};
+  setOfTool.forEach((toolset, name) => {
+    deferredTools[name] = guardedTool(name, toolset.tools[name], toolset);
   });
 
   const index = deferred
@@ -117,7 +223,7 @@ export function createToolDiscovery(options: {
     // The tools that are always there win over a deferred one of the same
     // name, so switching a set on never changes what a name means.
     tools: {
-      ...Object.assign({}, ...deferred.map((toolset) => toolset.tools)),
+      ...deferredTools,
       ...alwaysOn,
       [USE_TOOLS]: useTools,
     },
@@ -134,8 +240,30 @@ ${index}`,
         .flatMap((toolset) => Object.keys(toolset.tools)),
     ],
     activeToolsets: () => Array.from(active),
+    noteCalledTools: (toolNames) =>
+      toolNames.forEach((name) => {
+        const toolset = setOfTool.get(name);
+        if (toolset) active.add(toolset.id);
+      }),
   };
 }
+
+/** The names of the tools called in the steps so far (AI SDK steps). */
+const calledToolNames = (args: unknown): string[] => {
+  const steps = (args as { steps?: any[] } | undefined)?.steps ?? [];
+  return steps.flatMap((step) =>
+    [...(step?.toolCalls ?? []), ...(step?.content ?? [])]
+      .filter(
+        (part: any) =>
+          part &&
+          typeof part.toolName === 'string' &&
+          (part.type === undefined ||
+            part.type === 'tool-call' ||
+            part.type === 'tool-error'),
+      )
+      .map((part: any) => part.toolName as string),
+  );
+};
 
 /**
  * Adds the tools on offer to what a `prepareStep` returns, so the agent's
@@ -148,6 +276,7 @@ export const withToolDiscovery =
   ) =>
   async (args: ARGS): Promise<RESULT & { activeTools?: string[] }> => {
     const prepared = await prepareStep(args);
+    discovery.noteCalledTools?.(calledToolNames(args));
     const activeTools = discovery.activeTools();
     return activeTools ? { ...prepared, activeTools } : prepared;
   };
@@ -171,6 +300,7 @@ export async function deferAiToolsets(
             toolset.description ??
             toolset.tools.map((info) => info.description).join('; '),
           tools: await toolset.createTools(context),
+          ...(toolset.guide ? { guide: () => toolset.guide!(context) } : {}),
         };
       } catch (error) {
         // eslint-disable-next-line no-console

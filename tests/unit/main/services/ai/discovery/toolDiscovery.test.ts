@@ -1,6 +1,7 @@
 import {
   createToolDiscovery,
   deferAiToolsets,
+  guidesOfActive,
   withToolDiscovery,
 } from '../../../../../../src/main/services/ai/discovery/toolDiscovery';
 
@@ -242,5 +243,149 @@ describe('tool discovery', () => {
         tools: { plain_a: 'a', plain_b: 'b' },
       },
     ]);
+  });
+});
+
+describe('toolset guides', () => {
+  const guided = [
+    {
+      id: 'pipeline',
+      description: 'Pipeline tools.',
+      tools: { studio_pipeline_generate: 'generates' },
+      guide: async () => 'Use plugin: dbt@v1 for dbt steps.',
+    },
+    {
+      id: 'broken',
+      description: 'A set whose guide fails.',
+      tools: { broken_tool: 'x' },
+      guide: () => {
+        throw new Error('no runner');
+      },
+    },
+    ...deferred,
+  ];
+
+  it('returns the guide when a set is switched on', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: guided });
+    const result = await useTools(discovery, ['pipeline', 'sql.editor']);
+    expect(result.switchedOn).toEqual([
+      {
+        id: 'pipeline',
+        tools: ['studio_pipeline_generate'],
+        guide: 'Use plugin: dbt@v1 for dbt steps.',
+      },
+      { id: 'sql.editor', tools: ['editor_read', 'editor_update'] },
+    ]);
+  });
+
+  it('switches a set on even when its guide cannot be built', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: guided });
+    const result = await useTools(discovery, ['broken']);
+    expect(result.switchedOn).toEqual([
+      { id: 'broken', tools: ['broken_tool'] },
+    ]);
+    expect(discovery.activeToolsets()).toEqual(['broken']);
+  });
+
+  it('puts the guides of sets already on into the instructions', async () => {
+    const discovery = createToolDiscovery({
+      alwaysOn,
+      deferred: guided,
+      initiallyActive: ['pipeline'],
+    });
+    await expect(guidesOfActive(guided, discovery)).resolves.toBe(
+      '## How to use pipeline\n\nUse plugin: dbt@v1 for dbt steps.',
+    );
+  });
+
+  it('has no guides when no guided set is on', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: guided });
+    await expect(guidesOfActive(guided, discovery)).resolves.toBe('');
+  });
+});
+
+describe('tools of a set that is not switched on', () => {
+  const run = jest.fn(async (input: any) => ({ ok: true, input }));
+  const sets = [
+    {
+      id: 'notebooks.cells',
+      title: 'Notebooks',
+      description: 'Work on notebooks.',
+      tools: { notebooks_cell_add: { description: 'adds', execute: run } },
+      guide: () => 'Cells take cellType and source.',
+    },
+    {
+      id: 'sql.editor',
+      description: 'The editor.',
+      tools: { editor_read: { description: 'reads', execute: run } },
+    },
+  ];
+  const call = (discovery: any, name: string, input: unknown) =>
+    discovery.tools[name].execute(input, { toolCallId: 'c', messages: [] });
+
+  beforeEach(() => run.mockClear());
+
+  it('does not run a call to a set that is off: switches it on and gives the guide', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    const result = await call(discovery, 'notebooks_cell_add', { x: 1 });
+    expect(run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('switched on now'),
+      guide: 'Cells take cellType and source.',
+    });
+    expect(discovery.activeToolsets()).toEqual(['notebooks.cells']);
+    // Called again, it runs.
+    await expect(
+      call(discovery, 'notebooks_cell_add', { x: 2 }),
+    ).resolves.toEqual({ ok: true, input: { x: 2 } });
+  });
+
+  it('runs the tools of a set switched on with useTools', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    await useTools(discovery, ['notebooks.cells']);
+    await call(discovery, 'notebooks_cell_add', { x: 3 });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the tools of a set that is on from the start', async () => {
+    const discovery = createToolDiscovery({
+      alwaysOn,
+      deferred: sets,
+      initiallyActive: ['notebooks.cells'],
+    });
+    await call(discovery, 'notebooks_cell_add', { x: 4 });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches on the set of a call that failed validation, from the next step on', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    const prepareStep = withToolDiscovery(discovery, () => ({}));
+    const prepared = await prepareStep({
+      steps: [
+        {
+          toolCalls: [],
+          content: [
+            { type: 'tool-error', toolName: 'editor_read', error: 'bad' },
+          ],
+        },
+      ],
+    } as any);
+    expect((prepared as any).activeTools).toEqual(
+      expect.arrayContaining(['editor_read']),
+    );
+    // A set without a guide runs from then on.
+    await call(discovery, 'editor_read', {});
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the guide once to a set switched on by a failed call', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    discovery.noteCalledTools!(['notebooks_cell_add']);
+    await expect(
+      call(discovery, 'notebooks_cell_add', {}),
+    ).resolves.toMatchObject({ ok: false, guide: expect.any(String) });
+    await call(discovery, 'notebooks_cell_add', {});
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

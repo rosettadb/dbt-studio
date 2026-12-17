@@ -99,6 +99,64 @@ const NOT_RUN_YET: AnalyticsPageResultsSummary = {
  * opened on), else the ones of the running chat. A page that is open in the
  * window of the chat is worked on in its editor; any other page in the store.
  */
+/** A route path for a new page that no page of the connection has yet. */
+function uniqueRoutePath(title: string, taken: ReadonlySet<string>): string {
+  const slug =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)+/g, '') || 'untitled';
+  let route = `/${slug}`;
+  for (let suffix = 2; taken.has(route); suffix += 1) {
+    route = `/${slug}-${suffix}`;
+  }
+  return route;
+}
+
+/**
+ * The tool that creates an Analytics page, for the Studio agent: the screen
+ * agent works on the page that is open, the Studio agent has none.
+ */
+export function createStudioAnalyticsPageCreateTool(
+  conversationId: number,
+  defaults: AnalyticsToolDefaults = {},
+) {
+  return {
+    analytics_page_create: tool({
+      description:
+        'Create a new Analytics page on a connection, as the "Create Page" button does. Returns its pageId; write its Markdown with analytics_active_page_write next.',
+      inputSchema: z.object({
+        title: z.string().min(1).describe('The title of the page'),
+        connectionId: CONNECTION_ID_INPUT,
+      }),
+      execute: async ({ title, connectionId: requested }) => {
+        const connectionId =
+          requested ||
+          defaults.connectionId ||
+          AgentService.getAgentContext(conversationId)?.connectionId;
+        if (!connectionId) return NO_CONNECTION;
+        const trimmed = title.trim();
+        const pages = await AnalyticsPagesService.list(connectionId);
+        const page = await AnalyticsPagesService.create(connectionId, {
+          title: trimmed,
+          routePath: uniqueRoutePath(
+            trimmed,
+            new Set(pages.map((existing) => existing.routePath)),
+          ),
+          markdownContent: `---\ntitle: "${trimmed.replace(/"/g, '\\"').replace(/\n/g, ' ')}"\n---\n`,
+        });
+        return {
+          success: true,
+          pageId: page.id,
+          title: page.title,
+          routePath: page.routePath,
+          ...pageMeta(connectionId, page.id),
+        };
+      },
+    }),
+  };
+}
+
 export function createStudioAnalyticsPagesTools(
   conversationId: number,
   defaults: AnalyticsToolDefaults = {},

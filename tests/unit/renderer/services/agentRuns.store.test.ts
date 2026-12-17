@@ -11,6 +11,7 @@ import {
   startAgentRun,
   subscribeToAgentRun,
   subscribeToRunningConversations,
+  toolErrorText,
 } from '../../../../src/renderer/services/agentRuns.store';
 import { QUERY_KEYS } from '../../../../src/renderer/config/constants';
 
@@ -489,5 +490,59 @@ describe('listening to the main process', () => {
     const unsubscribe = subscribeToAgentRun(undefined, jest.fn());
     expect(mockOnChunk).toBeUndefined();
     expect(() => unsubscribe()).not.toThrow();
+  });
+});
+
+describe('tool errors in the AI workspace', () => {
+  it('keeps the text of an Error object for a Studio agent run', async () => {
+    const run = deferredRun();
+    const result = startAgentRun(
+      9,
+      { content: 'Build a page', scope: 'studio' },
+      queryClient,
+    );
+    chunk(9, { type: 'tool-call', toolCallId: 'e1', toolName: 'write' });
+    chunk(9, {
+      type: 'tool-error',
+      toolCallId: 'e1',
+      error: new Error('Invalid input: markdownContent is required'),
+    });
+    const part = getAgentRunState(9).contentParts.find(
+      (p: any) => p.toolCallId === 'e1',
+    ) as any;
+    expect(part).toMatchObject({
+      status: 'error',
+      error: 'Invalid input: markdownContent is required',
+    });
+    expect(typeof part.error).toBe('string');
+    run.finish();
+    await result;
+  });
+
+  it('leaves the other chats as they are', async () => {
+    const run = deferredRun();
+    const result = startAgentRun(
+      10,
+      { content: 'Go', scope: 'project' },
+      queryClient,
+    );
+    const error = new Error('boom');
+    chunk(10, { type: 'tool-call', toolCallId: 'e2', toolName: 'write' });
+    chunk(10, { type: 'tool-error', toolCallId: 'e2', error });
+    const part = getAgentRunState(10).contentParts.find(
+      (p: any) => p.toolCallId === 'e2',
+    ) as any;
+    expect(part.error).toBe(error);
+    run.finish();
+    await result;
+  });
+
+  it.each([
+    ['text', 'boom', 'boom'],
+    ['an Error', new Error('bad args'), 'bad args'],
+    ['an object with a message', { message: 'nope' }, 'nope'],
+    ['another value', { code: 7 }, '{"code":7}'],
+  ])('turns %s into text', (_, value, text) => {
+    expect(toolErrorText(value)).toBe(text);
   });
 });

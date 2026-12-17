@@ -30,6 +30,31 @@ const ALLOWED_DBT_COMMANDS = [
   'seed',
   'clean',
 ];
+// The Studio agent (the full-window AI workspace, which has Autopilot) gets
+// build too. The project agent keeps the list above, unchanged.
+const STUDIO_AGENT_EXTRA_DBT_COMMANDS = ['build'];
+// Commands that start a server and never end: a tool call would wait for
+// them until it times out. Refused for the Studio agent.
+const LONG_RUNNING_DBT_COMMANDS = ['docs serve'];
+
+const STUDIO_AGENT_COMMANDS_DESCRIPTION =
+  'build, run, test, compile, seed, snapshot, source freshness, deps, debug, docs generate or clean. Pass only the subcommand ("build", not "dbt build"). Not docs serve: it starts a server that never ends.';
+
+function longRunningError(command: string): string | undefined {
+  const normalized = command.toLowerCase();
+  const match = LONG_RUNNING_DBT_COMMANDS.find(
+    (blocked) => normalized === blocked || normalized.startsWith(`${blocked} `),
+  );
+  return match
+    ? `Command not permitted: ${match}. It starts a server that keeps running; ask the user to run it from the terminal.`
+    : undefined;
+}
+
+/** The subcommand alone: the Studio agent's model often writes "dbt build". */
+function withoutDbtPrefix(command: string): string {
+  return command.replace(/^dbt\s+/i, '');
+}
+
 const MAX_FILE_SIZE = 500_000; // 500 KB
 const COMMAND_TIMEOUT = 120_000; // 2 minutes
 
@@ -65,8 +90,12 @@ function isAllowedCommand(command: string, allowedCommands: string[]): boolean {
 
 async function buildDbtProcessEnv(
   projectPath: string,
+  options: { plainOutput?: boolean } = {},
 ): Promise<Record<string, string | undefined>> {
-  const env = { ...process.env };
+  const env: Record<string, string | undefined> = { ...process.env };
+  // Plain output for the AI workspace's tool cards: without this dbt writes
+  // terminal colour codes (ESC[32mOK ESC[0m) that the cards show as text.
+  if (options.plainOutput) env.DBT_USE_COLORS = 'false';
   const profilesPath = path.join(projectPath, 'profiles.yml');
 
   if (!fs.existsSync(profilesPath)) {
@@ -110,6 +139,12 @@ export async function executeDbtCommand(opts: {
   requireApproval?: boolean;
   strictApproval?: boolean;
   allowedCommands?: string[];
+  /**
+   * The Studio agent (AI workspace): also allows build, drops a leading "dbt",
+   * refuses docs serve and runs dbt without colours. The project agent leaves
+   * it unset.
+   */
+  studioAgent?: boolean;
 }): Promise<any> {
   const {
     command,
@@ -121,13 +156,28 @@ export async function executeDbtCommand(opts: {
     toolName,
     requireApproval = true,
     strictApproval = false,
-    allowedCommands,
+    allowedCommands: givenAllowedCommands,
+    studioAgent = false,
   } = opts;
 
-  const normalizedCommand = normalizeCommand(command);
+  const normalizedCommand = studioAgent
+    ? withoutDbtPrefix(normalizeCommand(command))
+    : normalizeCommand(command);
+  const allowedCommands =
+    studioAgent && givenAllowedCommands && givenAllowedCommands.length > 0
+      ? [...givenAllowedCommands, ...STUDIO_AGENT_EXTRA_DBT_COMMANDS]
+      : givenAllowedCommands;
+  const baseAllowedCommands = studioAgent
+    ? [...ALLOWED_DBT_COMMANDS, ...STUDIO_AGENT_EXTRA_DBT_COMMANDS]
+    : ALLOWED_DBT_COMMANDS;
 
   if (isDbtRuntimeChanging()) {
     return { ok: false, error: DBT_RUNTIME_CHANGING_MESSAGE };
+  }
+
+  if (studioAgent) {
+    const longRunning = longRunningError(normalizedCommand);
+    if (longRunning) return { ok: false, error: longRunning };
   }
 
   if (allowedCommands && allowedCommands.length > 0) {
@@ -139,10 +189,10 @@ export async function executeDbtCommand(opts: {
     }
   } else {
     const baseCommand = normalizedCommand.split(' ')[0];
-    if (!ALLOWED_DBT_COMMANDS.includes(baseCommand)) {
+    if (!baseAllowedCommands.includes(baseCommand)) {
       return {
         ok: false,
-        error: `Command not permitted: ${baseCommand}. Allowed commands: ${ALLOWED_DBT_COMMANDS.join(', ')}`,
+        error: `Command not permitted: ${baseCommand}. Allowed commands: ${baseAllowedCommands.join(', ')}`,
       };
     }
   }
@@ -202,7 +252,9 @@ export async function executeDbtCommand(opts: {
       mainWindow.webContents.send('cli:output', `> ${displayCmd}\n`);
     }
 
-    const env = await buildDbtProcessEnv(projectPath);
+    const env = await buildDbtProcessEnv(projectPath, {
+      plainOutput: studioAgent,
+    });
 
     return await new Promise((resolve) => {
       const child = spawn(dbtExe, args, {
@@ -689,7 +741,10 @@ export function createDbtTools(
   projectPath: string,
   onFileWritten?: (filePath: string) => void,
   mainWindow?: BrowserWindow,
+  /** `studioAgent`: the tools of the AI workspace (see executeDbtCommand). */
+  options: { studioAgent?: boolean } = {},
 ) {
+  const studioAgent = options.studioAgent === true;
   return {
     readDbtModel: tool({
       description:
@@ -780,13 +835,16 @@ export function createDbtTools(
     }),
 
     runDbtCommand: tool({
-      description:
-        'Execute a dbt CLI command such as run, test, compile, or docs generate.',
+      description: studioAgent
+        ? `Execute a dbt CLI command: ${STUDIO_AGENT_COMMANDS_DESCRIPTION}`
+        : 'Execute a dbt CLI command such as run, test, compile, or docs generate.',
       inputSchema: z.object({
         command: z
           .string()
           .describe(
-            'dbt subcommand (e.g., "run", "test", "compile", "docs generate")',
+            studioAgent
+              ? 'dbt subcommand (e.g., "build", "run", "test", "compile", "docs generate")'
+              : 'dbt subcommand (e.g., "run", "test", "compile", "docs generate")',
           ),
         select: z
           .string()
@@ -805,6 +863,7 @@ export function createDbtTools(
           projectPath,
           mainWindow,
           toolName: 'runDbtCommand',
+          studioAgent,
           requireApproval: true,
           strictApproval: false,
         });
