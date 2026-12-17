@@ -1,18 +1,15 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
-import { TableErDiagramTab } from '../../../../../src/renderer/components/dataLake/tableDetails/TableErDiagramTab';
-import { erLayoutKey } from '../../../../../src/renderer/components/erDiagram/erDiagramStorage';
+import { TableErDiagramTab } from '../../../../src/extensions/er-diagram/renderer/TableErDiagramTab';
+import { erLayoutKey } from '../../../../src/extensions/er-diagram/renderer/erDiagramStorage';
 
-jest.mock(
-  '../../../../../src/renderer/controllers/duckLake.controller',
-  () => ({
-    useDuckLakeSchema: () => ({ data: undefined, isLoading: false }),
-    useDuckLakeInstance: () => ({ data: { name: 'solar_lake' } }),
-  }),
-);
+jest.mock('../../../../src/renderer/controllers/duckLake.controller', () => ({
+  useDuckLakeSchema: () => ({ data: undefined, isLoading: false }),
+  useDuckLakeInstance: () => ({ data: { name: 'solar_lake' } }),
+}));
 
 // The diagram itself is tested on its own; this shows what it was given.
-jest.mock('../../../../../src/renderer/components/erDiagram/ErDiagram', () => ({
+jest.mock('../../../../src/extensions/er-diagram/renderer/ErDiagram', () => ({
   ErDiagram: (props: Record<string, string>) => (
     <div
       data-testid="diagram"

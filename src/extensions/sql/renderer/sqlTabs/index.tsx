@@ -9,6 +9,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { connectionIcon } from '../../../../extensionApi/studio/connectionsRegistry';
+import type { SchemaView } from '../../../../extensionApi/renderer';
 import { SqlTabId, SqlTabState } from '../types';
 import { TabContextMenu } from '../../../../extensionApi/studio/tabContextMenu';
 import { copyText } from '../../../../extensionApi/studio/clipboard';
@@ -25,6 +26,8 @@ import {
 
 interface SqlTabProps {
   tab: SqlTabState;
+  /** The view a schema view tab shows; its icon stands for the tab. */
+  schemaView?: SchemaView;
   isActive: boolean;
   onSelect: () => void;
   onClose: () => void;
@@ -33,6 +36,7 @@ interface SqlTabProps {
 
 const SqlTab: React.FC<SqlTabProps> = ({
   tab,
+  schemaView,
   isActive,
   onSelect,
   onClose,
@@ -45,8 +49,16 @@ const SqlTab: React.FC<SqlTabProps> = ({
 
   // Get connection type icon
   const icon = connectionIcon(tab.connectionType);
+  // A schema view tab is named after its schema ("default" when unnamed).
+  const schemaLabel = tab.schemaView
+    ? tab.schemaView.schema || 'default'
+    : undefined;
+  const title = schemaLabel ?? tab.connectionName;
 
-  const tooltipText = `${tab.connectionName} (${tab.connectionType})`;
+  const tooltipText =
+    schemaLabel !== undefined
+      ? `${tab.connectionName} (${tab.connectionType}) · ${schemaLabel}`
+      : `${tab.connectionName} (${tab.connectionType})`;
 
   return (
     <Tooltip
@@ -94,12 +106,15 @@ const SqlTab: React.FC<SqlTabProps> = ({
             <ErrorOutlineIcon color="error" fontSize="small" />
           </Tooltip>
         )}
-        {icon && <TabIcon src={icon} alt={tab.connectionType} />}
-        <TabTitle>{tab.connectionName}</TabTitle>
+        {schemaView && (
+          <schemaView.icon sx={{ fontSize: 16, color: 'text.secondary' }} />
+        )}
+        {!schemaView && icon && <TabIcon src={icon} alt={tab.connectionType} />}
+        <TabTitle>{title}</TabTitle>
         <IconButton
           size="small"
           onClick={handleClose}
-          aria-label={`Close ${tab.connectionName} tab`}
+          aria-label={`Close ${title} tab`}
           sx={{
             ml: 0.5,
             width: 20,
@@ -125,6 +140,8 @@ interface SqlTabManagerProps {
   onCloseToRight?: (tabId: SqlTabId) => void;
   onCloseAll?: () => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
+  /** The schema views a tab can show, for their icons. */
+  schemaViews?: ReadonlyArray<SchemaView>;
   actions?: React.ReactNode;
 }
 
@@ -143,6 +160,7 @@ export const SqlTabManager: React.FC<SqlTabManagerProps> = ({
   onCloseToRight,
   onCloseAll,
   onReorder,
+  schemaViews,
   actions,
 }) => {
   const [dragState, setDragState] = React.useState<DragState>({
@@ -240,6 +258,10 @@ export const SqlTabManager: React.FC<SqlTabManagerProps> = ({
         >
           <SqlTab
             tab={tab}
+            schemaView={
+              tab.schemaView &&
+              schemaViews?.find((view) => view.id === tab.schemaView?.viewId)
+            }
             isActive={tab.id === activeTabId}
             onSelect={() => onSelect(tab.id)}
             onClose={() => onClose(tab.id)}
@@ -334,21 +356,23 @@ export const SqlTabManager: React.FC<SqlTabManagerProps> = ({
         extras={
           contextTab && (
             <>
-              <MenuItem
-                dense
-                onClick={() => {
-                  setContextMenu(null);
-                  copyText(contextTab.query);
-                }}
-                sx={{ py: 0.5, minHeight: 'auto', fontSize: '0.8rem' }}
-              >
-                <ListItemIcon sx={{ minWidth: 28 }}>
-                  <ContentCopyIcon fontSize="small" />
-                </ListItemIcon>
-                <ListItemText primaryTypographyProps={{ fontSize: '0.8rem' }}>
-                  Copy Query
-                </ListItemText>
-              </MenuItem>
+              {!contextTab.schemaView && (
+                <MenuItem
+                  dense
+                  onClick={() => {
+                    setContextMenu(null);
+                    copyText(contextTab.query);
+                  }}
+                  sx={{ py: 0.5, minHeight: 'auto', fontSize: '0.8rem' }}
+                >
+                  <ListItemIcon sx={{ minWidth: 28 }}>
+                    <ContentCopyIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primaryTypographyProps={{ fontSize: '0.8rem' }}>
+                    Copy Query
+                  </ListItemText>
+                </MenuItem>
+              )}
 
               <MenuItem
                 dense

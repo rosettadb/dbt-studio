@@ -60,6 +60,13 @@ export class SchemaTreeComponent extends BasePage {
     );
   }
 
+  /** A button at the far right of a schema row (`er-diagram`). */
+  schemaRowAction(schema: string, action: 'er-diagram'): Locator {
+    return this.schemaRow(schema).locator(
+      `[data-testid="schema-tree-row-action-${action}"]`,
+    );
+  }
+
   menuItem(action: SchemaTreeMenuAction): Locator {
     return this.page.locator(`[data-testid="schema-tree-menu-${action}"]`);
   }

@@ -4,14 +4,14 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   ErDiagramPanel,
   LARGE_SCHEMA_TABLES,
-} from '../../../../../src/renderer/components/erDiagram/ErDiagramPanel';
+} from '../../../../src/extensions/er-diagram/renderer/ErDiagramPanel';
 import type {
   ErGraph,
   ErTableInput,
-} from '../../../../../src/renderer/components/erDiagram/buildErGraph';
+} from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
 
 // React Flow can't lay out in jsdom; the stub shows what it was given.
-jest.mock('../../../../../src/renderer/components/erDiagram/ErDiagram', () => ({
+jest.mock('../../../../src/extensions/er-diagram/renderer/ErDiagram', () => ({
   ErDiagram: ({
     graph,
     layoutKey,
@@ -103,6 +103,22 @@ describe('ErDiagramPanel', () => {
     fireEvent.click(screen.getByRole('option', { name: 'audit' }));
 
     expect(screen.getByTestId('diagram')).toHaveTextContent('events');
+  });
+
+  it('tells its host the schema picked in the dropdown', () => {
+    const onSchemaChange = jest.fn();
+    wrap(
+      <ErDiagramPanel
+        tables={tables}
+        initialSchema="sales"
+        onSchemaChange={onSchemaChange}
+      />,
+    );
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'audit' }));
+
+    expect(onSchemaChange).toHaveBeenCalledWith('audit');
   });
 
   it('shows only the kinds of line the diagram has in the legend', () => {

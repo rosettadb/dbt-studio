@@ -46,6 +46,8 @@ type Props = {
   headerStart?: React.ReactNode;
   /** Spacing of the header row, which differs between a window and a tab. */
   headerSx?: SxProps<Theme>;
+  /** Called with the schema picked in the dropdown. */
+  onSchemaChange?: (schema: string) => void;
 };
 
 const LegendLine: React.FC<{ dashed?: boolean; label: string }> = ({
@@ -89,6 +91,7 @@ export const ErDiagramPanel: React.FC<Props> = ({
   error,
   headerStart,
   headerSx,
+  onSchemaChange,
 }) => {
   // Empty schemas are listed too, like in the tree, and show "No tables".
   const schemaNames = useMemo(() => {
@@ -239,7 +242,10 @@ export const ErDiagramPanel: React.FC<Props> = ({
               size="small"
               label="Schema"
               value={shownSchema ?? ''}
-              onChange={(e) => setSchema(e.target.value)}
+              onChange={(e) => {
+                setSchema(e.target.value);
+                onSchemaChange?.(e.target.value);
+              }}
               sx={{ minWidth: 200 }}
               data-testid="er-diagram-schema-select"
             >

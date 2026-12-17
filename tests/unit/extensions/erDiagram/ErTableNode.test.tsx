@@ -5,8 +5,8 @@ import type { NodeProps } from 'reactflow';
 import {
   ErTableNode,
   type ErTableNodeData,
-} from '../../../../../src/renderer/components/erDiagram/ErTableNode';
-import { buildErGraph } from '../../../../../src/renderer/components/erDiagram/buildErGraph';
+} from '../../../../src/extensions/er-diagram/renderer/ErTableNode';
+import { buildErGraph } from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
 
 // React Flow can't draw in jsdom. The toolbar renders in place, like the
 // real one does in React's tree.

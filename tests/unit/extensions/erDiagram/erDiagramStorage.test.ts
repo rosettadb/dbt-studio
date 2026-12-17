@@ -6,8 +6,8 @@ import {
   saveErLastSchema,
   saveErLayout,
   saveErViewOptions,
-} from '../../../../../src/renderer/components/erDiagram/erDiagramStorage';
-import { DEFAULT_ER_VIEW_OPTIONS } from '../../../../../src/renderer/components/erDiagram/erDiagramView';
+} from '../../../../src/extensions/er-diagram/renderer/erDiagramStorage';
+import { DEFAULT_ER_VIEW_OPTIONS } from '../../../../src/extensions/er-diagram/renderer/erDiagramView';
 
 describe('erDiagramStorage', () => {
   beforeEach(() => window.localStorage.clear());

@@ -3,11 +3,11 @@ import {
   relatedTablesGraph,
   type ErColumnInput,
   type ErTableInput,
-} from '../../../../../src/renderer/components/erDiagram/buildErGraph';
+} from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
 import {
   duckLakeErTables,
   duckLakeSchemaNames,
-} from '../../../../../src/renderer/components/erDiagram/duckLakeErTables';
+} from '../../../../src/extensions/er-diagram/renderer/duckLakeErTables';
 
 const col = (name: string, extra: Partial<ErColumnInput> = {}) => ({
   name,

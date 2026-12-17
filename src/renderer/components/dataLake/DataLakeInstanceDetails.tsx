@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQueryClient } from 'react-query';
 import {
   Box,
@@ -53,7 +53,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import moment from 'moment';
 import { DataLakeTablesView } from './DataLakeTablesView';
-import { DataLakeInstanceErDiagram } from './DataLakeInstanceErDiagram';
+import { Slot, STUDIO_SLOTS, useSlot } from '../../../extensionApi/renderer';
 import {
   DataLakePageHeader,
   DataLakeTableContainer,
@@ -90,6 +90,13 @@ export const DataLakeInstanceDetails: React.FC<
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [currentTab, setCurrentTab] = useState(0);
+  // The ER Diagram tab comes from an extension; without one it isn't shown.
+  const hasErDiagram =
+    useSlot(STUDIO_SLOTS.dataLakeInstanceErDiagram).length > 0;
+  // Its extension switched off while it is shown: back to the first tab.
+  useEffect(() => {
+    if (!hasErDiagram && currentTab === 4) setCurrentTab(0);
+  }, [hasErDiagram, currentTab]);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   // Use the health check mutation for test connection
@@ -851,7 +858,13 @@ export const DataLakeInstanceDetails: React.FC<
           <Tab icon={<Info />} label="Overview" iconPosition="start" />
           <Tab icon={<History />} label="History" iconPosition="start" />
           <Tab icon={<Timeline />} label="Activity" iconPosition="start" />
-          <Tab icon={<AccountTree />} label="ER Diagram" iconPosition="start" />
+          {hasErDiagram && (
+            <Tab
+              icon={<AccountTree />}
+              label="ER Diagram"
+              iconPosition="start"
+            />
+          )}
         </Tabs>
         <Box>
           {currentTab === 0 && <DataLakeTablesView instanceId={instance.id} />}
@@ -983,13 +996,14 @@ export const DataLakeInstanceDetails: React.FC<
             </Typography>
           )}
           {currentTab === 4 && (
-            <DataLakeInstanceErDiagram
-              // A fresh panel per instance, so none of another instance's
-              // schema carries over or gets remembered for this one.
-              key={instance.id}
-              instanceId={instance.id}
-              instanceName={instance.name}
-            />
+            // A fresh panel per instance, so none of another instance's
+            // schema carries over or gets remembered for this one.
+            <React.Fragment key={instance.id}>
+              <Slot
+                id={STUDIO_SLOTS.dataLakeInstanceErDiagram}
+                props={{ instanceId: instance.id, instanceName: instance.name }}
+              />
+            </React.Fragment>
           )}
         </Box>
       </Box>

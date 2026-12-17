@@ -140,7 +140,7 @@ test.describe('SQL Editor - Data tree interactions', () => {
     expect(await sqlEditor.getQueryText()).toContain(`main.${TABLE}`);
   });
 
-  test('right-click a schema → Show ER diagram draws it in the editor area', async ({
+  test('right-click a schema → Show ER diagram draws it in a tab of its own', async ({
     electronApp,
   }) => {
     const mainWindow = await findStableWindow(electronApp);
@@ -169,9 +169,14 @@ test.describe('SQL Editor - Data tree interactions', () => {
 
     await tree.runSchemaAction('main', 'er-diagram');
 
-    // The diagram takes the editor's place; the editor is only hidden.
+    // The diagram opens in a tab named after the schema; the editor of the
+    // connection is only hidden behind it.
     const diagram = mainWindow.getByTestId('sql-er-diagram');
     await expect(diagram).toBeVisible();
+    await expect(sqlEditor.editorTab('main')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expect(sqlEditor.monacoEditor).toBeHidden();
     await Promise.all(
       [TABLE, 'e2e_customers', 'e2e_invoices'].map((table) =>
@@ -185,8 +190,45 @@ test.describe('SQL Editor - Data tree interactions', () => {
     await expect(diagram).not.toContainText('1 relationships');
     await expect(diagram).not.toContainText('matched by name');
 
-    await diagram.getByRole('button', { name: 'Back to editor' }).click();
+    // Closing the tab goes back to the editor.
+    await sqlEditor.closeEditorTab('main');
+    await expect(diagram).toBeHidden();
+    await expect(sqlEditor.editorTab('main')).toHaveCount(0);
+    await expect(sqlEditor.monacoEditor).toBeVisible();
+  });
+
+  test('the ER diagram button of a schema row opens one tab, without expanding the schema', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const sqlEditor = new SqlEditorPage(mainWindow);
+    const tree = new SchemaTreeComponent(mainWindow);
+
+    await tree.expandSchema('main');
+    await tree.expectTableVisible(TABLE);
+    // Collapse it again: the button must not expand it.
+    await tree.schemaRow('main').click();
+    await expect(tree.tableRow(TABLE)).toHaveCount(0);
+
+    const button = tree.schemaRowAction('main', 'er-diagram');
+    await button.click();
+
+    const diagram = mainWindow.getByTestId('sql-er-diagram');
+    await expect(diagram).toBeVisible();
+    await expect(
+      diagram.locator('.react-flow__node').filter({ hasText: TABLE }),
+    ).toBeVisible();
+    await expect(tree.tableRow(TABLE)).toHaveCount(0);
+
+    // Clicking it again goes to the open tab instead of opening another.
+    await button.click();
+    await expect(sqlEditor.editorTab('main')).toHaveCount(1);
+
+    // Writing into the editor from the tree goes back to the editor tab.
+    await tree.expandSchema('main');
+    await tree.runTableAction(TABLE, 'generate-select');
     await expect(diagram).toBeHidden();
     await expect(sqlEditor.monacoEditor).toBeVisible();
+    expect(await sqlEditor.getQueryText()).toContain(`main.${TABLE}`);
   });
 });

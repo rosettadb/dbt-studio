@@ -2,13 +2,13 @@ import {
   buildErGraph,
   type ErColumnInput,
   type ErTableInput,
-} from '../../../../../src/renderer/components/erDiagram/buildErGraph';
+} from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
 import {
   DEFAULT_ER_VIEW_OPTIONS,
   columnsForDetailLevel,
   hiddenErElements,
   relatedErElements,
-} from '../../../../../src/renderer/components/erDiagram/erDiagramView';
+} from '../../../../src/extensions/er-diagram/renderer/erDiagramView';
 
 const col = (name: string, extra: Partial<ErColumnInput> = {}) => ({
   name,

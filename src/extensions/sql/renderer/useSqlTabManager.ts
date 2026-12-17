@@ -93,6 +93,13 @@ export interface UseSqlTabManagerReturn {
     name: string;
     type: string;
   }) => Promise<SqlTabId>;
+  /** Names a schema view tab after the schema its view now shows. */
+  setSchemaViewTabSchema: (tabId: SqlTabId, schema: string) => void;
+  /** Opens the tab of a schema view, or goes to it when it is open. */
+  openSchemaViewTab: (
+    connection: { id: string; name: string; type: string },
+    schemaView: { viewId: string; schema: string },
+  ) => SqlTabId;
   switchTab: (tabId: SqlTabId) => void;
   closeTab: (tabId: SqlTabId) => void;
   closeTabsToLeft: (tabId: SqlTabId) => void;
@@ -327,7 +334,9 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
 
   const getTabByConnectionId = React.useCallback(
     (connectionId: string) =>
-      tabsRef.current.find((tab) => tab.connectionId === connectionId),
+      tabsRef.current.find(
+        (tab) => tab.connectionId === connectionId && !tab.schemaView,
+      ),
     [],
   );
 
@@ -339,7 +348,7 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
     }): Promise<SqlTabId> => {
       // Check if tab already exists for this connection
       const existingTab = tabsRef.current.find(
-        (tab) => tab.connectionId === connection.id,
+        (tab) => tab.connectionId === connection.id && !tab.schemaView,
       );
 
       if (existingTab) {
@@ -378,6 +387,68 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
       return id;
     },
     [],
+  );
+
+  const openSchemaViewTab = React.useCallback(
+    (
+      connection: { id: string; name: string; type: string },
+      schemaView: { viewId: string; schema: string },
+    ): SqlTabId => {
+      const existingTab = tabsRef.current.find(
+        (tab) =>
+          tab.connectionId === connection.id &&
+          tab.schemaView?.viewId === schemaView.viewId &&
+          tab.schemaView.schema === schemaView.schema,
+      );
+      if (existingTab?.schemaView) {
+        const reopened: SqlTabState = {
+          ...existingTab,
+          schemaView: {
+            ...existingTab.schemaView,
+            opens: (existingTab.schemaView.opens ?? 0) + 1,
+          },
+        };
+        setTabs((current) => {
+          const updated = current.map((tab) =>
+            tab.id === existingTab.id ? reopened : tab,
+          );
+          tabsRef.current = updated;
+          return updated;
+        });
+        setActiveTabId(existingTab.id);
+        return existingTab.id;
+      }
+
+      const newTab: SqlTabState = {
+        id: uuidV4(),
+        connectionId: connection.id,
+        connectionName: connection.name,
+        connectionType: connection.type,
+        query: '',
+        isModified: false,
+        isLoading: false,
+        schemaView,
+      };
+      setTabs((current) => {
+        const updated = [...current, newTab];
+        tabsRef.current = updated;
+        return updated;
+      });
+      setActiveTabId(newTab.id);
+      return newTab.id;
+    },
+    [],
+  );
+
+  const setSchemaViewTabSchema = React.useCallback(
+    (tabId: SqlTabId, schema: string) => {
+      updateTab(tabId, (tab) =>
+        tab.schemaView
+          ? { ...tab, schemaView: { ...tab.schemaView, schema } }
+          : tab,
+      );
+    },
+    [updateTab],
   );
 
   // Unsaved changes dialog handlers
@@ -432,6 +503,8 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
     activeTab,
     isHydrated,
     openConnectionTab,
+    openSchemaViewTab,
+    setSchemaViewTabSchema,
     switchTab,
     closeTab,
     closeTabsToLeft,

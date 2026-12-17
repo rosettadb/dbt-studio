@@ -4,17 +4,13 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   ErDiagramSchemaView,
   erDiagramSchemaView,
-} from '../../../../../src/renderer/components/erDiagram/ErDiagramSchemaView';
-import { erLayoutKey } from '../../../../../src/renderer/components/erDiagram/erDiagramStorage';
-import type { ErGraph } from '../../../../../src/renderer/components/erDiagram/buildErGraph';
-import { schemaViewRegistry } from '../../../../../src/extensionHost/renderer/contributions.renderer';
-import {
-  STUDIO_WORKSPACES,
-  type SchemaViewProps,
-} from '../../../../../src/extensionApi/renderer';
+} from '../../../../src/extensions/er-diagram/renderer/ErDiagramSchemaView';
+import { erLayoutKey } from '../../../../src/extensions/er-diagram/renderer/erDiagramStorage';
+import type { ErGraph } from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
+import type { SchemaViewProps } from '../../../../src/extensionApi/renderer';
 
 // React Flow can't lay out in jsdom; the stub shows what it was given.
-jest.mock('../../../../../src/renderer/components/erDiagram/ErDiagram', () => ({
+jest.mock('../../../../src/extensions/er-diagram/renderer/ErDiagram', () => ({
   ErDiagram: ({
     graph,
     layoutKey,
@@ -70,10 +66,7 @@ const show = (props: Partial<SchemaViewProps> = {}) =>
 describe('ErDiagramSchemaView', () => {
   beforeEach(() => localStorage.clear());
 
-  it('is a schema view of the SQL Editor', () => {
-    expect(schemaViewRegistry(STUDIO_WORKSPACES.sql).list()).toContain(
-      erDiagramSchemaView,
-    );
+  it('is named for the menu entry, row button and tab', () => {
     expect(erDiagramSchemaView.id).toBe('er-diagram');
     expect(erDiagramSchemaView.label).toBe('Show ER diagram');
   });
@@ -97,10 +90,22 @@ describe('ErDiagramSchemaView', () => {
     );
   });
 
-  it('goes back to the editor', () => {
-    const onClose = jest.fn();
-    show({ onClose });
-    fireEvent.click(screen.getByRole('button', { name: 'Back to editor' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+  it('tells the screen the schema picked, so the tab is named after it', () => {
+    const onSchemaChange = jest.fn();
+    show({ onSchemaChange });
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'audit' }));
+
+    expect(onSchemaChange).toHaveBeenCalledWith('audit');
+    expect(screen.getByTestId('diagram')).toHaveTextContent('events');
+  });
+
+  it('has no way back to the editor: it is a tab of its own', () => {
+    show();
+    expect(screen.getByText('ER Diagram')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Back to editor' }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -196,7 +196,19 @@ const Sql = () => {
     setTabError,
     markTabSaved,
     reorderTabs,
+    openSchemaViewTab,
+    setSchemaViewTabSchema,
   } = tabManager;
+  // The editor tab of the open connection: the open tab itself, or, while a
+  // schema view tab (the ER diagram is one) is in front, the connection's
+  // SQL tab. Its editor stays mounted behind the view, so queries, results
+  // and the Data tree's actions keep going to it.
+  const editorTab = activeTab?.schemaView
+    ? tabs.find(
+        (tab) => !tab.schemaView && tab.connectionId === activeTab.connectionId,
+      )
+    : activeTab;
+  const editorTabId = editorTab?.id ?? null;
 
   // Extract only stable connection-identity fields from the active tab.
   // Using the whole `activeTab` object as a dependency would cause connectionInput
@@ -619,24 +631,24 @@ const Sql = () => {
   // Handle query change
   const handleQueryChange = useCallback(
     (query: string) => {
-      if (activeTabId) {
-        updateTabQuery(activeTabId, query);
+      if (editorTabId) {
+        updateTabQuery(editorTabId, query);
       }
     },
-    [activeTabId, updateTabQuery],
+    [editorTabId, updateTabQuery],
   );
 
   const handleQuerySaved = useCallback(() => {
-    if (activeTabId) {
-      markTabSaved(activeTabId);
+    if (editorTabId) {
+      markTabSaved(editorTabId);
     }
-  }, [activeTabId, markTabSaved]);
+  }, [editorTabId, markTabSaved]);
 
   // Handle query results — also captures a snapshot for the AI Agent
   const handleQueryResults = useCallback(
     (results: any) => {
-      if (!activeTabId) return;
-      updateTabResults(activeTabId, results);
+      if (!editorTabId) return;
+      updateTabResults(editorTabId, results);
 
       // Only DDL/DML commands are labeled as commands; a successful SELECT
       // with no rows still carries a field list and should render as empty.
@@ -654,9 +666,9 @@ const Sql = () => {
             duration: results?.duration,
             commandType: results?.commandType,
             rowsAffected: results?.rowCount,
-            tabId: activeTabId,
+            tabId: editorTabId,
             sql:
-              (results as any)?.originalSql ?? tabExecutions[activeTabId]?.sql,
+              (results as any)?.originalSql ?? tabExecutions[editorTabId]?.sql,
           }
         : {
             status:
@@ -666,10 +678,10 @@ const Sql = () => {
             totalRowCount: results?.rowCount ?? results?.data?.length ?? 0,
             duration: results?.duration,
             sql:
-              (results as any)?.originalSql ?? tabExecutions[activeTabId]?.sql,
-            tabId: activeTabId,
+              (results as any)?.originalSql ?? tabExecutions[editorTabId]?.sql,
+            tabId: editorTabId,
           };
-      QueryResultStore.set(activeTabId, snapshot);
+      QueryResultStore.set(editorTabId, snapshot);
       // Push result to main process so studio_sql_get_agent_run_result can read it.
       // Include pushedAt so the main process can detect freshness vs. stale pushes.
       const pushedAt = Date.now();
@@ -679,29 +691,29 @@ const Sql = () => {
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeTabId, updateTabResults, tabExecutions],
+    [editorTabId, updateTabResults, tabExecutions],
   );
 
   // Handle query loading state
   const handleSetLoadingQuery = useCallback(
     (loading: boolean) => {
-      if (activeTabId) {
-        setTabLoading(activeTabId, loading);
+      if (editorTabId) {
+        setTabLoading(editorTabId, loading);
       }
     },
-    [activeTabId, setTabLoading],
+    [editorTabId, setTabLoading],
   );
 
   // Handle query error — also captures an error snapshot for the AI Agent
   const handleSetError = useCallback(
     (error: any) => {
-      if (!activeTabId) return;
+      if (!editorTabId) return;
 
       const errorMessage =
         typeof error === 'string'
           ? error
           : (error?.message ?? String(error ?? 'Unknown error'));
-      setTabError(activeTabId, error == null ? undefined : errorMessage);
+      setTabError(editorTabId, error == null ? undefined : errorMessage);
 
       const errorSnapshot: QueryResultSnapshot = {
         status: 'error',
@@ -709,9 +721,9 @@ const Sql = () => {
         rows: [],
         totalRowCount: 0,
         error: errorMessage,
-        tabId: activeTabId,
+        tabId: editorTabId,
       };
-      QueryResultStore.set(activeTabId, errorSnapshot);
+      QueryResultStore.set(editorTabId, errorSnapshot);
       // Only push genuine errors to main — skip null/undefined clears that would
       // produce a false 'Unknown error' and race with the real execution result.
       if (error != null) {
@@ -722,7 +734,7 @@ const Sql = () => {
         });
       }
     },
-    [activeTabId, setTabError],
+    [editorTabId, setTabError],
   );
 
   // While the screen is mounted, the AI agents can read its result pane
@@ -733,7 +745,7 @@ const Sql = () => {
   }, []);
 
   const handleCancelQuery = async () => {
-    const execution = activeTabId ? tabExecutions[activeTabId] : null;
+    const execution = editorTabId ? tabExecutions[editorTabId] : null;
     if (execution) {
       try {
         await connectorsServices.cancelQuery(execution.id);
@@ -741,13 +753,13 @@ const Sql = () => {
       } catch (e) {
         toast.error('Failed to cancel query');
       } finally {
-        if (activeTabId) {
+        if (editorTabId) {
           setTabExecutions((prev) => {
             const updated = { ...prev };
-            delete updated[activeTabId];
+            delete updated[editorTabId];
             return updated;
           });
-          setTabLoading(activeTabId, false);
+          setTabLoading(editorTabId, false);
         }
       }
     }
@@ -781,25 +793,24 @@ const Sql = () => {
   const renameDuckLakeTable = useRenameDuckLakeTable();
   const renameDuckLakeColumn = useRenameDuckLakeColumn();
 
-  // The schema view shown in place of the editor (the ER diagram is one),
-  // or null when the editor is shown. It belongs to the open tab and its
-  // connection, so switching either goes back to the editor. Anything that
-  // writes into the editor or shows results also goes back, or it would
-  // happen out of sight.
+  // Schema views (the ER diagram is one) open in tabs of their own.
+  // Anything that writes into the editor or shows results first goes to the
+  // connection's editor tab, or it would happen out of sight.
   const schemaViews = useSchemaViews(STUDIO_WORKSPACES.sql);
-  // The tab and connection a view is opened for. The effect below goes back
-  // to the editor only after the switch has drawn once, so the view is shown
-  // only while these still match: else it would draw for the new connection.
-  const tabAndConnection = JSON.stringify([activeTabId, activeConnectionId]);
-  const [openSchemaView, setOpenSchemaView] = useState<{
-    viewId: string;
-    schema: string;
-    openedFor: string;
-    // Counts the opens, so picking the view again, also for the schema
-    // already shown, starts it fresh.
-    openCount: number;
-  } | null>(null);
-  const closeSchemaView = useCallback(() => setOpenSchemaView(null), []);
+  const showEditorTab = useCallback(() => {
+    if (editorTabId && editorTabId !== activeTabId) switchTab(editorTabId);
+  }, [editorTabId, activeTabId, switchTab]);
+  // A schema view tab whose view went away (its extension was switched
+  // off) is closed.
+  useEffect(() => {
+    tabs
+      .filter(
+        (tab) =>
+          tab.schemaView &&
+          !schemaViews.some((view) => view.id === tab.schemaView?.viewId),
+      )
+      .forEach((tab) => closeTab(tab.id));
+  }, [tabs, schemaViews, closeTab]);
 
   // Opened from a chat ("Open in SQL Editor") with `state.open`: the tab of
   // that connection, with the statement added to its SQL when it is not in
@@ -844,7 +855,6 @@ const Sql = () => {
     const { id: connectionId } = target;
     (async () => {
       const tabId = await openConnectionTab(target);
-      closeSchemaView();
       if (!sql) return;
       // The mounted editor of the connection holds what the user typed;
       // without one (the tab is new, or was not the one on show) the SQL
@@ -876,50 +886,57 @@ const Sql = () => {
     isLoadingConnections,
     isLoadingDuckLakeInstances,
   ]);
-  const shownSchemaView =
-    openSchemaView?.openedFor === tabAndConnection
-      ? schemaViews.find((view) => view.id === openSchemaView.viewId)
-      : undefined;
+  const shownSchemaView = activeTab?.schemaView
+    ? schemaViews.find((view) => view.id === activeTab.schemaView?.viewId)
+    : undefined;
+  const activeConnectionType = activeTab?.connectionType;
   const schemaActions = useMemo(
     () =>
       schemaViews.map((view) => ({
         id: view.id,
         label: view.label,
         icon: view.icon,
-        onSelect: (schema: string) =>
-          setOpenSchemaView((previous) => ({
-            viewId: view.id,
-            schema,
-            openedFor: tabAndConnection,
-            openCount: (previous?.openCount ?? 0) + 1,
-          })),
+        onSelect: (schema: string) => {
+          if (!activeConnectionId || !activeConnectionType) return;
+          openSchemaViewTab(
+            {
+              id: activeConnectionId,
+              name: activeConnectionName ?? '',
+              type: activeConnectionType,
+            },
+            { viewId: view.id, schema },
+          );
+        },
       })),
-    [schemaViews, tabAndConnection],
+    [
+      schemaViews,
+      activeConnectionId,
+      activeConnectionName,
+      activeConnectionType,
+      openSchemaViewTab,
+    ],
   );
-  useEffect(() => {
-    setOpenSchemaView(null);
-  }, [activeTabId, activeConnectionId]);
 
   const handleSchemaInsertText = useCallback(
     (text: string, options: { asStatement: boolean }) => {
-      closeSchemaView();
+      showEditorTab();
       if (!sqlEditorRef.current?.insertText(text, options)) {
         toast.info('Open a SQL editor tab to insert text');
       }
     },
-    [closeSchemaView],
+    [showEditorTab],
   );
 
   const handleSchemaPreview = useCallback(
     (sql: string) => {
-      closeSchemaView();
+      showEditorTab();
       if (!sqlEditorRef.current) {
         toast.info('Open a SQL editor tab to preview data');
         return;
       }
       sqlEditorRef.current.runQuery(sql);
     },
-    [closeSchemaView],
+    [showEditorTab],
   );
 
   // DuckLake tables in the default schema can be renamed through the existing
@@ -977,7 +994,7 @@ const Sql = () => {
             )
           : buildRenameTableStatement(ref, newName, connectionInput?.type);
 
-      closeSchemaView();
+      showEditorTab();
       if (sqlEditorRef.current?.insertText(sql, { asStatement: true })) {
         toast.info('Rename statement inserted. Review it, then run it.');
       } else {
@@ -990,7 +1007,7 @@ const Sql = () => {
       renameDuckLakeColumn,
       renameDuckLakeTable,
       handleRefreshSchema,
-      closeSchemaView,
+      showEditorTab,
     ],
   );
 
@@ -1025,15 +1042,18 @@ const Sql = () => {
   );
 
   // Check if we have results or error to show
-  const hasResults = activeTab?.results;
-  const hasError = activeTab?.error;
-  const isLoading = activeTab?.isLoading;
+  const hasResults = editorTab?.results;
+  const hasError = editorTab?.error;
+  const isLoading = editorTab?.isLoading;
 
   // The open tab's query on the Run button of the top bar: Run sends the
   // whole editor, and while it runs the button is Stop. Nothing is
   // registered while a contributed tab, or no connection, is in front.
   useRunAction(
-    activeTab && connectionInput && !activeContributedTab
+    activeTab &&
+      !activeTab.schemaView &&
+      connectionInput &&
+      !activeContributedTab
       ? {
           id: 'sql.run',
           label: 'Run',
@@ -1275,6 +1295,7 @@ const Sql = () => {
                           connectionId={activeConnectionId}
                           draggable
                           onContextMenu={handleSchemaContextMenu}
+                          schemaActions={schemaActions}
                         />
                       ))}
                     {activeTab && connectionInput && !isDuckLakeConnection && (
@@ -1292,6 +1313,7 @@ const Sql = () => {
                         connectionId={activeConnectionId}
                         draggable
                         onContextMenu={handleSchemaContextMenu}
+                        schemaActions={schemaActions}
                       />
                     )}
                     {!activeTab && (
@@ -1326,9 +1348,18 @@ const Sql = () => {
               <SavedQueriesList
                 connectionId={activeConnectionId}
                 onOpenQuery={(query) => {
-                  closeSchemaView();
-                  if (activeTabId) {
-                    updateTabQuery(activeTabId, query);
+                  if (editorTabId) {
+                    showEditorTab();
+                    updateTabQuery(editorTabId, query);
+                  } else if (activeTab) {
+                    // A schema view tab whose connection has no SQL tab.
+                    openConnectionTab({
+                      id: activeTab.connectionId,
+                      name: activeTab.connectionName,
+                      type: activeTab.connectionType,
+                    })
+                      .then((tabId) => updateTabQuery(tabId, query))
+                      .catch(() => undefined);
                   }
                 }}
               />
@@ -1401,15 +1432,16 @@ const Sql = () => {
                     onCloseToRight={closeTabsToRight}
                     onCloseAll={closeAllTabs}
                     onReorder={reorderTabs}
+                    schemaViews={schemaViews}
                     actions={
-                      activeTab && (
+                      activeTab &&
+                      !activeTab.schemaView && (
                         <SqlEditorActions
                           key={activeTab.id}
                           connectionId={activeTab.connectionId}
                           query={activeTab.query}
                           queryHistory={queryHistory}
                           onQuerySelect={(query) => {
-                            closeSchemaView();
                             updateTabQuery(activeTab.id, query);
                             connectorsServices
                               .updateConnectionQuery(
@@ -1509,18 +1541,17 @@ const Sql = () => {
                         </Box>
                       )}
 
-                    {activeTab &&
+                    {activeTab?.schemaView &&
                       connectionInput &&
                       activeConnectionId &&
-                      openSchemaView &&
                       shownSchemaView && (
                         <shownSchemaView.Component
-                          // Every open starts the view fresh on the schema
-                          // clicked.
-                          key={openSchemaView.openCount}
+                          // Each tab, and each pick of it again, starts the
+                          // view fresh on the tab's schema.
+                          key={`${activeTab.id}:${activeTab.schemaView.opens ?? 0}`}
                           connectionId={activeConnectionId}
                           connectionName={activeConnectionDisplayName}
-                          schema={openSchemaView.schema}
+                          schema={activeTab.schemaView.schema}
                           tables={
                             isDuckLakeConnection ? duckLakeTables : activeSchema
                           }
@@ -1537,19 +1568,23 @@ const Sql = () => {
                           error={
                             isDuckLakeConnection ? duckLakeSchemaError : null
                           }
-                          onClose={closeSchemaView}
+                          onClose={() => closeTab(activeTab.id)}
+                          onSchemaChange={(schema) =>
+                            setSchemaViewTabSchema(activeTab.id, schema)
+                          }
                         />
                       )}
 
-                    {/* Hidden, not removed, while a schema view is shown, so the
-                        query, its undo history and a running query survive. */}
+                    {/* Hidden, not removed, while a schema view tab is in front,
+                        so the query, its undo history and a running query
+                        survive. */}
                     <Box
                       sx={{
                         height: '100%',
-                        display: shownSchemaView ? 'none' : 'block',
+                        display: activeTab?.schemaView ? 'none' : 'block',
                       }}
                     >
-                      {activeTab &&
+                      {editorTab &&
                         connectionInput &&
                         (hasResults || hasError || isLoading ? (
                           <SplitPane
@@ -1565,7 +1600,7 @@ const Sql = () => {
                               sx={{ height: '100%' }}
                             >
                               <SqlEditor
-                                key={activeTabId}
+                                key={editorTabId}
                                 ref={sqlEditorRef}
                                 completions={completions}
                                 schemaTables={
@@ -1576,8 +1611,8 @@ const Sql = () => {
                                 connectionInput={
                                   connectionInput as ConnectionInput
                                 }
-                                connectionId={activeTab.connectionId}
-                                initialQuery={activeTab.query}
+                                connectionId={editorTab.connectionId}
+                                initialQuery={editorTab.query}
                                 queryHistory={queryHistory}
                                 setQueryHistory={setQueryHistory}
                                 setLoadingQuery={handleSetLoadingQuery}
@@ -1586,10 +1621,10 @@ const Sql = () => {
                                 onQueryChange={handleQueryChange}
                                 onQuerySaved={handleQuerySaved}
                                 onQueryStart={(id, query) => {
-                                  if (activeTabId) {
+                                  if (editorTabId) {
                                     setTabExecutions((prev) => ({
                                       ...prev,
-                                      [activeTabId]: { id, sql: query },
+                                      [editorTabId]: { id, sql: query },
                                     }));
                                   }
                                 }}
@@ -1624,20 +1659,20 @@ const Sql = () => {
                               {!isLoading && hasError && (
                                 <ErrorMessage
                                   title="Query Failed"
-                                  description={activeTab.error}
+                                  description={editorTab.error}
                                   query={
-                                    activeTabId
-                                      ? tabExecutions[activeTabId]?.sql
+                                    editorTabId
+                                      ? tabExecutions[editorTabId]?.sql
                                       : undefined
                                   }
                                 />
                               )}
                               {!isLoading && !hasError && hasResults && (
                                 <QueryResult
-                                  results={activeTab.results}
+                                  results={editorTab.results}
                                   exportContext={{
                                     connectionType: connectionInput.type,
-                                    connectionId: activeTab.connectionId,
+                                    connectionId: editorTab.connectionId,
                                     duckLakeInstanceId: isDuckLakeType(
                                       connectionInput.type,
                                     )
@@ -1652,8 +1687,8 @@ const Sql = () => {
                                           'connecting'
                                       : undefined,
                                     originalSql:
-                                      (activeTab.results as any)?.originalSql ??
-                                      activeTab.query,
+                                      (editorTab.results as any)?.originalSql ??
+                                      editorTab.query,
                                   }}
                                 />
                               )}
@@ -1665,7 +1700,7 @@ const Sql = () => {
                             sx={{ height: '100%' }}
                           >
                             <SqlEditor
-                              key={activeTabId}
+                              key={editorTabId}
                               ref={sqlEditorRef}
                               completions={completions}
                               schemaTables={
@@ -1676,8 +1711,8 @@ const Sql = () => {
                               connectionInput={
                                 connectionInput as ConnectionInput
                               }
-                              connectionId={activeTab.connectionId}
-                              initialQuery={activeTab.query}
+                              connectionId={editorTab.connectionId}
+                              initialQuery={editorTab.query}
                               queryHistory={queryHistory}
                               setQueryHistory={setQueryHistory}
                               setLoadingQuery={handleSetLoadingQuery}
@@ -1686,10 +1721,10 @@ const Sql = () => {
                               onQueryChange={handleQueryChange}
                               onQuerySaved={handleQuerySaved}
                               onQueryStart={(id, query) => {
-                                if (activeTabId) {
+                                if (editorTabId) {
                                   setTabExecutions((prev) => ({
                                     ...prev,
-                                    [activeTabId]: { id, sql: query },
+                                    [editorTabId]: { id, sql: query },
                                   }));
                                 }
                               }}

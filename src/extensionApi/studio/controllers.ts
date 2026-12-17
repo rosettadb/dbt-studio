@@ -1,7 +1,9 @@
 export {
   useApiKey,
   useConfigureConnection,
+  useDuckLakeInstance,
   useDuckLakeInstances,
+  useDuckLakeSchema,
   useFilePicker,
   useGetConnectionById,
   useGetConnections,

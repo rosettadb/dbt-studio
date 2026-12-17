@@ -13,6 +13,13 @@ export interface SqlTabState {
   isModified: boolean;
   isLoading: boolean;
   error?: string;
+  /**
+   * Set on a tab that shows a schema view (the ER diagram is one) in place
+   * of the editor: which view, and the schema it was opened for. `opens`
+   * counts the times it was picked again, so each pick starts the view
+   * fresh on that schema.
+   */
+  schemaView?: { viewId: string; schema: string; opens?: number };
 }
 
 export interface SqlPendingCloseState {
