@@ -30,6 +30,16 @@ export const findSchemaViewTabsToClose = (
     )
     .map((tab) => tab.id);
 
+/**
+ * Whether `tab` is the SQL tab a schema view tab `target` needs: "close
+ * others" and "close to the left/right" on a schema view tab keep it, or the
+ * schema view tab would be closed with it.
+ */
+const isSqlTabOf = (target: SqlTabState | undefined, tab: SqlTabState) =>
+  !!target?.schemaView &&
+  !tab.schemaView &&
+  tab.connectionId === target.connectionId;
+
 type PersistedSqlTabsState = {
   tabs: SqlTabState[];
   activeTabId: SqlTabId | null;
@@ -243,9 +253,11 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
       setTabs((current) => {
         const index = current.findIndex((t) => t.id === tabId);
         if (index <= 0) return current;
-        const toRemove = current.slice(0, index);
+        const toRemove = current
+          .slice(0, index)
+          .filter((t) => !isSqlTabOf(current[index], t));
         toRemove.forEach((t) => QueryResultStore.clear(t.id));
-        const remaining = current.slice(index);
+        const remaining = current.filter((t) => !toRemove.includes(t));
         if (activeTabId && toRemove.some((t) => t.id === activeTabId)) {
           setActiveTabId(tabId);
         }
@@ -260,9 +272,11 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
       setTabs((current) => {
         const index = current.findIndex((t) => t.id === tabId);
         if (index === -1 || index === current.length - 1) return current;
-        const toRemove = current.slice(index + 1);
+        const toRemove = current
+          .slice(index + 1)
+          .filter((t) => !isSqlTabOf(current[index], t));
         toRemove.forEach((t) => QueryResultStore.clear(t.id));
-        const remaining = current.slice(0, index + 1);
+        const remaining = current.filter((t) => !toRemove.includes(t));
         if (activeTabId && toRemove.some((t) => t.id === activeTabId)) {
           setActiveTabId(tabId);
         }
@@ -274,9 +288,12 @@ const useSqlTabManager = (): UseSqlTabManagerReturn => {
 
   const closeOtherTabs = React.useCallback((tabId: SqlTabId) => {
     setTabs((current) => {
-      const toRemove = current.filter((t) => t.id !== tabId);
+      const target = current.find((t) => t.id === tabId);
+      const toRemove = current.filter(
+        (t) => t.id !== tabId && !isSqlTabOf(target, t),
+      );
       toRemove.forEach((t) => QueryResultStore.clear(t.id));
-      return current.filter((t) => t.id === tabId);
+      return current.filter((t) => !toRemove.includes(t));
     });
     setActiveTabId(tabId);
   }, []);

@@ -368,6 +368,30 @@ describe('ErDiagramPanel', () => {
       ).toBe(JSON.stringify(''));
     });
 
+    it('brings back a remembered unnamed schema next to named ones', () => {
+      window.localStorage.setItem(
+        'dbt-studio:er-diagram:last-schema:conn-1',
+        JSON.stringify(''),
+      );
+      const withUnnamed = [
+        { ...tables[0], schema: '' },
+        { ...tables[2], schema: 'main' },
+      ];
+
+      wrap(
+        <ErDiagramPanel
+          tables={withUnnamed}
+          storageKey="conn-1"
+          defaultSchema="main"
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent('customers');
+      expect(
+        window.localStorage.getItem('dbt-studio:er-diagram:last-schema:conn-1'),
+      ).toBe(JSON.stringify(''));
+    });
+
     it('remembers nothing without a storage key', () => {
       wrap(<ErDiagramPanel tables={tables} initialSchema="sales" />);
 

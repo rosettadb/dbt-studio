@@ -102,9 +102,10 @@ export const ErDiagramPanel: React.FC<Props> = ({
     if (initialSchema) names.add(initialSchema);
     return Array.from(names).sort();
   }, [allSchemaNames, tables, initialSchema]);
-  // The schema picked in the dropdown; until then `initialSchema`, which can
-  // arrive after the panel mounts (a tab whose data is still loading).
-  const [pickedSchema, setSchema] = useState('');
+  // The schema picked in the dropdown, `null` until one is picked (an unnamed
+  // schema '' is a schema too). Until then `initialSchema`, which can arrive
+  // after the panel mounts (a tab whose data is still loading).
+  const [pickedSchema, setSchema] = useState<string | null>(null);
   // The large schema the user chose to draw anyway.
   const [largeSchemaDrawn, setLargeSchemaDrawn] = useState<string | null>(null);
   const [lastSchema] = useState(() =>
@@ -113,7 +114,7 @@ export const ErDiagramPanel: React.FC<Props> = ({
 
   const shownSchema: string | undefined =
     [pickedSchema, initialSchema, lastSchema, defaultSchema].find(
-      (name) => !!name && schemaNames.includes(name),
+      (name): name is string => name != null && schemaNames.includes(name),
     ) ?? schemaNames[0];
 
   useEffect(() => {

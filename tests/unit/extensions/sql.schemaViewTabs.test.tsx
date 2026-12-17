@@ -170,6 +170,88 @@ describe('SQL tab manager: schema view tabs', () => {
     });
   });
 
+  describe('close others / to the left / to the right', () => {
+    const lake = { id: 'c2', name: 'Lake', type: 'duckdb' };
+    const ids = (result: { current: ReturnType<typeof useSqlTabManager> }) =>
+      result.current.tabs.map((tab) => tab.id);
+
+    it('keeps the SQL tab of a schema view tab on Close Others', async () => {
+      const { result } = setUp();
+      let sql = '';
+      let view = '';
+      await act(async () => {
+        sql = await result.current.openConnectionTab(warehouse);
+      });
+      act(() => {
+        view = result.current.openSchemaViewTab(warehouse, er('main'));
+      });
+      await act(async () => {
+        await result.current.openConnectionTab(lake);
+      });
+
+      act(() => result.current.closeOtherTabs(view));
+
+      expect(ids(result)).toEqual([sql, view]);
+      expect(result.current.activeTabId).toBe(view);
+    });
+
+    it('keeps the SQL tab of a schema view tab on Close to the Left', async () => {
+      const { result } = setUp();
+      let sql = '';
+      let view = '';
+      await act(async () => {
+        await result.current.openConnectionTab(lake);
+      });
+      await act(async () => {
+        sql = await result.current.openConnectionTab(warehouse);
+      });
+      act(() => {
+        view = result.current.openSchemaViewTab(warehouse, er('main'));
+      });
+
+      act(() => result.current.closeTabsToLeft(view));
+
+      expect(ids(result)).toEqual([sql, view]);
+    });
+
+    it('keeps the SQL tab of a schema view tab on Close to the Right', async () => {
+      const { result } = setUp();
+      let sql = '';
+      let view = '';
+      act(() => {
+        view = result.current.openSchemaViewTab(warehouse, er('main'));
+      });
+      await act(async () => {
+        sql = await result.current.openConnectionTab(warehouse);
+      });
+      await act(async () => {
+        await result.current.openConnectionTab(lake);
+      });
+
+      act(() => result.current.closeTabsToRight(view));
+
+      expect(ids(result)).toEqual([view, sql]);
+    });
+
+    it('closes schema view tabs too on Close Others of a SQL tab', async () => {
+      const { result } = setUp();
+      let sql = '';
+      await act(async () => {
+        sql = await result.current.openConnectionTab(warehouse);
+      });
+      act(() => {
+        result.current.openSchemaViewTab(warehouse, er('main'));
+      });
+      await act(async () => {
+        await result.current.openConnectionTab(lake);
+      });
+
+      act(() => result.current.closeOtherTabs(sql));
+
+      expect(ids(result)).toEqual([sql]);
+    });
+  });
+
   it('remembers schema view tabs across restarts', () => {
     const first = setUp();
     act(() => {

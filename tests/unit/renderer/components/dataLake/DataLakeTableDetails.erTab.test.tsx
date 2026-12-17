@@ -10,19 +10,25 @@ jest.mock('react-router-dom', () => ({
   useNavigate: () => jest.fn(),
   useParams: () => ({ instanceId: 'lake-1', tableName: 'orders' }),
 }));
+const mockLoadedTable = {
+  data: {
+    tableName: 'orders',
+    schemaName: 'sales',
+    tableUuid: 'uuid-1',
+    beginSnapshot: 1,
+  },
+  isLoading: false,
+  error: null,
+};
+let mockTableDetails: {
+  data?: typeof mockLoadedTable.data;
+  isLoading: boolean;
+  error: null;
+} = mockLoadedTable;
 jest.mock(
   '../../../../../src/renderer/controllers/duckLake.controller',
   () => ({
-    useDuckLakeTableDetails: () => ({
-      data: {
-        tableName: 'orders',
-        schemaName: 'sales',
-        tableUuid: 'uuid-1',
-        beginSnapshot: 1,
-      },
-      isLoading: false,
-      error: null,
-    }),
+    useDuckLakeTableDetails: () => mockTableDetails,
   }),
 );
 jest.mock('../../../../../src/renderer/hooks', () => ({
@@ -42,6 +48,10 @@ const show = () =>
   );
 
 describe('DataLake table page: ER Diagram tab', () => {
+  afterEach(() => {
+    mockTableDetails = mockLoadedTable;
+  });
+
   it('is not there without an extension filling its slot', () => {
     show();
     expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument();
@@ -87,6 +97,41 @@ describe('DataLake table page: ER Diagram tab', () => {
       expect(
         screen.queryByRole('tab', { name: 'ER Diagram' }),
       ).not.toBeInTheDocument();
+      expect(when).toHaveBeenCalledWith({
+        instanceId: 'lake-1',
+        schemaName: 'sales',
+        tableName: 'orders',
+      });
+    } finally {
+      view.unmount();
+      added.dispose();
+    }
+  });
+
+  it('asks an extension whether to show only once the table is loaded', () => {
+    mockTableDetails = { isLoading: true, error: null };
+    const when = jest.fn(({ schemaName }: Record<string, unknown>) =>
+      (schemaName as string).startsWith('sales'),
+    );
+    const added = slotRegistry(STUDIO_SLOTS.dataLakeTableErDiagram).add({
+      id: 'er-diagram',
+      when,
+      Component: () => <div data-testid="table-er" />,
+    });
+    const view = show();
+    try {
+      expect(when).not.toHaveBeenCalled();
+
+      mockTableDetails = mockLoadedTable;
+      view.rerender(
+        <ThemeProvider theme={createTheme()}>
+          <DataLakeTableDetails />
+        </ThemeProvider>,
+      );
+
+      expect(
+        screen.getByRole('tab', { name: 'ER Diagram' }),
+      ).toBeInTheDocument();
       expect(when).toHaveBeenCalledWith({
         instanceId: 'lake-1',
         schemaName: 'sales',

@@ -93,11 +93,17 @@ export const DataLakeTableDetails: React.FC = () => {
     schemaName: tableDetails?.schemaName,
     tableName: tableDetails?.tableName,
   };
-  const hasErDiagram = useSlot<Record<string, unknown>>(
+  const erDiagramContributions = useSlot<Record<string, unknown>>(
     STUDIO_SLOTS.dataLakeTableErDiagram,
-  ).some(
-    (contribution) => !contribution.when || contribution.when(erDiagramProps),
   );
+  // Their `when` is asked only once the table is loaded, so it never gets a
+  // missing schema or table name.
+  const hasErDiagram = tableDetails
+    ? erDiagramContributions.some(
+        (contribution) =>
+          !contribution.when || contribution.when(erDiagramProps),
+      )
+    : erDiagramContributions.length > 0;
   // Its extension switched off while it is shown: back to the first tab.
   useEffect(() => {
     if (!hasErDiagram && currentTab === 8) setCurrentTab(0);
