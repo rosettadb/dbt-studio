@@ -8,6 +8,7 @@ import {
   LibraryBooks,
   Settings,
   Home as HomeMuiIcon,
+  AutoAwesome,
 } from '@mui/icons-material';
 import { useTheme } from '@mui/material/styles';
 import { icons } from '../../../../assets';
@@ -205,6 +206,8 @@ export const FlowsIcon: React.FC = () => {
     />
   );
 };
+
+export const AiWorkspaceIcon: React.FC = () => <AutoAwesome color="primary" />;
 
 export const HomeIcon: React.FC = () => (
   <HomeMuiIcon color="primary" sx={{ fontSize: 28 }} />

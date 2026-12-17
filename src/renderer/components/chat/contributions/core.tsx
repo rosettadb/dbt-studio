@@ -745,4 +745,23 @@ chatScopes.add(studioChatScope);
 chatSidePanels.add(previewSidePanel);
 toolWidgets.forEach((widget) => chatToolWidgets.add(widget));
 headerMenuItems.forEach((item) => chatHeaderMenuItems.add(item));
-toolCallRenderers.forEach((renderer) => chatToolCallRenderers.add(renderer));
+// The items of the left sidebar Studio's own tools work in.
+const NAVIGATION_ITEM_OF_RENDERER: Record<string, string> = {
+  'studio.read-file': 'project',
+  'studio.write-file': 'project',
+  'studio.list-directory': 'project',
+  'studio.path-exists': 'project',
+  'studio.schema-extract': 'sql',
+  'studio.sql-query': 'sql',
+  'studio.sql-results': 'sql',
+  'studio.connections-list': 'connections',
+  'studio.connection-test': 'connections',
+  'studio.cloud-list-objects': 'cloud-explorer',
+  'studio.cloud-preview-data': 'cloud-explorer',
+};
+toolCallRenderers.forEach((renderer) =>
+  chatToolCallRenderers.add({
+    ...renderer,
+    navigationItemId: NAVIGATION_ITEM_OF_RENDERER[renderer.id],
+  }),
+);

@@ -36,8 +36,12 @@ const activate = (api: ExtensionRendererApi): void => {
   api.panels.add({ ...chartsServerPanel, order: 900 });
 
   // How the chat shows the calls of the board tools.
+  // The boards are files of the project: Studio's Project item.
   chartsToolCalls.forEach((renderer) =>
-    api.ai.chat.renderers.addToolCall(renderer),
+    api.ai.chat.renderers.addToolCall({
+      ...renderer,
+      navigationItemId: 'project',
+    }),
   );
   // In the full-window chat: the card of a board a call validated or
   // refreshed, with the live board in the side panel.

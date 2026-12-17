@@ -13,6 +13,7 @@ import { WorkspaceBrand } from '../../components/aiWorkspace/WorkspaceBrand';
 import { WorkspaceControls } from '../../components/aiWorkspace/WorkspaceControls';
 import { WorkspaceTopBar } from '../../components/aiWorkspace/WorkspaceTopBar';
 import { StyledToolbar } from '../../components/menu/styles';
+import { AI_WORKSPACE_PATH } from '../../components/sidebar/elements';
 import { ResizablePane } from '../../components/resizablePane';
 import { useAiWorkspace } from '../../components/aiWorkspace/useAiWorkspace';
 import { useAppContext } from '../../hooks';
@@ -24,6 +25,9 @@ const SETTINGS_PATH = '/app/settings';
 /** The settings page the workspace opens when the IDE is not on one. */
 const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/general`;
 const SIDEBAR_OPEN_KEY = 'aiWorkspace:sidebarOpen';
+
+/** The path of a route, without its query. */
+const pathOf = (route: string) => route.split('?')[0];
 
 const isSettingsPath = (pathname: string) =>
   pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`);
@@ -92,6 +96,14 @@ export const AppShell: React.FC = () => {
   const ownRouteRef = React.useRef<string | null>(null);
   const isAiWorkspaceRef = React.useRef(isAiWorkspace);
   isAiWorkspaceRef.current = isAiWorkspace;
+  // The screen that was shown before the sidebar item of the workspace was
+  // clicked: leaving the workspace in place (the command palette) goes back
+  // to it, as the workspace's own route has no screen.
+  const routeBeforeWorkspaceRef = React.useRef<string | null>(null);
+  // The route while the workspace was last shown: leaving it by going to a
+  // screen (an item of the sidebar) is told apart from leaving it in place.
+  const workspaceRouteRef = React.useRef(route);
+  if (isAiWorkspace) workspaceRouteRef.current = route;
 
   // Going to a screen (a link in the chat, a command, a widget that opens
   // something) leaves the AI workspace: the screen is what was asked for.
@@ -106,6 +118,14 @@ export const AppShell: React.FC = () => {
       return;
     }
     ownRouteRef.current = null;
+    // The sidebar item of the workspace (or the command palette) opens it.
+    if (pathOf(route) === AI_WORKSPACE_PATH) {
+      if (!isAiWorkspaceRef.current) {
+        routeBeforeWorkspaceRef.current = previousRoute;
+        setIsAiWorkspace?.(true);
+      }
+      return;
+    }
     if (!isAiWorkspaceRef.current) return;
     if (isSettingsPath(location.pathname)) {
       if (viewRef.current !== 'settings') {
@@ -130,9 +150,17 @@ export const AppShell: React.FC = () => {
     returnRouteRef.current = null;
     const wasOnSettings = viewRef.current === 'settings';
     setView('chat');
-    if (wasOnSettings && back && back !== shownRouteRef.current) {
-      ownRouteRef.current = back;
-      navigate(back);
+    const here = shownRouteRef.current;
+    // Left by going to a screen: that screen is shown.
+    if (here !== workspaceRouteRef.current) return;
+    let target = wasOnSettings ? back : null;
+    // The workspace's own route has no screen: the one before it is shown.
+    if (pathOf(target ?? here) === AI_WORKSPACE_PATH) {
+      target = routeBeforeWorkspaceRef.current ?? '/app';
+    }
+    if (target && target !== here) {
+      ownRouteRef.current = target;
+      navigate(target);
     }
   }, [isAiWorkspace, navigate, setView]);
 
@@ -189,7 +217,6 @@ export const AppShell: React.FC = () => {
     <WorkspaceControls
       onHeaderSlot={setHeaderSlot}
       isChatShown={view === 'chat'}
-      onOpenIde={() => setIsAiWorkspace?.(false)}
     />
   );
 
@@ -198,13 +225,13 @@ export const AppShell: React.FC = () => {
       <Root>
         <CssBaseline />
         <Box sx={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-          <Box sx={{ display: isAiWorkspace ? 'none' : 'contents' }}>
-            <Sidebar
-              content={slots.sidebarContent}
-              panelHeaderLeft={slots.panelHeaderLeft}
-              panelTitle={slots.panelTitle}
-            />
-          </Box>
+          {/* Also next to the AI workspace, so the screens are a click away. */}
+          <Sidebar
+            content={slots.sidebarContent}
+            isPanelHidden={isAiWorkspace}
+            panelHeaderLeft={slots.panelHeaderLeft}
+            panelTitle={slots.panelTitle}
+          />
           {isAiWorkspace && isWorkspaceSidebarOpen && (
             <ResizablePane
               storageKey="aiWorkspace:sidebarWidth"

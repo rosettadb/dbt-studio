@@ -5,6 +5,10 @@ import { navigationItems } from '../../../extensionHost/renderer/contributions.r
 import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
 import { useLastDataLakeRoute } from '../../hooks/useLastDataLakeRoute';
 
+/** The sidebar item of the AI workspace, and the route that shows it. */
+export const AI_WORKSPACE_ITEM_ID = 'ai-workspace';
+export const AI_WORKSPACE_PATH = '/app/ai-workspace';
+
 /** A sidebar item with its enabled state worked out for the current app state. */
 export type SidebarItem = NavigationItem & { disabled: boolean };
 
@@ -60,6 +64,16 @@ const coreItems: NavigationItem[] = [
     icon: Icons.FlowsIcon,
     testId: 'nav-item-flows',
     order: 700,
+  },
+  {
+    id: AI_WORKSPACE_ITEM_ID,
+    path: AI_WORKSPACE_PATH,
+    label: 'AI Workspace',
+    description: 'Chat with the assistant across your projects and data',
+    icon: Icons.AiWorkspaceIcon,
+    testId: 'nav-item-ai-workspace',
+    // Right under Flows.
+    order: 750,
   },
   {
     id: 'connections',

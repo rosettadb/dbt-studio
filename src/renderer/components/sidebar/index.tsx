@@ -8,10 +8,15 @@ import {
   ListItemText,
   Tooltip,
 } from '@mui/material';
-import { useTheme } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import { useLocation } from 'react-router-dom';
 import { CollapseLeftIcon } from './collapse-icons';
-import { useNavigationItems, type SidebarItem } from './elements';
+import { useAgentWorkPlaces } from './useAgentWorkPlaces';
+import {
+  AI_WORKSPACE_ITEM_ID,
+  useNavigationItems,
+  type SidebarItem,
+} from './elements';
 import { isNavigationItemActive } from '../../../extensionHost/renderer/contributions.renderer';
 import {
   ACTIVITY_BAR_COLLAPSED_WIDTH,
@@ -29,6 +34,8 @@ import { logo, rosettaIcon } from '../../../../assets';
 
 type Props = {
   content?: React.ReactNode;
+  /** Keeps the panel folded (the AI workspace has its own sidebar). */
+  isPanelHidden?: boolean;
   panelHeaderLeft?: React.ReactNode;
   panelTitle?: string;
 };
@@ -39,7 +46,15 @@ type SidebarNavItemProps = {
   element: SidebarItem;
   isActive: boolean;
   isBarExpanded: boolean;
+  onClick?: () => void;
+  /** The assistant is working in its screen: the icon pulses. */
+  isWorking?: boolean;
+  /** The assistant finished work there: it blinks, then keeps a dot. */
+  hasNews?: boolean;
 };
+
+// Animations are left out for those who asked for less motion.
+const lessMotion = '@media (prefers-reduced-motion: reduce)';
 
 // One activity-bar entry. A component of its own so an item's
 // `useTargetPath` hook runs in a stable place.
@@ -47,6 +62,9 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
   element,
   isActive,
   isBarExpanded,
+  onClick,
+  isWorking = false,
+  hasNews = false,
 }) => {
   const theme = useTheme();
   const isDisabled = element.disabled;
@@ -68,6 +86,17 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
             : theme.palette.action.hover,
         },
         transition: 'all 0.2s ease',
+        // New work there: the row lights up twice, then the dot stays.
+        ...(hasNews && {
+          '@keyframes navItemNews': {
+            '0%, 100%': { backgroundColor: 'transparent' },
+            '50%': {
+              backgroundColor: alpha(theme.palette.primary.main, 0.3),
+            },
+          },
+          animation: 'navItemNews 0.6s ease-in-out 2',
+          [lessMotion]: { animation: 'none' },
+        }),
         pointerEvents: isDisabled ? 'none' : 'auto',
         py: 0,
         minHeight: 48,
@@ -84,10 +113,50 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
           minWidth: isBarExpanded ? 44 : 0,
           width: isBarExpanded ? 44 : undefined,
           justifyContent: 'center',
+          position: 'relative',
           '& > *': { transform: 'scale(1.08)' },
+          // Working there: a ring goes out from the icon, again and again.
+          ...(isWorking && {
+            '@keyframes navItemWorking': {
+              '0%': { transform: 'scale(0.6)', opacity: 0.7 },
+              '100%': { transform: 'scale(1.35)', opacity: 0 },
+            },
+            '&::after': {
+              content: '""',
+              position: 'absolute',
+              width: 34,
+              height: 34,
+              left: '50%',
+              top: '50%',
+              ml: '-17px',
+              mt: '-17px',
+              borderRadius: '50%',
+              border: `2px solid ${theme.palette.primary.main}`,
+              opacity: 0.5,
+              pointerEvents: 'none',
+              animation: 'navItemWorking 1.6s ease-out infinite',
+              [lessMotion]: { animation: 'none' },
+            },
+          }),
         }}
       >
         <element.icon />
+        {hasNews && !isWorking && (
+          <Box
+            component="span"
+            sx={{
+              position: 'absolute',
+              top: -2,
+              right: isBarExpanded ? 8 : -4,
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              bgcolor: 'primary.main',
+              border: `2px solid ${theme.palette.background.paper}`,
+              transform: 'none !important',
+            }}
+          />
+        )}
       </ListItemIcon>
       {isBarExpanded && (
         <ListItemText
@@ -101,9 +170,14 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
     </ListItem>
   );
 
+  let tooltip = element.label;
+  if (isWorking) tooltip = `${element.label}: the assistant is working here`;
+  else if (hasNews) tooltip = `${element.label}: new work from the assistant`;
+
   const wrapped = (
     <StyledNavLink
       to={targetPath}
+      onClick={onClick}
       data-testid={element.testId}
       style={{
         cursor: 'pointer',
@@ -119,7 +193,7 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
   }
 
   return (
-    <Tooltip title={element.label} placement="right" arrow>
+    <Tooltip title={tooltip} placement="right" arrow>
       {wrapped}
     </Tooltip>
   );
@@ -127,12 +201,18 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
 
 export const Sidebar: React.FC<Props> = ({
   content,
+  isPanelHidden = false,
   panelHeaderLeft,
   panelTitle,
 }) => {
   const theme = useTheme();
   const { data: selectedProject } = useGetSelectedProject();
-  const { isSidebarOpen, setIsSidebarOpen } = useAppContext();
+  const {
+    isSidebarOpen,
+    setIsSidebarOpen,
+    isAiWorkspace = false,
+    setIsAiWorkspace,
+  } = useAppContext();
   const location = useLocation();
 
   const [isBarExpanded, setIsBarExpanded] = React.useState(false);
@@ -146,7 +226,24 @@ export const Sidebar: React.FC<Props> = ({
     ? ACTIVITY_BAR_EXPANDED_WIDTH
     : ACTIVITY_BAR_COLLAPSED_WIDTH;
 
-  const isPanelOpen = Boolean(content) && isSidebarOpen;
+  const isPanelOpen = Boolean(content) && isSidebarOpen && !isPanelHidden;
+
+  // While the AI workspace is shown its item is the active one. Any other
+  // item leaves it, also the one of the screen behind it.
+  const isItemActive = (element: SidebarItem) =>
+    isAiWorkspace
+      ? element.id === AI_WORKSPACE_ITEM_ID
+      : isNavigationItemActive(element, location.pathname);
+  // The screen in view has no news: it is seen.
+  const shownItemId = [...mainElements, ...bottomElements].find(
+    isItemActive,
+  )?.id;
+  const { working, withNews } = useAgentWorkPlaces(shownItemId);
+  const handleItemClick = (element: SidebarItem) => () => {
+    if (isAiWorkspace && element.id !== AI_WORKSPACE_ITEM_ID) {
+      setIsAiWorkspace?.(false);
+    }
+  };
 
   // Auto-collapse sidebar panel when on Home (/app) and auto-expand when navigating to any module
   React.useEffect(() => {
@@ -222,8 +319,11 @@ export const Sidebar: React.FC<Props> = ({
               <SidebarNavItem
                 key={el.id}
                 element={el}
-                isActive={isNavigationItemActive(el, location.pathname)}
+                isActive={isItemActive(el)}
                 isBarExpanded={isBarExpanded}
+                onClick={handleItemClick(el)}
+                isWorking={working.has(el.id)}
+                hasNews={withNews.has(el.id)}
               />
             ))}
           </List>
@@ -234,8 +334,11 @@ export const Sidebar: React.FC<Props> = ({
             <SidebarNavItem
               key={el.id}
               element={el}
-              isActive={isNavigationItemActive(el, location.pathname)}
+              isActive={isItemActive(el)}
               isBarExpanded={isBarExpanded}
+              onClick={handleItemClick(el)}
+              isWorking={working.has(el.id)}
+              hasNews={withNews.has(el.id)}
             />
           ))}
         </List>

@@ -80,8 +80,12 @@ const activate = (api: ExtensionRendererApi): DbtRendererExports => {
   });
 
   // How the chat shows the calls of the dbt tools of the project agent.
+  // They work in the project, Studio's Project item of the sidebar.
   dbtToolCalls.forEach((renderer) =>
-    api.ai.chat.renderers.addToolCall(renderer),
+    api.ai.chat.renderers.addToolCall({
+      ...renderer,
+      navigationItemId: 'project',
+    }),
   );
   // In the full-window chat: the card of a model a call read or wrote,
   // with its lineage in the side panel.

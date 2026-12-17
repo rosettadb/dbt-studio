@@ -287,6 +287,12 @@ export interface ChatToolCallRenderer {
     call: ChatToolCall,
     projectPath: string,
   ) => ChatToolFileChange | null;
+  /**
+   * The item of the left sidebar (its `id`) of the screen the tools work
+   * in. Its icon pulses while one of them runs, and it is marked as having
+   * something new once one that writes (`kind: 'write'`) has finished.
+   */
+  navigationItemId?: string;
 }
 
 /** What the widget of a tool call gets. */

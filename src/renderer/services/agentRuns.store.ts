@@ -209,6 +209,8 @@ const listeners = new Map<number, Set<Listener>>();
 /** Told when any conversation starts or stops running. */
 const runningListeners = new Set<Listener>();
 let runningIds: ReadonlyArray<number> = [];
+// The scope of the chat each conversation's last run was started in.
+const runScopes = new Map<number, string | undefined>();
 
 const refreshRunningIds = () => {
   const next = Array.from(states.entries())
@@ -430,6 +432,13 @@ export const subscribeToAgentRun = (
   };
 };
 
+/**
+ * The scope of the chat the last run of a conversation was started in
+ * (`studio` for the AI workspace); undefined for a run not started here.
+ */
+export const getAgentRunScope = (conversationId: number): string | undefined =>
+  runScopes.get(conversationId);
+
 /** The conversations the assistant is working on right now. */
 export const getRunningConversationIds = (): ReadonlyArray<number> =>
   runningIds;
@@ -466,6 +475,7 @@ export const startAgentRun = async (
   // One run per conversation: a second one would take over the first one's
   // Stop button and mix both answers.
   if (getAgentRunState(conversationId).isStreaming) return false;
+  runScopes.set(conversationId, run.scope);
 
   const msgKey = messagesKeyOf(conversationId);
   const { content, contextItems, imageAttachments } = run;
@@ -618,5 +628,6 @@ export const resetAgentRunStore = (): void => {
   states.clear();
   listeners.clear();
   runningListeners.clear();
+  runScopes.clear();
   runningIds = [];
 };
