@@ -37,6 +37,7 @@ import {
   DeleteOutline,
   FolderOpen as FolderOpenIcon,
   InsertChart,
+  CloudUpload as CloudUploadIcon,
   Language as LanguageIcon,
   MoreHoriz,
   OpenInBrowser as OpenInBrowserIcon,
@@ -878,6 +879,16 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
               <OpenInBrowserIcon fontSize="small" />
             </ListItemIcon>
             <ListItemText>Preview site in browser</ListItemText>
+          </MenuItem>
+
+          <MenuItem
+            disabled={!siteActions.hasBuild}
+            onClick={() => runFromMenu(siteActions.openPublish)}
+          >
+            <ListItemIcon>
+              <CloudUploadIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Publish site</ListItemText>
           </MenuItem>
 
           <MenuItem

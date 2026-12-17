@@ -68,6 +68,10 @@ jest.mock('../../../src/extensions/analytics/main/analyticsPageRun', () => ({
 jest.mock('../../../src/extensions/analytics/main/staticSite.service', () => ({
   StaticSiteService: {},
 }));
+jest.mock(
+  '../../../src/extensions/analytics/main/staticSitePublish.service',
+  () => ({ StaticSitePublishService: {} }),
+);
 
 const description = (state: 'active' | 'disabled') => {
   const parsed = parseExtensionManifest(analyticsManifest);
@@ -271,6 +275,9 @@ describe('Analytics extension', () => {
       'analytics:static-site:get-default-path',
       'analytics:static-site:folder-exists',
       'analytics:static-site:delete-build',
+      'analytics:static-site:get-published',
+      'analytics:static-site:publish',
+      'analytics:static-site:open-published',
       // Nothing for the agent: it reaches an open page through `api.bridge`
     ]);
 
