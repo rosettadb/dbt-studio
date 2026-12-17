@@ -77,6 +77,9 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
   // The button is at the right end, under the input, in the AI workspace.
   const menuSide = isWorkspaceLook ? 'right' : 'left';
   const isLocked = disabled || isSaving || (isRunning && mode === 'ask');
+  // In the workspace the pill has no frame of its own.
+  let frameColor = mode === 'autopilot' ? 'primary.main' : 'divider';
+  if (isWorkspaceLook) frameColor = 'transparent';
 
   const pick = (next: ChatMode) => {
     setMenuAnchor(null);
@@ -112,7 +115,7 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
               font: 'inherit',
               bgcolor: 'transparent',
               border: '1px solid',
-              borderColor: mode === 'autopilot' ? 'primary.main' : 'divider',
+              borderColor: frameColor,
               color: mode === 'autopilot' ? 'primary.main' : 'text.primary',
               opacity: disabled ? 0.6 : 1,
               cursor: isLocked ? 'default' : 'pointer',
@@ -131,7 +134,6 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
                     height: 28,
                     px: 1,
                     borderRadius: 999,
-                    borderColor: 'transparent',
                   }
                 : { gap: 0.25, borderRadius: 0.5, px: 0.5, py: 0.125 }),
             }}

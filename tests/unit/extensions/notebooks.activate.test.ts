@@ -171,6 +171,11 @@ describe('Notebooks extension', () => {
       findToolCallRenderer(chatToolCallRenderers.list(), 'notebooks_cell_run')
         ?.id,
     ).toMatch(/^notebooks\./u);
+    // Their icon in the sidebar pulses while they work
+    expect(
+      findToolCallRenderer(chatToolCallRenderers.list(), 'notebooks_cell_run')
+        ?.navigationItemId,
+    ).toBe('notebooks');
     expect(chatToolWidgets.get('notebooks.cell-card')?.tools).toEqual([
       'notebooks_cell_add',
       'notebooks_cell_update',

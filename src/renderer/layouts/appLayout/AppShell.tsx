@@ -138,6 +138,15 @@ export const AppShell: React.FC = () => {
     setIsAiWorkspace?.(false);
   }, [route, location.pathname, setIsAiWorkspace, setView]);
 
+  // Opened on the workspace's own route (a reload keeps it): the workspace
+  // shows, as that route has no screen.
+  React.useEffect(() => {
+    if (pathOf(shownRouteRef.current) !== AI_WORKSPACE_PATH) return;
+    if (!isAiWorkspaceRef.current) setIsAiWorkspace?.(true);
+    // Once, when the window opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Leaving the workspace, however that was asked for (its bar, the
   // command palette): the IDE is where it was before the workspace opened
   // the settings, and the workspace starts on the conversation next time.

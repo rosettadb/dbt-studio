@@ -14,7 +14,8 @@ import type { AiWorkspace } from '../../../../src/renderer/components/aiWorkspac
 import type { ChatSession } from '../../../../src/types/chat';
 
 // The sidebar of the AI workspace: the conversations (searched, grouped,
-// renamed, deleted), a new one, the plugins and the settings.
+// pinned, moved into sections, renamed, deleted from their ⋯ menu), a new
+// one, the sections, the plugins and the settings.
 
 const MINUTE = 60_000;
 
@@ -30,10 +31,11 @@ const session = (
     title,
     projectId,
     scope: 'studio',
+    folderId: null,
+    inRecents: false,
+    isPinned: false,
     createdAt: '2026-01-01 10:00:00',
-    updatedAt: new Date(
-      Date.now() - minutesAgo * MINUTE - 5_000,
-    ).toISOString(),
+    updatedAt: new Date(Date.now() - minutesAgo * MINUTE - 5_000).toISOString(),
   }) as ChatSession;
 
 const shop = { id: 1, name: 'Shop', path: '/projects/shop' };
@@ -55,7 +57,14 @@ const makeWorkspace = (overrides: Partial<AiWorkspace> = {}): AiWorkspace => {
     isStarting: false,
     renameSession: jest.fn(),
     deleteSession: jest.fn(),
+    moveSession: jest.fn(),
+    makePlainSession: jest.fn(),
+    folders: [],
+    createFolder: jest.fn(),
+    renameFolder: jest.fn(),
+    deleteFolder: jest.fn(),
     runningIds: [],
+    unseenIds: [],
     projects: [shop, lake],
     groupBy: 'project',
     setGroupBy: jest.fn(),
@@ -92,12 +101,22 @@ const renderSidebar = (
 const row = (title: string) =>
   screen.getByRole('button', { name: new RegExp(`^${title}`, 'u') });
 /**
- * A button that shows when its row is pointed at or has the focus (rename,
- * delete, a new conversation in a group). Hidden until then, so it is
+ * A button that shows when its row is pointed at or has the focus (the ⋯
+ * of a row, a new conversation in a group). Hidden until then, so it is
  * looked up by its label and not as something on screen.
  */
 const rowAction = (name: string) =>
   screen.getByLabelText(name, { selector: 'button' });
+/** The menu that opened last. */
+const lastMenu = () => {
+  const menus = screen.getAllByRole('menu');
+  return menus[menus.length - 1];
+};
+/** Opens the ⋯ menu of a conversation. */
+const openRowMenu = (title: string) => {
+  fireEvent.click(rowAction(`More for ${title}`));
+  return screen.getByRole('menu');
+};
 const rowTitles = () =>
   screen
     .getAllByRole('button')
@@ -106,7 +125,7 @@ const rowTitles = () =>
     .map((button) => button.getAttribute('title'));
 
 describe('the conversations in the sidebar', () => {
-  it('lists them by project, with the ones of no project under "Conversations"', () => {
+  it('lists them by project, with the ones of no project under "Recents"', () => {
     renderSidebar();
 
     expect(
@@ -117,7 +136,7 @@ describe('the conversations in the sidebar', () => {
     expect(shopGroup).toHaveAttribute('aria-expanded', 'true');
     expect(lakeGroup).toHaveAttribute('aria-expanded', 'true');
     expect(
-      screen.getByRole('heading', { name: 'Conversations' }),
+      screen.getByRole('heading', { name: 'Recents' }),
     ).toBeInTheDocument();
     // The group of the conversation used last comes first; in a group the
     // one used last comes first.
@@ -170,11 +189,30 @@ describe('the conversations in the sidebar', () => {
     ).toBeInTheDocument();
     expect(within(running).queryByText('3h')).toBeNull();
     expect(
-      rowAction('Delete Churn model'),
-    ).toBeDisabled();
+      within(openRowMenu('Churn model')).getByRole('menuitem', {
+        name: /^Delete/u,
+      }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Stop the assistant first')).toBeInTheDocument();
+  });
+
+  it('deletes one the assistant is not working on', () => {
+    renderSidebar(makeWorkspace({ runningIds: [12] }));
+
     expect(
-      rowAction('Delete Orders by month'),
-    ).toBeEnabled();
+      within(openRowMenu('Orders by month')).getByRole('menuitem', {
+        name: 'Delete',
+      }),
+    ).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('marks an answer that ended while another conversation was shown', () => {
+    renderSidebar(makeWorkspace({ unseenIds: [12] }));
+
+    expect(
+      within(row('Churn model')).getByLabelText('New answer'),
+    ).toBeInTheDocument();
+    expect(within(row('Churn model')).queryByText('3h')).toBeNull();
   });
 
   it('closes and opens a group', () => {
@@ -203,7 +241,9 @@ describe('the conversations in the sidebar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
     expect(rowTitles()).toHaveLength(18);
-    expect(screen.queryByRole('button', { name: /^Show \d+ more$/u })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /^Show \d+ more$/u }),
+    ).toBeNull();
   });
 
   it('shows the first ten of the ones without a group', () => {
@@ -214,7 +254,7 @@ describe('the conversations in the sidebar', () => {
 
     // No groups: one list, under one title
     expect(
-      screen.getByRole('heading', { name: 'Conversations' }),
+      screen.getByRole('heading', { name: 'Recents' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Projects' })).toBeNull();
     expect(rowTitles()).toHaveLength(10);
@@ -225,7 +265,11 @@ describe('the conversations in the sidebar', () => {
 
   it('says so while they are loaded, and when there are none', () => {
     const { rerender, on } = renderSidebar(
-      makeWorkspace({ sessions: [], selectedSession: undefined, isLoading: true }),
+      makeWorkspace({
+        sessions: [],
+        selectedSession: undefined,
+        isLoading: true,
+      }),
     );
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
 
@@ -267,7 +311,9 @@ describe('searching the conversations by name', () => {
     fireEvent.change(search(), { target: { value: 'shop chat' } });
 
     expect(rowTitles()).toHaveLength(8);
-    expect(screen.queryByRole('button', { name: /^Show \d+ more$/u })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /^Show \d+ more$/u }),
+    ).toBeNull();
   });
 
   it('says so when nothing has that name, and is cleared with its button or Escape', () => {
@@ -291,7 +337,7 @@ describe('searching the conversations by name', () => {
 });
 
 describe('starting a conversation', () => {
-  it('starts one in the project that is selected in Studio', () => {
+  it('starts one in Recents', () => {
     const { on, workspace } = renderSidebar();
 
     fireEvent.click(screen.getByRole('button', { name: 'New Conversation' }));
@@ -315,18 +361,16 @@ describe('starting a conversation', () => {
     ).toEqual(['Shop', 'Lake']);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Lake' }));
 
-    expect(workspace.startConversation).toHaveBeenCalledWith(2);
+    expect(workspace.startConversation).toHaveBeenCalledWith({ projectId: 2 });
     expect(on.onShowChat).toHaveBeenCalledTimes(1);
   });
 
   it('starts one in the project of a group from the group', () => {
     const { on, workspace } = renderSidebar();
 
-    fireEvent.click(
-      rowAction('New conversation in Lake'),
-    );
+    fireEvent.click(rowAction('New conversation in Lake'));
 
-    expect(workspace.startConversation).toHaveBeenCalledWith(2);
+    expect(workspace.startConversation).toHaveBeenCalledWith({ projectId: 2 });
     expect(on.onShowChat).toHaveBeenCalledTimes(1);
     // The group stays as it was: the click was not on its name
     expect(screen.getByRole('button', { name: 'Lake' })).toHaveAttribute(
@@ -355,23 +399,24 @@ describe('starting a conversation', () => {
     expect(
       screen.getByRole('button', { name: 'New conversation in a project' }),
     ).toBeDisabled();
-    expect(
-      rowAction('New conversation in Shop'),
-    ).toBeDisabled();
+    expect(rowAction('New conversation in Shop')).toBeDisabled();
   });
 });
 
 describe('renaming a conversation', () => {
+  // From its ⋯ menu: the field comes once the menu is gone.
   const startRename = () => {
     fireEvent.click(
-      rowAction('Rename Orders by month'),
+      within(openRowMenu('Orders by month')).getByRole('menuitem', {
+        name: 'Rename',
+      }),
     );
-    return screen.getByRole('textbox', { name: 'Conversation name' });
+    return screen.findByRole('textbox', { name: 'Conversation name' });
   };
 
-  it('saves the name with Enter', () => {
+  it('saves the name with Enter', async () => {
     const { workspace } = renderSidebar();
-    const field = startRename();
+    const field = await startRename();
     expect(field).toHaveValue('Orders by month');
 
     fireEvent.change(field, { target: { value: 'Orders per month' } });
@@ -387,23 +432,23 @@ describe('renaming a conversation', () => {
     ).toBeNull();
   });
 
-  it('saves the name with its button, and when the field is left', () => {
+  it('saves the name with its button, and when the field is left', async () => {
     const { workspace } = renderSidebar();
-    let field = startRename();
+    let field = await startRename();
     fireEvent.change(field, { target: { value: 'By button' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
     expect(workspace.renameSession).toHaveBeenLastCalledWith(11, 'By button');
 
-    field = startRename();
+    field = await startRename();
     fireEvent.change(field, { target: { value: 'By leaving' } });
     fireEvent.blur(field, { relatedTarget: document.body });
     expect(workspace.renameSession).toHaveBeenLastCalledWith(11, 'By leaving');
     expect(workspace.renameSession).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the old name with Escape or Cancel', () => {
+  it('keeps the old name with Escape or Cancel', async () => {
     const { workspace } = renderSidebar();
-    let field = startRename();
+    let field = await startRename();
     fireEvent.change(field, { target: { value: 'Never mind' } });
     fireEvent.keyDown(field, { key: 'Escape' });
     // The field goes away and loses focus: that saves nothing
@@ -412,7 +457,7 @@ describe('renaming a conversation', () => {
       screen.queryByRole('textbox', { name: 'Conversation name' }),
     ).toBeNull();
 
-    field = startRename();
+    field = await startRename();
     expect(field).toHaveValue('Orders by month');
     fireEvent.change(field, { target: { value: 'Never mind' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -421,9 +466,9 @@ describe('renaming a conversation', () => {
     expect(row('Orders by month')).toBeInTheDocument();
   });
 
-  it('does not leave the field for a move between its own buttons', () => {
+  it('does not leave the field for a move between its own buttons', async () => {
     const { workspace } = renderSidebar();
-    const field = startRename();
+    const field = await startRename();
     fireEvent.change(field, { target: { value: 'Half typed' } });
 
     fireEvent.blur(field, {
@@ -441,9 +486,13 @@ describe('deleting a conversation', () => {
   it('asks first, and deletes when that is confirmed', async () => {
     const { workspace } = renderSidebar();
 
-    fireEvent.click(rowAction('Delete Churn model'));
+    fireEvent.click(
+      within(openRowMenu('Churn model')).getByRole('menuitem', {
+        name: 'Delete',
+      }),
+    );
 
-    const dialog = screen.getByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
     expect(
       within(dialog).getByText('Delete this conversation?'),
     ).toBeInTheDocument();
@@ -459,10 +508,14 @@ describe('deleting a conversation', () => {
 
   it('deletes nothing when that is cancelled', async () => {
     const { workspace } = renderSidebar();
-    fireEvent.click(rowAction('Delete Churn model'));
+    fireEvent.click(
+      within(openRowMenu('Churn model')).getByRole('menuitem', {
+        name: 'Delete',
+      }),
+    );
 
     fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', {
+      within(await screen.findByRole('dialog')).getByRole('button', {
         name: 'Cancel',
       }),
     );
@@ -470,6 +523,98 @@ describe('deleting a conversation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(workspace.deleteSession).not.toHaveBeenCalled();
     expect(row('Churn model')).toBeInTheDocument();
+  });
+});
+
+describe('pinning and moving a conversation', () => {
+  it('opens the same menu with a right click', () => {
+    renderSidebar();
+
+    fireEvent.contextMenu(row('Churn model'));
+
+    expect(
+      within(screen.getByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Pin', 'Rename', 'Move to…', 'Delete']);
+  });
+
+  it('pins one, and lists the pinned ones first under "Pinned"', () => {
+    const { workspace, rerender, on } = renderSidebar();
+
+    fireEvent.click(
+      within(openRowMenu('Churn model')).getByRole('menuitem', {
+        name: 'Pin',
+      }),
+    );
+    expect(workspace.moveSession).toHaveBeenCalledWith(12, { isPinned: true });
+
+    const pinned = makeWorkspace();
+    pinned.sessions[1] = { ...pinned.sessions[1], isPinned: true };
+    rerender(<WorkspaceSidebar workspace={pinned} view="chat" {...on} />);
+    expect(screen.getByRole('heading', { name: 'Pinned' })).toBeInTheDocument();
+    expect(rowTitles()[0]).toBe('Churn model');
+    // Only among the pinned ones
+    expect(rowTitles().filter((title) => title === 'Churn model')).toHaveLength(
+      1,
+    );
+  });
+
+  it('moves one into a section, to Recents, or back to its project', async () => {
+    const { workspace } = renderSidebar(
+      makeWorkspace({ folders: [{ id: 7, name: 'Reports' } as any] }),
+    );
+
+    fireEvent.click(
+      within(openRowMenu('Churn model')).getByRole('menuitem', {
+        name: 'Move to…',
+      }),
+    );
+    await waitFor(() => expect(lastMenu()).toHaveTextContent('Move to'));
+    const places = lastMenu();
+    expect(
+      within(places)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Reports', 'Recents', 'Project Shop']);
+    // Where it is now is marked, and picking it changes nothing
+    expect(
+      within(places).getByRole('menuitem', { name: 'Project Shop' }),
+    ).toHaveClass('Mui-selected');
+
+    fireEvent.click(within(places).getByRole('menuitem', { name: 'Reports' }));
+    expect(workspace.moveSession).toHaveBeenCalledWith(12, {
+      folderId: 7,
+      inRecents: true,
+      isPinned: false,
+    });
+  });
+});
+
+describe('the sections', () => {
+  it('lists each, also an empty one, with a new conversation in it', () => {
+    const { workspace, on } = renderSidebar(
+      makeWorkspace({ folders: [{ id: 7, name: 'Reports' } as any] }),
+    );
+
+    expect(screen.getByRole('button', { name: 'Reports' })).toBeInTheDocument();
+    expect(screen.getByText('No conversations yet.')).toBeInTheDocument();
+
+    fireEvent.click(rowAction('New conversation in Reports'));
+    expect(workspace.startConversation).toHaveBeenCalledWith({ folderId: 7 });
+    expect(on.onShowChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes a new one with the name that is typed', () => {
+    const { workspace } = renderSidebar();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New section' }));
+    const field = screen.getByRole('textbox', { name: 'Section name' });
+    fireEvent.change(field, { target: { value: 'Ideas' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+
+    expect(workspace.createFolder).toHaveBeenCalledWith('Ideas');
+    expect(screen.queryByRole('textbox', { name: 'Section name' })).toBeNull();
   });
 });
 
@@ -521,7 +666,7 @@ describe('grouping the conversations', () => {
     renderSidebar(makeWorkspace({ groupBy: 'none' }));
 
     expect(
-      screen.getByRole('heading', { name: 'Conversations' }),
+      screen.getByRole('heading', { name: 'Recents' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Shop' })).toBeNull();
     // The one used last first, whatever its project

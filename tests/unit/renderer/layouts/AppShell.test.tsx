@@ -14,7 +14,8 @@ import type { ChatSession } from '../../../../src/types/chat';
 
 // The window of Studio: the IDE (its sidebar, top menu and screens), or the
 // AI workspace (its bar, the conversations, and one conversation as the
-// main area) over the same screens, which stay mounted.
+// main area) over the same screens, which stay mounted. The sidebar of the
+// IDE stays next to the workspace; its item under Flows opens it.
 
 const mockAppContext: {
   isAiWorkspace: boolean;
@@ -24,13 +25,28 @@ const mockAppContext: {
 jest.mock('../../../../src/renderer/hooks', () => ({
   useAppContext: () => mockAppContext,
 }));
-jest.mock('../../../../src/renderer/components', () => ({
-  Sidebar: ({ content }: { content?: React.ReactNode }) => (
-    <nav aria-label="IDE sidebar">{content}</nav>
-  ),
-  StatusBar: () => <footer>Status bar</footer>,
-  Menu: () => <div>Top menu</div>,
-}));
+jest.mock('../../../../src/renderer/components', () => {
+  const { Link: RouterLink } = jest.requireActual('react-router-dom');
+  return {
+    // Its items are links; the panel next to them is not shown beside the
+    // workspace, which shows its own sidebar.
+    Sidebar: ({
+      content,
+      isPanelHidden,
+    }: {
+      content?: React.ReactNode;
+      isPanelHidden?: boolean;
+    }) => (
+      <nav aria-label="IDE sidebar">
+        <RouterLink to="/app/ai-workspace">AI Workspace</RouterLink>
+        <RouterLink to="/app/sql">SQL Editor</RouterLink>
+        {!isPanelHidden && content}
+      </nav>
+    ),
+    StatusBar: () => <footer>Status bar</footer>,
+    Menu: () => <div>Top menu</div>,
+  };
+});
 
 let mockWorkspace: AiWorkspace;
 const mockUseAiWorkspace = jest.fn();
@@ -43,9 +59,12 @@ jest.mock(
     },
   }),
 );
-jest.mock('../../../../src/renderer/components/aiWorkspace/PluginsPage', () => ({
-  PluginsPage: () => <div>Plugins page</div>,
-}));
+jest.mock(
+  '../../../../src/renderer/components/aiWorkspace/PluginsPage',
+  () => ({
+    PluginsPage: () => <div>Plugins page</div>,
+  }),
+);
 
 const mockChatProps = jest.fn();
 jest.mock('../../../../src/renderer/components/chat/ChatWindow', () => {
@@ -95,6 +114,9 @@ const session = (
     title,
     projectId,
     scope: 'studio',
+    folderId: null,
+    inRecents: false,
+    isPinned: false,
     createdAt: '2026-12-01 10:00:00',
     updatedAt: `2026-12-0${id} 11:00:00`,
   }) as ChatSession;
@@ -115,7 +137,14 @@ const makeWorkspace = (overrides: Partial<AiWorkspace> = {}): AiWorkspace => {
     isStarting: false,
     renameSession: jest.fn(),
     deleteSession: jest.fn(),
+    moveSession: jest.fn(),
+    makePlainSession: jest.fn(),
+    folders: [],
+    createFolder: jest.fn(),
+    renameFolder: jest.fn(),
+    deleteFolder: jest.fn(),
     runningIds: [],
+    unseenIds: [],
     projects: [shop],
     groupBy: 'project',
     setGroupBy: jest.fn(),
@@ -150,6 +179,7 @@ const tree = (initialRoute: string) => (
       <Route path="/app" element={<AppShell />}>
         <Route path="editor" element={<div>Editor screen</div>} />
         <Route path="sql" element={<div>SQL screen</div>} />
+        <Route path="ai-workspace" element={null} />
         <Route
           path="settings/general"
           element={<SettingsPage name="General" />}
@@ -178,10 +208,11 @@ const route = () => screen.getByLabelText('Route').textContent;
 const chatArea = () =>
   document.querySelector('main[aria-label="AI workspace"]') as HTMLElement;
 const screens = () => screen.getByText('Editor screen').closest('main')!;
+/** The bar above the main area of the workspace. */
 const workspaceBar = () =>
-  screen
-    .getByRole('heading', { name: 'Rosetta AI Workspace' })
-    .closest('.MuiToolbar-root') as HTMLElement;
+  chatArea().parentElement!.querySelector('.MuiToolbar-root') as HTMLElement;
+const ideSidebar = () =>
+  screen.getByRole('navigation', { name: 'IDE sidebar' });
 
 describe('AppShell and the AI workspace', () => {
   beforeEach(() => {
@@ -198,7 +229,9 @@ describe('AppShell and the AI workspace', () => {
 
       expect(screen.getByText('Editor screen')).toBeVisible();
       expect(screen.getByText('Top menu')).toBeVisible();
-      expect(screen.getByRole('navigation', { name: 'IDE sidebar' })).toBeVisible();
+      expect(
+        screen.getByRole('navigation', { name: 'IDE sidebar' }),
+      ).toBeVisible();
       expect(screen.queryByText(/^Chat /u)).toBeNull();
       expect(
         screen.queryByRole('heading', { name: 'Rosetta AI Workspace' }),
@@ -234,31 +267,35 @@ describe('AppShell and the AI workspace', () => {
       // Still mounted: what is open in a screen survives the way back.
       expect(screen.getByText('Editor screen')).toBeInTheDocument();
       expect(screens()).not.toBeVisible();
-      // The sidebar and the top menu of the IDE are out of the way
+      // The top menu of the IDE is out of the way; its sidebar stays, so
+      // the screens are a click away
       expect(screen.getByText('Top menu')).not.toBeVisible();
-      expect(
-        screen.getByRole('navigation', { name: 'IDE sidebar', hidden: true }),
-      ).not.toBeVisible();
+      expect(ideSidebar()).toBeVisible();
       expect(screen.getByText('Status bar')).toBeVisible();
       expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
       expect(mockUseAiWorkspace).toHaveBeenLastCalledWith(true);
     });
 
-    it('has one bar: the name of the workspace, what is shown, and the controls of the chat', () => {
+    it('has the name of the workspace above its sidebar, and a bar with what is shown and the controls of the chat', () => {
       renderShell();
 
+      expect(
+        within(
+          screen.getByRole('navigation', { name: 'Conversations' })
+            .parentElement!,
+        ).getByRole('heading', { name: 'Rosetta AI Workspace' }),
+      ).toBeVisible();
       const bar = workspaceBar();
       expect(bar).toBeVisible();
-      // The project of the conversation, then its name
-      expect(within(bar).getByText('Shop')).toBeVisible();
+      // The name of the conversation, with its project on hover
       expect(within(bar).getByText('Orders by month')).toBeVisible();
-      expect(
-        within(bar).getByRole('button', { name: 'Open IDE' }),
-      ).toBeVisible();
+      expect(within(bar).getByTitle('Shop / Orders by month')).toBeVisible();
       // What the chat has in its header in the IDE is in this bar here
       expect(
         within(bar).getByRole('button', { name: 'Voice mode' }),
       ).toBeVisible();
+      // The way to the IDE is its sidebar next to it
+      expect(screen.queryByRole('button', { name: 'Open IDE' })).toBeNull();
     });
 
     it('shows the selected conversation, working on its project', () => {
@@ -292,14 +329,25 @@ describe('AppShell and the AI workspace', () => {
       expect(within(workspaceBar()).getByText('Loose ends')).toBeVisible();
     });
 
-    it('opens the IDE from its bar', () => {
+    it('leaves for a screen picked in the sidebar of the IDE', () => {
       renderShell();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Open IDE' }));
+      fireEvent.click(
+        within(ideSidebar()).getByRole('link', { name: 'SQL Editor' }),
+      );
 
+      expect(route()).toBe('/app/sql');
       expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledWith(false);
-      // The IDE is where it was
+    });
+
+    it('leaves the IDE where it was when left in place (the command palette)', () => {
+      const view = renderShell();
+
+      mockAppContext.isAiWorkspace = false;
+      view.refresh();
+
       expect(route()).toBe('/app/editor');
+      expect(screen.getByText('Editor screen')).toBeVisible();
     });
 
     it('leaves the workspace when something in the chat goes to a screen', () => {
@@ -395,6 +443,7 @@ describe('AppShell and the AI workspace', () => {
           screen.getByRole('button', { name: 'New Conversation' }),
         );
 
+        // In Recents: no section or project was asked for
         expect(mockWorkspace.startConversation).toHaveBeenCalledWith(undefined);
         expect(chatArea()).toBeVisible();
       });
@@ -422,7 +471,9 @@ describe('AppShell and the AI workspace', () => {
           screen.queryByRole('navigation', { name: 'Conversations' }),
         ).toBeNull();
         const pages = screen.getByRole('navigation', { name: 'Settings' });
-        expect(within(pages).getByRole('link', { name: 'General' })).toBeVisible();
+        expect(
+          within(pages).getByRole('link', { name: 'General' }),
+        ).toBeVisible();
 
         // Another page of the settings: still in the workspace
         fireEvent.click(
@@ -502,20 +553,19 @@ describe('AppShell and the AI workspace', () => {
         expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
       });
 
-      it('puts the IDE back where it was when the IDE is opened from the settings', () => {
+      it('puts the IDE back where it was when the workspace is left in place from the settings', () => {
         const view = renderShell();
         openSettings();
         fireEvent.click(screen.getByRole('link', { name: 'AI Providers' }));
 
-        fireEvent.click(screen.getByRole('button', { name: 'Open IDE' }));
-        expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledWith(false);
+        // The command palette switches the workspace off
         mockAppContext.isAiWorkspace = false;
         view.refresh();
 
         expect(route()).toBe('/app/editor');
         expect(screen.getByText('Editor screen')).toBeVisible();
         // Going there was the workspace's own doing: nothing more is asked
-        expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledTimes(1);
+        expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
 
         // The workspace starts on the conversation the next time
         mockAppContext.isAiWorkspace = true;
@@ -545,6 +595,59 @@ describe('AppShell and the AI workspace', () => {
         expect(route()).toBe('/app/sql');
         expect(screen.getByText('SQL screen')).toBeVisible();
       });
+    });
+  });
+
+  describe('its item in the sidebar of the IDE', () => {
+    it('opens the workspace from a screen', () => {
+      renderShell();
+
+      fireEvent.click(
+        within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+      );
+
+      expect(route()).toBe('/app/ai-workspace');
+      expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledWith(true);
+    });
+
+    it('opens the workspace when the window starts on its route', () => {
+      renderShell('/app/ai-workspace');
+
+      expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledWith(true);
+    });
+
+    it('goes back to the screen before it when the workspace is left in place', () => {
+      const view = renderShell();
+      fireEvent.click(
+        within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+      );
+      mockAppContext.isAiWorkspace = true;
+      view.refresh();
+
+      // The command palette switches it off: its route has no screen
+      mockAppContext.isAiWorkspace = false;
+      view.refresh();
+
+      expect(route()).toBe('/app/editor');
+      expect(screen.getByText('Editor screen')).toBeVisible();
+    });
+
+    it('keeps the screen picked in the sidebar when the workspace is left for it', () => {
+      const view = renderShell();
+      fireEvent.click(
+        within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+      );
+      mockAppContext.isAiWorkspace = true;
+      view.refresh();
+
+      fireEvent.click(
+        within(ideSidebar()).getByRole('link', { name: 'SQL Editor' }),
+      );
+      mockAppContext.isAiWorkspace = false;
+      view.refresh();
+
+      expect(route()).toBe('/app/sql');
+      expect(screen.getByText('SQL screen')).toBeVisible();
     });
   });
 });

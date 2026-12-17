@@ -29,23 +29,26 @@ let mockActiveProvider: AIProvider | null = null;
 let mockModels: Record<string, AIModel[]> = {};
 let mockLoadingModelsOf: string | undefined;
 const mockModelsAskedFor = jest.fn();
-jest.mock('../../../../src/renderer/controllers/aiProviders.controller', () => ({
-  useGetAIProviders: () => ({ data: mockProviders }),
-  useGetActiveAIProvider: () => ({ data: mockActiveProvider }),
-  useGetProviderModels: (
-    providerId: string | undefined,
-    options: { enabled?: boolean },
-  ) => {
-    if (!providerId || options?.enabled === false) {
-      return { data: undefined, isLoading: false };
-    }
-    mockModelsAskedFor(providerId);
-    if (mockLoadingModelsOf === providerId) {
-      return { data: undefined, isLoading: true };
-    }
-    return { data: mockModels[providerId] ?? [], isLoading: false };
-  },
-}));
+jest.mock(
+  '../../../../src/renderer/controllers/aiProviders.controller',
+  () => ({
+    useGetAIProviders: () => ({ data: mockProviders }),
+    useGetActiveAIProvider: () => ({ data: mockActiveProvider }),
+    useGetProviderModels: (
+      providerId: string | undefined,
+      options: { enabled?: boolean },
+    ) => {
+      if (!providerId || options?.enabled === false) {
+        return { data: undefined, isLoading: false };
+      }
+      mockModelsAskedFor(providerId);
+      if (mockLoadingModelsOf === providerId) {
+        return { data: undefined, isLoading: true };
+      }
+      return { data: mockModels[providerId] ?? [], isLoading: false };
+    },
+  }),
+);
 jest.mock(
   '../../../../src/renderer/components/ai/providers/aiProviderUi',
   () => ({
@@ -109,15 +112,34 @@ const chip = () =>
   });
 const open = () => {
   fireEvent.click(chip());
-  return screen.getByRole('presentation').querySelector(
-    '[aria-label="Model of this conversation"].MuiPaper-root',
-  ) as HTMLElement;
+  return screen
+    .getByRole('presentation')
+    .querySelector(
+      '[aria-label="Model of this conversation"].MuiPaper-root',
+    ) as HTMLElement;
 };
 const group = (name: string) => screen.getByRole('group', { name });
+/** Opens a provider that is folded; one is open at a time. */
+const openProvider = (name: string) => {
+  const [toggle] = within(group(name)).getAllByRole('button');
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+  return group(name);
+};
 const modelsOf = (name: string) =>
   within(group(name))
     .getAllByRole('menuitem')
     .map((item) => item.textContent);
+
+// jsdom lays nothing out: the list is not scrolled to the model in use,
+// and the menu is not moved when its size changes.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = jest.fn();
+  (global as any).ResizeObserver = jest.fn(() => ({
+    observe: jest.fn(),
+    unobserve: jest.fn(),
+    disconnect: jest.fn(),
+  }));
+});
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -192,26 +214,33 @@ describe('WorkspaceModelPicker', () => {
     ).toBeInTheDocument();
   });
 
-  it('lists the models of every saved provider, the one in use marked', () => {
+  it('lists the models of every saved provider, one provider open at a time, the one in use marked', () => {
     renderPicker();
     open();
 
     expect(chip()).toHaveAttribute('aria-expanded', 'true');
+    // The provider in use is open, the others are folded
     expect(modelsOf('Work OpenAI')).toEqual([
       'GPT-5set up',
       'GPT-5 mini',
       'GPT-4.1',
     ]);
+    expect(
+      within(group('Work OpenAI')).getByRole('menuitem', {
+        name: /^GPT-5\s*set up$/u,
+      }),
+    ).toHaveClass('Mui-selected');
+    expect(within(group('Claude')).queryAllByRole('menuitem')).toEqual([]);
+
+    openProvider('Claude');
     expect(modelsOf('Claude')).toEqual([
       'Claude Opus 5.5set up',
       'Claude Haiku 4.5',
     ]);
     expect(
-      within(group('Work OpenAI')).getByRole('menuitem', { name: /^GPT-5\s*set up$/u }),
-    ).toHaveClass('Mui-selected');
-    expect(
       within(group('Claude')).getByRole('menuitem', { name: /Opus/u }),
     ).not.toHaveClass('Mui-selected');
+    expect(within(group('Work OpenAI')).queryAllByRole('menuitem')).toEqual([]);
   });
 
   it('always offers the model a provider was set up with, also when the provider lists none', () => {
@@ -219,6 +248,7 @@ describe('WorkspaceModelPicker', () => {
     open();
 
     // Ollama lists nothing here; what it was set up with can still be picked
+    openProvider('Local');
     expect(modelsOf('Local')).toEqual(['llama3set up']);
   });
 
@@ -239,7 +269,7 @@ describe('WorkspaceModelPicker', () => {
     open();
 
     expect(
-      within(group('Local')).getByText('This provider lists no models.'),
+      within(openProvider('Local')).getByText('This provider lists no models.'),
     ).toBeInTheDocument();
   });
 
@@ -248,7 +278,9 @@ describe('WorkspaceModelPicker', () => {
     renderPicker();
     open();
 
-    expect(within(group('Claude')).getByRole('progressbar')).toBeInTheDocument();
+    expect(
+      within(openProvider('Claude')).getByRole('progressbar'),
+    ).toBeInTheDocument();
     // What it was set up with is there meanwhile
     expect(modelsOf('Claude')).toEqual(['claude-opus-5-5set up']);
   });
@@ -258,7 +290,7 @@ describe('WorkspaceModelPicker', () => {
     open();
 
     fireEvent.click(
-      within(group('Claude')).getByRole('menuitem', { name: /Haiku/u }),
+      within(openProvider('Claude')).getByRole('menuitem', { name: /Haiku/u }),
     );
 
     expect(getSessionModel(7)).toEqual({
@@ -371,7 +403,7 @@ describe('WorkspaceModelPicker', () => {
       open();
 
       fireEvent.click(
-        within(group('Claude')).getByRole('menuitem', { name: /Opus/u }),
+        within(openProvider('Claude')).getByRole('menuitem', { name: /Opus/u }),
       );
       expect(getSessionModel(7)).toEqual({
         providerId: 2,
@@ -389,7 +421,7 @@ describe('WorkspaceModelPicker', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Max' }));
       fireEvent.click(
-        within(group('Work OpenAI')).getByRole('menuitem', {
+        within(openProvider('Work OpenAI')).getByRole('menuitem', {
           name: /GPT-5 mini/u,
         }),
       );

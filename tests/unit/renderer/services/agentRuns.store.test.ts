@@ -5,6 +5,7 @@ import {
   cancelAgentRun,
   clearAgentConfirms,
   clearAgentRunError,
+  getAgentRunScope,
   getAgentRunState,
   getRunningConversationIds,
   resetAgentRunStore,
@@ -264,6 +265,25 @@ describe('the runs of the assistant, kept for the window', () => {
     expect(getRunningConversationIds()).toEqual([]);
     expect(listener).toHaveBeenCalledTimes(4);
     unsubscribe();
+  });
+
+  it('says where a run was started, also once it ended, until the store is reset', async () => {
+    const run = deferredRun();
+    const result = startAgentRun(
+      12,
+      { content: 'Explain my projects', scope: 'studio' },
+      queryClient,
+    );
+
+    expect(getAgentRunScope(12)).toBe('studio');
+    expect(getAgentRunScope(13)).toBeUndefined();
+
+    run.finish();
+    await result;
+    expect(getAgentRunScope(12)).toBe('studio');
+
+    resetAgentRunStore();
+    expect(getAgentRunScope(12)).toBeUndefined();
   });
 
   it('follows the stream: text, tool calls with their results, and errors', async () => {

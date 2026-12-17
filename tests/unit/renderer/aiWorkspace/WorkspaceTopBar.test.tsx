@@ -1,108 +1,90 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { WorkspaceTopBar } from '../../../../src/renderer/components/aiWorkspace/WorkspaceTopBar';
+import { WorkspaceControls } from '../../../../src/renderer/components/aiWorkspace/WorkspaceControls';
 
-// The one bar of the AI workspace.
+// The bar above the main area of the AI workspace, and the controls at its
+// right end.
 
 const renderBar = (
   props: Partial<React.ComponentProps<typeof WorkspaceTopBar>> = {},
 ) => {
-  const handlers = {
-    onToggleSidebar: jest.fn(),
-    onHeaderSlot: jest.fn(),
-    onOpenIde: jest.fn(),
-  };
+  const onToggleSidebar = jest.fn();
   const view = render(
     <WorkspaceTopBar
       isSidebarOpen
-      trail={['Shop', 'Orders by month']}
-      isChatShown
-      {...handlers}
+      onToggleSidebar={onToggleSidebar}
+      title="Orders by month"
+      projectName="Shop"
       {...props}
     />,
   );
-  return { ...view, handlers };
+  return { ...view, onToggleSidebar };
 };
 
 describe('WorkspaceTopBar', () => {
-  it('has the logo and the name of the workspace', () => {
-    const { container } = renderBar();
-
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Rosetta AI Workspace' }),
-    ).toBeVisible();
-    // The logo is decoration next to the name: nothing to read out
-    const logo = container.querySelector('img');
-    expect(logo).not.toBeNull();
-    expect(logo).toHaveAttribute('alt', '');
-  });
-
-  it('says what is shown: the project, then the conversation', () => {
+  it('names what is shown, with its project on hover', () => {
     renderBar();
 
-    expect(screen.getByText('Shop')).toBeVisible();
     expect(screen.getByText('Orders by month')).toBeVisible();
     expect(screen.getByTitle('Shop / Orders by month')).toBeVisible();
   });
 
-  it('says nothing more when there is nothing to name', () => {
-    renderBar({ trail: [] });
+  it('leaves the name of the workspace to the sidebar while that is open', () => {
+    renderBar();
 
-    expect(screen.queryByTitle(/./u)).toBeNull();
-  });
-
-  it('opens the IDE', () => {
-    const { handlers } = renderBar();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open IDE' }));
-
-    expect(handlers.onOpenIde).toHaveBeenCalledTimes(1);
-  });
-
-  it('hides and shows the sidebar, and says which it does', () => {
-    const { handlers, rerender } = renderBar();
-    const hide = screen.getByRole('button', { name: 'Hide the sidebar' });
-    expect(hide).toHaveAttribute('aria-pressed', 'true');
-
-    fireEvent.click(hide);
-    expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <WorkspaceTopBar
-        isSidebarOpen={false}
-        trail={[]}
-        isChatShown
-        {...handlers}
-      />,
-    );
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Show the sidebar' }),
-    ).toHaveAttribute('aria-pressed', 'false');
+      screen.queryByRole('button', { name: 'Show the sidebar' }),
+    ).toBeNull();
   });
 
-  it('gives the chat a place for the controls of its header, shown only with the chat', () => {
-    const { handlers, rerender } = renderBar();
+  it('has the name, without a logo, and the way back to the sidebar while that is hidden', () => {
+    const { container, onToggleSidebar } = renderBar({
+      isSidebarOpen: false,
+    });
 
-    const slot = handlers.onHeaderSlot.mock.calls
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Rosetta AI Workspace' }),
+    ).toBeVisible();
+    // The logo is the one of the Studio sidebar next to the workspace.
+    expect(container.querySelector('img')).toBeNull();
+
+    const show = screen.getByRole('button', { name: 'Show the sidebar' });
+    expect(show).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(show);
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows what is given for its right end', () => {
+    renderBar({ children: <button type="button">Extra</button> });
+
+    expect(screen.getByRole('button', { name: 'Extra' })).toBeVisible();
+  });
+});
+
+describe('WorkspaceControls', () => {
+  it('gives the chat a place for the controls of its header, shown only with the chat', () => {
+    const onHeaderSlot = jest.fn();
+    const { rerender } = render(
+      <WorkspaceControls onHeaderSlot={onHeaderSlot} isChatShown />,
+    );
+
+    const slot = onHeaderSlot.mock.calls
       .map(([element]) => element)
       .find(Boolean) as HTMLElement;
     expect(slot).toBeInstanceOf(HTMLElement);
     expect(slot).toBeVisible();
-    // Before the button that opens the IDE
-    expect(
-      slot.compareDocumentPosition(
-        screen.getByRole('button', { name: 'Open IDE' }),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
 
     rerender(
-      <WorkspaceTopBar
-        isSidebarOpen
-        trail={['Plugins']}
-        isChatShown={false}
-        {...handlers}
-      />,
+      <WorkspaceControls onHeaderSlot={onHeaderSlot} isChatShown={false} />,
     );
     expect(slot).not.toBeVisible();
+  });
+
+  it('has no way to the IDE of its own: the sidebar next to it is', () => {
+    render(<WorkspaceControls onHeaderSlot={jest.fn()} isChatShown />);
+
+    expect(screen.queryByRole('button', { name: 'Open IDE' })).toBeNull();
   });
 });

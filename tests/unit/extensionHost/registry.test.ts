@@ -106,6 +106,7 @@ describe('sidebar active item', () => {
     ['/app/cloud-explorer/edit-connection/7', ['cloud-explorer']],
     ['/app/data-lake/ducklake/instances/1/tables/t', ['data-lake']],
     ['/app/flows', ['flows']],
+    ['/app/ai-workspace', ['ai-workspace']],
     ['/app/connections', ['connections']],
     ['/app/edit-connection/3', ['connections']],
     ['/app/add-connection', ['connections']],
@@ -125,6 +126,8 @@ describe('sidebar active item', () => {
       'nav-item-cloud-explorer',
       'nav-item-data-lake',
       'nav-item-flows',
+      // Right under Flows
+      'nav-item-ai-workspace',
     ]);
     expect(getBottomElements().map((item) => item.testId)).toEqual([
       'nav-item-connections',

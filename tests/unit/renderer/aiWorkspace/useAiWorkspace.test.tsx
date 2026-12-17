@@ -6,7 +6,7 @@ import { useAiWorkspace } from '../../../../src/renderer/components/aiWorkspace/
 import type { ChatSession } from '../../../../src/types/chat';
 
 // The conversations of the AI workspace: which there are, which one is
-// shown, and starting, renaming and deleting them.
+// shown, and starting, renaming, moving and deleting them, and its sections.
 
 jest.mock('react-toastify', () => ({
   toast: { info: jest.fn(), error: jest.fn(), success: jest.fn() },
@@ -16,6 +16,9 @@ jest.mock('react-toastify', () => ({
 let mockDb: ChatSession[] = [];
 let mockNextId = 100;
 let mockCreateError: Error | undefined;
+/** Where a conversation is started: its section, and whether in Recents. */
+type MockPlace = { folderId?: number; inRecents?: boolean };
+let mockFolders: { id: number; name: string }[] = [];
 const mockChatService = {
   getSessions: jest.fn(async (filter: { scope?: string }) =>
     mockDb
@@ -23,7 +26,12 @@ const mockChatService = {
       .map((item) => ({ ...item })),
   ),
   createSession: jest.fn(
-    async (title: string, projectId?: number, scope?: string) => {
+    async (
+      title: string,
+      projectId: number | undefined,
+      scope: string | undefined,
+      place: MockPlace,
+    ) => {
       if (mockCreateError) throw mockCreateError;
       mockNextId += 1;
       const created = {
@@ -31,6 +39,9 @@ const mockChatService = {
         title,
         projectId: projectId ?? null,
         scope,
+        folderId: place.folderId ?? null,
+        inRecents: place.inRecents ?? false,
+        isPinned: false,
         createdAt: '2026-12-10 09:00:00',
         updatedAt: '2026-12-10 09:00:00',
       } as ChatSession;
@@ -50,17 +61,48 @@ const mockChatService = {
   deleteSession: jest.fn(async (sessionId: number) => {
     mockDb = mockDb.filter((item) => item.id !== sessionId);
   }),
+  getFolders: jest.fn(async () => mockFolders.map((item) => ({ ...item }))),
+  createFolder: jest.fn(async (name: string) => {
+    const folder = { id: 50 + mockFolders.length, name };
+    mockFolders = [...mockFolders, folder];
+    return { ...folder };
+  }),
+  renameFolder: jest.fn(async (id: number, name: string) => {
+    mockFolders = mockFolders.map((item) =>
+      item.id === id ? { ...item, name } : item,
+    );
+  }),
+  deleteFolder: jest.fn(async (id: number) => {
+    mockFolders = mockFolders.filter((item) => item.id !== id);
+  }),
 };
 jest.mock('../../../../src/renderer/services/chat.service', () => ({
   chatService: {
     getSessions: (filter: { scope?: string }) =>
       mockChatService.getSessions(filter),
-    createSession: (title: string, projectId?: number, scope?: string) =>
-      mockChatService.createSession(title, projectId, scope),
+    createSession: (
+      title: string,
+      projectId?: number,
+      scope?: string,
+      _connectionId?: string,
+      _notebookId?: string,
+      _pageId?: string,
+      folderId?: number,
+      inRecents?: boolean,
+    ) =>
+      mockChatService.createSession(title, projectId, scope, {
+        folderId,
+        inRecents,
+      }),
     updateSession: (sessionId: number, updates: Partial<ChatSession>) =>
       mockChatService.updateSession(sessionId, updates),
     deleteSession: (sessionId: number) =>
       mockChatService.deleteSession(sessionId),
+    getFolders: () => mockChatService.getFolders(),
+    createFolder: (name: string) => mockChatService.createFolder(name),
+    renameFolder: (id: number, name: string) =>
+      mockChatService.renameFolder(id, name),
+    deleteFolder: (id: number) => mockChatService.deleteFolder(id),
   },
 }));
 
@@ -74,17 +116,13 @@ const shop: MockProject = { id: '1', name: 'Shop', path: '/projects/shop' };
 const lake: MockProject = { id: '2', name: 'Lake', path: '/projects/lake' };
 let mockProjects: MockProject[] | undefined = [shop, lake];
 let mockSelectedProject: MockProject | undefined = shop;
-let mockIsLoadingSelectedProject = false;
 const mockProjectsOptions = jest.fn();
 jest.mock('../../../../src/renderer/controllers/projects.controller', () => ({
   useGetProjects: (options: { enabled?: boolean }) => {
     mockProjectsOptions(options);
     return { data: options?.enabled === false ? undefined : mockProjects };
   },
-  useGetSelectedProject: () => ({
-    data: mockSelectedProject,
-    isLoading: mockIsLoadingSelectedProject,
-  }),
+  useGetSelectedProject: () => ({ data: mockSelectedProject }),
 }));
 
 let mockRunningIds: number[] = [];
@@ -113,7 +151,11 @@ jest.mock('../../../../src/renderer/services/sessionModels.store', () => ({
 }));
 
 // The failures some tests ask for are not printed by react-query.
-setLogger({ log: () => undefined, warn: () => undefined, error: () => undefined });
+setLogger({
+  log: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+});
 
 const SELECTED_KEY = 'aiWorkspace:selectedSession';
 const GROUP_BY_KEY = 'aiWorkspace:groupBy';
@@ -130,21 +172,31 @@ const conversation = (
     title,
     projectId,
     scope,
+    folderId: null,
+    inRecents: false,
+    isPinned: false,
     createdAt: '2026-12-01 08:00:00',
     updatedAt: `2026-12-0${usedOnDay}T10:00:00.000Z`,
   }) as ChatSession;
 
-/** A conversation nothing was done with since it was started. */
+/**
+ * A conversation nothing was done with since it was started: in Recents
+ * when it was started without a project, or in `folderId`.
+ */
 const untouched = (
   id: number,
   projectId: number | null,
   usedOnDay: number,
+  folderId: number | null = null,
 ): ChatSession =>
   ({
     id,
     title: 'New Chat',
     projectId,
     scope: 'studio',
+    folderId,
+    inRecents: projectId === null,
+    isPinned: false,
     createdAt: `2026-12-0${usedOnDay} 08:00:00`,
     updatedAt: `2026-12-0${usedOnDay} 08:00:00`,
   }) as ChatSession;
@@ -165,6 +217,9 @@ const renderWorkspace = (active = true) => {
 
 const ids = (sessions: ChatSession[]) => sessions.map((item) => item.id);
 
+/** Started in Recents (or in a section), without a project of its own. */
+const IN_RECENTS = { folderId: undefined, inRecents: true };
+
 beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
@@ -177,9 +232,9 @@ beforeEach(() => {
   ];
   mockNextId = 100;
   mockCreateError = undefined;
+  mockFolders = [];
   mockProjects = [shop, lake];
   mockSelectedProject = shop;
-  mockIsLoadingSelectedProject = false;
   mockRunningIds = [];
   mockProjectsChanged = undefined;
   mockGetRemotes.mockResolvedValue([]);
@@ -248,7 +303,7 @@ describe('the conversations of the AI workspace', () => {
     expect(localStorage.getItem(SELECTED_KEY)).toBe('3');
   });
 
-  it('starts a first conversation, in the project selected in Studio, when there is none', async () => {
+  it('starts a first conversation, in Recents without a project, when there is none', async () => {
     mockDb = [];
     mockSelectedProject = lake;
     const { result } = renderWorkspace();
@@ -259,39 +314,18 @@ describe('the conversations of the AI workspace', () => {
     // 'New Chat': the name the first message replaces
     expect(mockChatService.createSession).toHaveBeenCalledWith(
       'New Chat',
-      2,
+      undefined,
       'studio',
+      IN_RECENTS,
     );
     expect(result.current.selectedSession).toMatchObject({
       title: 'New Chat',
-      projectId: 2,
+      projectId: null,
+      inRecents: true,
     });
     expect(result.current.sessions).toHaveLength(1);
-  });
-
-  it('waits for the selected project before starting the first conversation', async () => {
-    mockDb = [];
-    mockIsLoadingSelectedProject = true;
-    mockSelectedProject = undefined;
-    const { result, rerender } = renderWorkspace();
-    await waitFor(() => expect(mockChatService.getSessions).toHaveBeenCalled());
-    await act(async () => {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20);
-      });
-    });
-    expect(mockChatService.createSession).not.toHaveBeenCalled();
-
-    mockIsLoadingSelectedProject = false;
-    mockSelectedProject = shop;
-    rerender({ isActive: true });
-
-    await waitFor(() => expect(result.current.selectedSession).toBeDefined());
-    expect(mockChatService.createSession).toHaveBeenCalledWith(
-      'New Chat',
-      1,
-      'studio',
-    );
+    // It works on the project selected in Studio until it has one of its own
+    expect(result.current.project).toMatchObject({ id: 2, name: 'Lake' });
   });
 
   it('starts the first conversation without a project when Studio has none selected', async () => {
@@ -305,6 +339,7 @@ describe('the conversations of the AI workspace', () => {
       'New Chat',
       undefined,
       'studio',
+      IN_RECENTS,
     );
     expect(result.current.project).toBeUndefined();
   });
@@ -336,7 +371,7 @@ describe('the conversations of the AI workspace', () => {
 });
 
 describe('starting a conversation', () => {
-  it('starts one in the project selected in Studio and shows it', async () => {
+  it('starts one in Recents, without a project, and shows it', async () => {
     mockSelectedProject = lake;
     const { result } = renderWorkspace();
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
@@ -346,55 +381,232 @@ describe('starting a conversation', () => {
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(101));
     expect(mockChatService.createSession).toHaveBeenCalledWith(
       'New Chat',
-      2,
+      undefined,
       'studio',
+      IN_RECENTS,
     );
     expect(result.current.sessions).toHaveLength(4);
     expect(localStorage.getItem(SELECTED_KEY)).toBe('101');
     expect(result.current.project).toMatchObject({ id: 2, name: 'Lake' });
   });
 
-  it('starts one in the project that is asked for', async () => {
+  it('starts one in the project that is asked for, outside Recents', async () => {
     const { result } = renderWorkspace();
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
 
-    act(() => result.current.startConversation(2));
+    act(() => result.current.startConversation({ projectId: 2 }));
 
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(101));
     expect(mockChatService.createSession).toHaveBeenCalledWith(
       'New Chat',
       2,
       'studio',
+      { folderId: undefined, inRecents: false },
     );
   });
 
-  it('shows a conversation of that project nothing was done with yet, and starts no other', async () => {
-    mockDb.push(untouched(4, 1, 2), untouched(5, 2, 2));
+  it('starts one in the section that is asked for', async () => {
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() => result.current.startConversation({ folderId: 7 }));
+
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(101));
+    expect(mockChatService.createSession).toHaveBeenCalledWith(
+      'New Chat',
+      undefined,
+      'studio',
+      { folderId: 7, inRecents: true },
+    );
+    expect(result.current.selectedSession?.folderId).toBe(7);
+  });
+
+  it('shows one started in the same place that nothing was done with yet, and starts no other', async () => {
+    mockDb.push(
+      untouched(4, null, 2),
+      untouched(5, 2, 2),
+      untouched(6, null, 2, 7),
+    );
     const { result } = renderWorkspace();
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
 
     act(() => result.current.startConversation());
     expect(result.current.selectedSession?.id).toBe(4);
 
-    act(() => result.current.startConversation(2));
+    act(() => result.current.startConversation({ projectId: 2 }));
     expect(result.current.selectedSession?.id).toBe(5);
+
+    act(() => result.current.startConversation({ folderId: 7 }));
+    expect(result.current.selectedSession?.id).toBe(6);
 
     expect(mockChatService.createSession).not.toHaveBeenCalled();
   });
 
-  it('starts another when the only one nothing was done with is of another project', async () => {
-    mockDb.push(untouched(5, 2, 2));
+  it('starts another when the only one nothing was done with is somewhere else', async () => {
+    mockDb.push(untouched(5, 2, 2), untouched(6, null, 2, 7));
     const { result } = renderWorkspace();
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
 
-    act(() => result.current.startConversation(1));
+    act(() => result.current.startConversation({ projectId: 1 }));
 
     await waitFor(() => expect(result.current.selectedSession?.id).toBe(101));
     expect(mockChatService.createSession).toHaveBeenCalledWith(
       'New Chat',
       1,
       'studio',
+      { folderId: undefined, inRecents: false },
     );
+  });
+
+  it('does not show again one the assistant is already working on', async () => {
+    mockDb.push(untouched(4, null, 2));
+    mockRunningIds = [4];
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() => result.current.startConversation());
+
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(101));
+  });
+});
+
+describe('moving a conversation', () => {
+  it('puts it somewhere else in the list, or pins it', async () => {
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() => result.current.moveSession(3, { folderId: 7, isPinned: false }));
+    await waitFor(() =>
+      expect(mockChatService.updateSession).toHaveBeenCalledWith(3, {
+        folderId: 7,
+        isPinned: false,
+      }),
+    );
+
+    act(() => result.current.moveSession(3, { isPinned: true }));
+    await waitFor(() =>
+      expect(mockChatService.updateSession).toHaveBeenCalledWith(3, {
+        isPinned: true,
+      }),
+    );
+  });
+
+  it('makes it a plain conversation: no section, no project, in Recents', async () => {
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() => result.current.makePlainSession(3));
+
+    await waitFor(() =>
+      expect(mockChatService.updateSession).toHaveBeenCalledWith(3, {
+        folderId: null,
+        projectId: null,
+        inRecents: true,
+      }),
+    );
+  });
+
+  it('says so when it cannot be moved', async () => {
+    mockChatService.updateSession.mockRejectedValueOnce(new Error('locked'));
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() =>
+      result.current.moveSession(3, { inRecents: true, isPinned: false }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Failed to move the conversation: locked',
+      ),
+    );
+  });
+});
+
+describe('the sections', () => {
+  it('lists them, and makes, renames and deletes them', async () => {
+    mockFolders = [{ id: 7, name: 'Reports' }];
+    const { result } = renderWorkspace();
+    await waitFor(() =>
+      expect(result.current.folders).toEqual([{ id: 7, name: 'Reports' }]),
+    );
+
+    act(() => result.current.createFolder('  Ideas  '));
+    await waitFor(() =>
+      expect(mockChatService.createFolder).toHaveBeenCalledWith('Ideas'),
+    );
+    await waitFor(() => expect(result.current.folders).toHaveLength(2));
+
+    act(() => result.current.renameFolder(7, 'Monthly reports'));
+    await waitFor(() =>
+      expect(mockChatService.renameFolder).toHaveBeenCalledWith(
+        7,
+        'Monthly reports',
+      ),
+    );
+
+    act(() => result.current.deleteFolder(7));
+    await waitFor(() =>
+      expect(mockChatService.deleteFolder).toHaveBeenCalledWith(7),
+    );
+  });
+
+  it('makes none without a name, and renames none to no name or the same name', async () => {
+    mockFolders = [{ id: 7, name: 'Reports' }];
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.folders).toHaveLength(1));
+
+    act(() => {
+      result.current.createFolder('   ');
+      result.current.renameFolder(7, ' ');
+      result.current.renameFolder(7, 'Reports');
+      result.current.renameFolder(8, 'Gone');
+    });
+
+    expect(mockChatService.createFolder).not.toHaveBeenCalled();
+    expect(mockChatService.renameFolder).not.toHaveBeenCalled();
+  });
+
+  it('loads none while the workspace is not shown', async () => {
+    renderWorkspace(false);
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+
+    expect(mockChatService.getFolders).not.toHaveBeenCalled();
+  });
+});
+
+describe('answers that ended while another conversation was shown', () => {
+  it('are unseen until their conversation is shown', async () => {
+    mockRunningIds = [3];
+    const { result, rerender } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    mockRunningIds = [];
+    rerender({ isActive: true });
+    await waitFor(() => expect(result.current.unseenIds).toEqual([3]));
+
+    act(() => result.current.selectSession(3));
+    await waitFor(() => expect(result.current.unseenIds).toEqual([]));
+  });
+
+  it('is never the one that is shown', async () => {
+    mockRunningIds = [2];
+    const { result, rerender } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    mockRunningIds = [];
+    rerender({ isActive: true });
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+
+    expect(result.current.unseenIds).toEqual([]);
   });
 });
 
@@ -406,9 +618,9 @@ describe('renaming a conversation', () => {
     act(() => result.current.renameSession(1, '  Orders per month  '));
 
     await waitFor(() =>
-      expect(
-        result.current.sessions.find((item) => item.id === 1)?.title,
-      ).toBe('Orders per month'),
+      expect(result.current.sessions.find((item) => item.id === 1)?.title).toBe(
+        'Orders per month',
+      ),
     );
     expect(mockChatService.updateSession).toHaveBeenCalledWith(1, {
       title: 'Orders per month',
@@ -628,7 +840,9 @@ describe('keeping the list up to date', () => {
 
   it('reads it again when the assistant starts or ends working on a conversation', async () => {
     const { result, rerender } = renderWorkspace();
-    await waitFor(() => expect(ids(result.current.sessions)).toEqual([2, 3, 1]));
+    await waitFor(() =>
+      expect(ids(result.current.sessions)).toEqual([2, 3, 1]),
+    );
 
     // A message was sent in conversation 1: it was used last now
     mockDb = mockDb.map((item) =>
@@ -637,7 +851,9 @@ describe('keeping the list up to date', () => {
     mockRunningIds = [1];
     rerender({ isActive: true });
 
-    await waitFor(() => expect(ids(result.current.sessions)).toEqual([1, 2, 3]));
+    await waitFor(() =>
+      expect(ids(result.current.sessions)).toEqual([1, 2, 3]),
+    );
     expect(result.current.runningIds).toEqual([1]);
   });
 

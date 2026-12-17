@@ -91,6 +91,11 @@ test.describe('Home', () => {
     expect(searchBox!.x).toBeLessThan(cloudBox!.x);
     expect(cloudBox!.x).toBeLessThan(settingsBox!.x);
 
+    // The AI workspace is opened from the sidebar, not from this header
+    await expect(
+      header(window).getByRole('button', { name: /AI workspace/i }),
+    ).toHaveCount(0);
+
     // No top bar on Home, so the header's search is the only one
     await expect(searchButtons(window)).toHaveCount(1);
 
