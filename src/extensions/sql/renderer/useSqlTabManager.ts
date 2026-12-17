@@ -10,6 +10,26 @@ import { QueryResultStore } from './queryResultStore';
 
 const STORAGE_KEY = 'dbt-studio:sql-tabs';
 
+/**
+ * The schema view tabs to close: their view went away (its extension was
+ * switched off), or their connection has no SQL tab left, so nothing can run.
+ */
+export const findSchemaViewTabsToClose = (
+  tabs: ReadonlyArray<SqlTabState>,
+  schemaViewIds: ReadonlyArray<string>,
+): SqlTabId[] =>
+  tabs
+    .filter(
+      (tab) =>
+        tab.schemaView &&
+        (!schemaViewIds.includes(tab.schemaView.viewId) ||
+          !tabs.some(
+            (other) =>
+              !other.schemaView && other.connectionId === tab.connectionId,
+          )),
+    )
+    .map((tab) => tab.id);
+
 type PersistedSqlTabsState = {
   tabs: SqlTabState[];
   activeTabId: SqlTabId | null;

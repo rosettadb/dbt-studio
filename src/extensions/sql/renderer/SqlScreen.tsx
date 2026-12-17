@@ -78,7 +78,9 @@ import {
   useWorkspaceTabs,
   type WorkspaceTabProps,
 } from '../../../extensionApi/renderer';
-import useSqlTabManager from './useSqlTabManager';
+import useSqlTabManager, {
+  findSchemaViewTabsToClose,
+} from './useSqlTabManager';
 import {
   useGetConnectionById,
   useGetConnections,
@@ -801,16 +803,13 @@ const Sql = () => {
   const showEditorTab = useCallback(() => {
     if (editorTabId && editorTabId !== activeTabId) switchTab(editorTabId);
   }, [editorTabId, activeTabId, switchTab]);
-  // Schema view tabs whose view went away (its extension was switched
-  // off) are closed, all at once so a tab that is left gets selected.
+  // Schema view tabs whose view went away or whose SQL tab was closed are
+  // closed, all at once so a tab that is left gets selected.
   useEffect(() => {
-    const goneTabIds = tabs
-      .filter(
-        (tab) =>
-          tab.schemaView &&
-          !schemaViews.some((view) => view.id === tab.schemaView?.viewId),
-      )
-      .map((tab) => tab.id);
+    const goneTabIds = findSchemaViewTabsToClose(
+      tabs,
+      schemaViews.map((view) => view.id),
+    );
     if (goneTabIds.length > 0) closeTabs(goneTabIds);
   }, [tabs, schemaViews, closeTabs]);
 

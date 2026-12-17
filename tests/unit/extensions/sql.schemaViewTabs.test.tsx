@@ -1,5 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
-import useSqlTabManager from '../../../src/extensions/sql/renderer/useSqlTabManager';
+import useSqlTabManager, {
+  findSchemaViewTabsToClose,
+} from '../../../src/extensions/sql/renderer/useSqlTabManager';
+import type { SqlTabState } from '../../../src/extensions/sql/renderer/types';
 
 jest.mock('../../../src/extensionApi/studio/connectorsService', () => ({
   getConnectionQuery: jest.fn(async () => 'select 1'),
@@ -178,5 +181,51 @@ describe('SQL tab manager: schema view tabs', () => {
     expect(result.current.tabs).toEqual([
       expect.objectContaining({ connectionId: 'c1', schemaView: er('sales') }),
     ]);
+  });
+});
+
+describe('SQL tabs: which schema view tabs to close', () => {
+  const tab = (
+    id: string,
+    connectionId: string,
+    schemaView?: SqlTabState['schemaView'],
+  ): SqlTabState => ({
+    id,
+    connectionId,
+    connectionName: connectionId,
+    connectionType: 'duckdb',
+    query: '',
+    isModified: false,
+    isLoading: false,
+    schemaView,
+  });
+  const views = ['er-diagram'];
+
+  it('keeps schema view tabs while their SQL tab is open', () => {
+    const tabs = [tab('sql', 'c1'), tab('main', 'c1', er('main'))];
+    expect(findSchemaViewTabsToClose(tabs, views)).toEqual([]);
+  });
+
+  it('closes the schema view tabs of a connection whose SQL tab was closed', () => {
+    const tabs = [tab('main', 'c1', er('main')), tab('pk_a', 'c1', er('pk_a'))];
+    expect(findSchemaViewTabsToClose(tabs, views)).toEqual(['main', 'pk_a']);
+  });
+
+  it('closes only the tabs of the connection without a SQL tab', () => {
+    const tabs = [
+      tab('main-1', 'c1', er('main')),
+      tab('sql-2', 'c2'),
+      tab('main-2', 'c2', er('main')),
+    ];
+    expect(findSchemaViewTabsToClose(tabs, views)).toEqual(['main-1']);
+  });
+
+  it('closes tabs whose view went away, even with their SQL tab open', () => {
+    const tabs = [tab('sql', 'c1'), tab('main', 'c1', er('main'))];
+    expect(findSchemaViewTabsToClose(tabs, [])).toEqual(['main']);
+  });
+
+  it('never closes SQL tabs', () => {
+    expect(findSchemaViewTabsToClose([tab('sql', 'c1')], [])).toEqual([]);
   });
 });
