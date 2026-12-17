@@ -97,8 +97,9 @@ export const AppShell: React.FC = () => {
   const isAiWorkspaceRef = React.useRef(isAiWorkspace);
   isAiWorkspaceRef.current = isAiWorkspace;
   // The screen that was shown before the sidebar item of the workspace was
-  // clicked: leaving the workspace in place (the command palette) goes back
-  // to it, as the workspace's own route has no screen.
+  // clicked: leaving the workspace in place (something in the chat opens
+  // the screen that is already there) goes back to it, as the workspace's
+  // own route has no screen.
   const routeBeforeWorkspaceRef = React.useRef<string | null>(null);
   // The route while the workspace was last shown: leaving it by going to a
   // screen (an item of the sidebar) is told apart from leaving it in place.
@@ -147,9 +148,9 @@ export const AppShell: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Leaving the workspace, however that was asked for (its bar, the
-  // command palette): the IDE is where it was before the workspace opened
-  // the settings, and the workspace starts on the conversation next time.
+  // Leaving the workspace, however that was asked for: the IDE is where it
+  // was before the workspace opened the settings, and the workspace starts
+  // on the conversation next time.
   const wasAiWorkspaceRef = React.useRef(isAiWorkspace);
   React.useEffect(() => {
     if (wasAiWorkspaceRef.current === isAiWorkspace) return;

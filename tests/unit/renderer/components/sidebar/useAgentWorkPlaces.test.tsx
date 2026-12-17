@@ -36,6 +36,12 @@ const mockRenderers = [
     kind: 'write',
     navigationItemId: 'project',
   },
+  {
+    id: 'read',
+    tools: ['read_file'],
+    kind: 'read',
+    navigationItemId: 'project',
+  },
   { id: 'web', tools: ['web_search'], kind: 'read' },
 ];
 jest.mock(
@@ -96,7 +102,28 @@ describe('useAgentWorkPlaces', () => {
     mockParts = { 1: [tool('sql_query', 'a', 'done')] };
     nextLook();
     expect([...result.current.working]).toEqual([]);
-    // Running a query changes nothing in the screen: no news.
+  });
+
+  it('gives news to the screen something was run in', () => {
+    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
+    mockParts = { 1: [tool('sql_query', 'a', 'running')] };
+    setRunning([1]);
+
+    mockParts = { 1: [tool('sql_query', 'a', 'done')] };
+    nextLook();
+
+    expect([...result.current.withNews]).toEqual(['sql']);
+  });
+
+  it('gives no news for what was only read', () => {
+    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
+    mockParts = { 1: [tool('read_file', 'r', 'running')] };
+    setRunning([1]);
+    expect([...result.current.working]).toEqual(['project']);
+
+    mockParts = { 1: [tool('read_file', 'r', 'done')] };
+    setRunning([]);
+
     expect([...result.current.withNews]).toEqual([]);
   });
 

@@ -41,6 +41,8 @@ jest.mock('../../../../src/renderer/hooks', () => ({
     setIsSidebarOpen: jest.fn(),
     isChatOpen: false,
     setIsChatOpen: jest.fn(),
+    isAiWorkspace: false,
+    setIsAiWorkspace: jest.fn(),
   }),
 }));
 
@@ -210,6 +212,21 @@ describe('CommandPalette', () => {
       });
       fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
       expect(mockNavigate).toHaveBeenCalledWith('/app/sql');
+    });
+
+    it('opens the AI workspace through its sidebar item, listed once', () => {
+      render(<CommandPalette />);
+      fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'Command' }), {
+        target: { value: '>ai workspace' },
+      });
+
+      expect(screen.getAllByText(/AI workspace/iu)).toHaveLength(1);
+      expect(screen.getByText('Go to AI Workspace')).toBeInTheDocument();
+      expect(screen.queryByText('Open the AI workspace')).toBeNull();
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+      expect(mockNavigate).toHaveBeenCalledWith('/app/ai-workspace');
     });
 
     it('runs a registered action and removes it when its owner unmounts', () => {

@@ -30,7 +30,7 @@ export interface AgentWorkPlaces {
 /**
  * Where the assistant works, for the icons of the sidebar: the screens its
  * running tools work in (`navigationItemId` of their tool-call renderers),
- * and the ones a finished tool changed something in. The AI workspace is
+ * and the ones a finished tool changed or ran something in. The AI workspace is
  * working while one of its conversations runs, and has news once that run
  * ended. `shownItemId` is the item whose screen is shown: what is in view
  * is not news.
@@ -72,7 +72,8 @@ export const useAgentWorkPlaces = (
             nowWorking.add(itemId);
           } else if (
             part.status === 'done' &&
-            renderer.kind === 'write' &&
+            // What it changed or ran is new there; what it read is not.
+            (renderer.kind === 'write' || renderer.kind === 'run') &&
             !countedToolCallIds.has(part.toolCallId)
           ) {
             countedToolCallIds.add(part.toolCallId);

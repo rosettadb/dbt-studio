@@ -290,7 +290,8 @@ export interface ChatToolCallRenderer {
   /**
    * The item of the left sidebar (its `id`) of the screen the tools work
    * in. Its icon pulses while one of them runs, and it is marked as having
-   * something new once one that writes (`kind: 'write'`) has finished.
+   * something new once one that writes or runs (`kind: 'write'` or `'run'`)
+   * has finished.
    */
   navigationItemId?: string;
 }
