@@ -1,10 +1,12 @@
 import React from 'react';
 import {
+  Box,
   CircularProgress,
   IconButton,
   Tooltip,
   Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import GraphicEqIcon from '@mui/icons-material/GraphicEq';
 import MicIcon from '@mui/icons-material/Mic';
@@ -182,6 +184,46 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
   );
 };
 
+/** How much wider the button gets while the conversation is live. */
+const LIVE_EXTRA_WIDTH_PX = 50;
+/** Where each bar of the moving waves starts, so they move unevenly. */
+const WAVE_BAR_DELAYS_S = [-0.2, -0.5, 0, -0.35, -0.1, -0.45, -0.25];
+
+/**
+ * The waves of a live voice conversation: bars that rise and fall, slowly
+ * while it listens and faster while the answer is read.
+ */
+const ConversationWaves: React.FC<{ isSpeaking: boolean }> = ({
+  isSpeaking,
+}) => (
+  <Box
+    component="span"
+    aria-hidden
+    sx={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: '2px',
+      height: 16,
+      '@keyframes voiceConversationWave': {
+        '0%, 100%': { height: 4 },
+        '50%': { height: 15 },
+      },
+      '& > span': {
+        width: '2.5px',
+        height: 8,
+        borderRadius: 2,
+        bgcolor: 'currentColor',
+        animation: `voiceConversationWave ${isSpeaking ? 0.5 : 1.1}s ease-in-out infinite`,
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+      },
+    }}
+  >
+    {WAVE_BAR_DELAYS_S.map((delay) => (
+      <span key={delay} style={{ animationDelay: `${delay}s` }} />
+    ))}
+  </Box>
+);
+
 const CONVERSATION_STATUS: Partial<Record<VoicePhase, string>> = {
   opening: 'One moment…',
   recording: 'Listening…',
@@ -283,6 +325,8 @@ export const VoiceConversationButton: React.FC<ChatSendActionProps> = (
       if (isPaused) listen();
       else setVoiceMode(!isOn, conversationId);
     };
+    // Live: the button widens into a pill with the waves moving in it.
+    const isLive = isOn && !isPaused;
     return (
       <Tooltip title={title} placement="top" arrow disableInteractive>
         <span>
@@ -295,9 +339,16 @@ export const VoiceConversationButton: React.FC<ChatSendActionProps> = (
             sx={{
               bgcolor: 'primary.main',
               color: 'primary.contrastText',
-              width: size,
+              width: isLive ? size + LIVE_EXTRA_WIDTH_PX : size,
               height: size,
               p: 0,
+              borderRadius: `${size / 2}px`,
+              transition: 'width 0.3s ease, background-color 0.15s ease',
+              ...(isLive && {
+                justifyContent: 'space-between',
+                pl: 1.25,
+                pr: 0.5,
+              }),
               '&:hover': { bgcolor: 'primary.dark' },
               '&:disabled': {
                 bgcolor: 'action.disabledBackground',
@@ -305,8 +356,23 @@ export const VoiceConversationButton: React.FC<ChatSendActionProps> = (
               },
             }}
           >
-            {isOn && !isPaused ? (
-              <CloseIcon fontSize="small" />
+            {isLive ? (
+              <>
+                <ConversationWaves isSpeaking={phase === 'speaking'} />
+                <Box
+                  component="span"
+                  sx={(theme) => ({
+                    width: size - 8,
+                    height: size - 8,
+                    borderRadius: '50%',
+                    display: 'grid',
+                    placeItems: 'center',
+                    bgcolor: alpha(theme.palette.common.black, 0.2),
+                  })}
+                >
+                  <CloseIcon sx={{ fontSize: 14 }} />
+                </Box>
+              </>
             ) : (
               <GraphicEqIcon fontSize="small" />
             )}
