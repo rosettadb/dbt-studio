@@ -13,7 +13,13 @@ const renderBar = (
     onOpenIde: jest.fn(),
   };
   const view = render(
-    <WorkspaceTopBar isSidebarOpen isChatShown {...handlers} {...props} />,
+    <WorkspaceTopBar
+      isSidebarOpen
+      trail={['Shop', 'Orders by month']}
+      isChatShown
+      {...handlers}
+      {...props}
+    />,
   );
   return { ...view, handlers };
 };
@@ -23,7 +29,7 @@ describe('WorkspaceTopBar', () => {
     const { container } = renderBar();
 
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Rosetta Studio AI Workspace' }),
+      screen.getByRole('heading', { level: 1, name: 'Rosetta AI Workspace' }),
     ).toBeVisible();
     // The logo is decoration next to the name: nothing to read out
     const logo = container.querySelector('img');
@@ -31,8 +37,16 @@ describe('WorkspaceTopBar', () => {
     expect(logo).toHaveAttribute('alt', '');
   });
 
-  it('names no project or conversation: the sidebar shows which is open', () => {
+  it('says what is shown: the project, then the conversation', () => {
     renderBar();
+
+    expect(screen.getByText('Shop')).toBeVisible();
+    expect(screen.getByText('Orders by month')).toBeVisible();
+    expect(screen.getByTitle('Shop / Orders by month')).toBeVisible();
+  });
+
+  it('says nothing more when there is nothing to name', () => {
+    renderBar({ trail: [] });
 
     expect(screen.queryByTitle(/./u)).toBeNull();
   });
@@ -45,22 +59,25 @@ describe('WorkspaceTopBar', () => {
     expect(handlers.onOpenIde).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the sidebar again once it is hidden; the sidebar hides itself', () => {
+  it('hides and shows the sidebar, and says which it does', () => {
     const { handlers, rerender } = renderBar();
-    // While it is open, its own button hides it.
-    expect(
-      screen.queryByRole('button', { name: 'Hide the sidebar' }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Show the sidebar' }),
-    ).toBeNull();
+    const hide = screen.getByRole('button', { name: 'Hide the sidebar' });
+    expect(hide).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(hide);
+    expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(1);
 
     rerender(
-      <WorkspaceTopBar isSidebarOpen={false} isChatShown {...handlers} />,
+      <WorkspaceTopBar
+        isSidebarOpen={false}
+        trail={[]}
+        isChatShown
+        {...handlers}
+      />,
     );
-    const show = screen.getByRole('button', { name: 'Show the sidebar' });
-    fireEvent.click(show);
-    expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('button', { name: 'Show the sidebar' }),
+    ).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('gives the chat a place for the controls of its header, shown only with the chat', () => {
@@ -79,7 +96,12 @@ describe('WorkspaceTopBar', () => {
     ).toBeTruthy();
 
     rerender(
-      <WorkspaceTopBar isSidebarOpen isChatShown={false} {...handlers} />,
+      <WorkspaceTopBar
+        isSidebarOpen
+        trail={['Plugins']}
+        isChatShown={false}
+        {...handlers}
+      />,
     );
     expect(slot).not.toBeVisible();
   });

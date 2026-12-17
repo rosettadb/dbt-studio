@@ -1090,10 +1090,12 @@ COMBINED SUMMARY:`,
 
     try {
       // Autopilot is saved with the conversation: the gate has to know it
-      // before the first tool of this run asks.
+      // before the first tool of this run asks. In Ask mode nothing is
+      // allowed by itself.
       TerminalConfirmGate.setAutopilot(
         conversationId,
-        await AgentService.getAutopilot(conversationId).catch(() => false),
+        request.toolMode !== 'chat' &&
+          (await AgentService.getAutopilot(conversationId).catch(() => false)),
       );
 
       // Register per-conversation context (fixes race condition on concurrent runs)

@@ -43,12 +43,9 @@ jest.mock(
     },
   }),
 );
-jest.mock(
-  '../../../../src/renderer/components/aiWorkspace/PluginsPage',
-  () => ({
-    PluginsPage: () => <div>Plugins page</div>,
-  }),
-);
+jest.mock('../../../../src/renderer/components/aiWorkspace/PluginsPage', () => ({
+  PluginsPage: () => <div>Plugins page</div>,
+}));
 
 const mockChatProps = jest.fn();
 jest.mock('../../../../src/renderer/components/chat/ChatWindow', () => {
@@ -183,7 +180,7 @@ const chatArea = () =>
 const screens = () => screen.getByText('Editor screen').closest('main')!;
 const workspaceBar = () =>
   screen
-    .getByRole('heading', { name: 'Rosetta Studio AI Workspace' })
+    .getByRole('heading', { name: 'Rosetta AI Workspace' })
     .closest('.MuiToolbar-root') as HTMLElement;
 
 describe('AppShell and the AI workspace', () => {
@@ -201,12 +198,10 @@ describe('AppShell and the AI workspace', () => {
 
       expect(screen.getByText('Editor screen')).toBeVisible();
       expect(screen.getByText('Top menu')).toBeVisible();
-      expect(
-        screen.getByRole('navigation', { name: 'IDE sidebar' }),
-      ).toBeVisible();
+      expect(screen.getByRole('navigation', { name: 'IDE sidebar' })).toBeVisible();
       expect(screen.queryByText(/^Chat /u)).toBeNull();
       expect(
-        screen.queryByRole('heading', { name: 'Rosetta Studio AI Workspace' }),
+        screen.queryByRole('heading', { name: 'Rosetta AI Workspace' }),
       ).toBeNull();
       expect(
         screen.queryByRole('navigation', { name: 'Conversations' }),
@@ -249,14 +244,14 @@ describe('AppShell and the AI workspace', () => {
       expect(mockUseAiWorkspace).toHaveBeenLastCalledWith(true);
     });
 
-    it('has one bar: the name of the workspace and the controls of the chat', () => {
+    it('has one bar: the name of the workspace, what is shown, and the controls of the chat', () => {
       renderShell();
 
       const bar = workspaceBar();
       expect(bar).toBeVisible();
-      // No trail of the project and the conversation: the sidebar shows them
-      expect(within(bar).queryByText('Shop')).toBeNull();
-      expect(within(bar).queryByText('Orders by month')).toBeNull();
+      // The project of the conversation, then its name
+      expect(within(bar).getByText('Shop')).toBeVisible();
+      expect(within(bar).getByText('Orders by month')).toBeVisible();
       expect(
         within(bar).getByRole('button', { name: 'Open IDE' }),
       ).toBeVisible();
@@ -294,6 +289,7 @@ describe('AppShell and the AI workspace', () => {
           projectPath: null,
         }),
       );
+      expect(within(workspaceBar()).getByText('Loose ends')).toBeVisible();
     });
 
     it('opens the IDE from its bar', () => {
@@ -372,6 +368,8 @@ describe('AppShell and the AI workspace', () => {
         expect(chatArea()).not.toBeVisible();
         expect(screens()).not.toBeVisible();
         const bar = workspaceBar();
+        expect(within(bar).getByText('Plugins')).toBeVisible();
+        expect(within(bar).queryByText('Orders by month')).toBeNull();
         // The controls of the chat are not for this page
         expect(
           within(bar).getByRole('button', { name: 'Voice mode', hidden: true }),
@@ -397,7 +395,7 @@ describe('AppShell and the AI workspace', () => {
           screen.getByRole('button', { name: 'New Conversation' }),
         );
 
-        expect(mockWorkspace.startConversation).toHaveBeenCalledWith(null);
+        expect(mockWorkspace.startConversation).toHaveBeenCalledWith(undefined);
         expect(chatArea()).toBeVisible();
       });
     });
@@ -414,18 +412,17 @@ describe('AppShell and the AI workspace', () => {
 
         openSettings();
 
-        expect(route()).toBe('/app/settings/ai-providers');
-        expect(screen.getByText('Settings page: AI Providers')).toBeVisible();
+        expect(route()).toBe('/app/settings/general');
+        expect(screen.getByText('Settings page: General')).toBeVisible();
         expect(chatArea()).not.toBeVisible();
         expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
+        expect(within(workspaceBar()).getByText('Settings')).toBeVisible();
         // The list of conversations makes room for the pages of the settings
         expect(
           screen.queryByRole('navigation', { name: 'Conversations' }),
         ).toBeNull();
         const pages = screen.getByRole('navigation', { name: 'Settings' });
-        expect(
-          within(pages).getByRole('link', { name: 'General' }),
-        ).toBeVisible();
+        expect(within(pages).getByRole('link', { name: 'General' })).toBeVisible();
 
         // Another page of the settings: still in the workspace
         fireEvent.click(

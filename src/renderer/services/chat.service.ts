@@ -1,5 +1,6 @@
 import { client } from '../config/client';
 import type {
+  ChatFolder,
   ChatSession,
   ChatMessage,
   ChatMessageWithContext,
@@ -68,6 +69,8 @@ class ChatService {
     connectionId?: string,
     notebookId?: string,
     pageId?: string,
+    folderId?: number,
+    inRecents?: boolean,
   ): Promise<ChatSession> {
     const { data } = await client.post<
       {
@@ -77,6 +80,8 @@ class ChatService {
         connectionId?: string;
         notebookId?: string;
         pageId?: string;
+        folderId?: number;
+        inRecents?: boolean;
       },
       ChatSession
     >('chat:conversation:create', {
@@ -86,6 +91,8 @@ class ChatService {
       connectionId,
       notebookId,
       pageId,
+      folderId,
+      inRecents,
     });
     return data;
   }
@@ -113,6 +120,31 @@ class ChatService {
       {},
     );
     return data;
+  }
+
+  // Folders of the AI workspace
+  static async getFolders(): Promise<ChatFolder[]> {
+    const { data } = await client.get<ChatFolder[]>('chat:folder:list');
+    return data;
+  }
+
+  static async createFolder(name: string): Promise<ChatFolder> {
+    const { data } = await client.post<{ name: string }, ChatFolder>(
+      'chat:folder:create',
+      { name },
+    );
+    return data;
+  }
+
+  static async renameFolder(id: number, name: string): Promise<void> {
+    await client.post<{ id: number; name: string }>('chat:folder:rename', {
+      id,
+      name,
+    });
+  }
+
+  static async deleteFolder(id: number): Promise<void> {
+    await client.post<number>('chat:folder:delete', id);
   }
 
   // Chat Message Management
@@ -191,6 +223,10 @@ export const chatService = {
   updateSession: ChatService.updateSession,
   deleteSession: ChatService.deleteSession,
   cleanupOrphanedSessions: ChatService.cleanupOrphanedSessions,
+  getFolders: ChatService.getFolders,
+  createFolder: ChatService.createFolder,
+  renameFolder: ChatService.renameFolder,
+  deleteFolder: ChatService.deleteFolder,
 
   // Message management
   getMessages: ChatService.getMessages,

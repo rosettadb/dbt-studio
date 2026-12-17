@@ -8,11 +8,9 @@ import {
   MenuItem,
   Typography,
 } from '@mui/material';
-import { useTheme } from '@mui/material/styles';
+import { alpha, useTheme } from '@mui/material/styles';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import StopIcon from '@mui/icons-material/Stop';
-import QuestionAnswerOutlinedIcon from '@mui/icons-material/QuestionAnswerOutlined';
-import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
@@ -34,8 +32,10 @@ import {
   useAiProviderUis,
 } from '../ai/providers/aiProviderUi';
 import { TipTapEditor } from './TipTapEditor';
-import { AutopilotToggle } from './AutopilotToggle';
+import { GradientBorder } from './GradientBorder';
+import { ChatModePicker } from './ChatModePicker';
 import { WorkspaceModelPicker } from './WorkspaceModelPicker';
+import { markSendOrigin } from './sendOrigin';
 import { useChatLook } from './chatLook';
 import { ContextTabs } from './ContextTabs';
 import { useAutoRenameSession } from '../../hooks/useAutoRenameSession';
@@ -57,6 +57,9 @@ import {
   useChatContext,
   useChatInputActions,
   visibleIn,
+  type ChatEmptyState,
+  type ChatInputActionProps,
+  type ChatSendActionProps,
 } from './contributions';
 import {
   ChatCommandMenu,
@@ -202,6 +205,18 @@ const plainTextToEditorHtml = (text: string): string =>
         .replace(/>/g, '&gt;')}</p>`
     : '';
 
+/** The height of one line of the input, in pixels. */
+const INPUT_LINE_HEIGHT = 36;
+
+/** Buttons next to the text: centered on its last line. */
+const besideTextSx = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 1,
+  height: INPUT_LINE_HEIGHT,
+  flexShrink: 0,
+};
+
 interface ChatInputBoxProps {
   sessionId?: number;
   scope?: string;
@@ -217,6 +232,8 @@ interface ChatInputBoxProps {
   onCancelStream?: () => void;
   contextBreakdown?: ContextUsageBreakdown | null;
   disabledReason?: string | null;
+  /** What can be asked, as buttons under the input (AI workspace only). */
+  suggestions?: ChatEmptyState['bullets'];
 }
 
 export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
@@ -228,6 +245,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   onCancelStream,
   contextBreakdown,
   disabledReason,
+  suggestions,
 }) => {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
@@ -256,8 +274,6 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   >(null);
   const [isRunningCommand, setIsRunningCommand] = React.useState(false);
   const editorBoxRef = React.useRef<HTMLDivElement | null>(null);
-  const [modeMenuAnchor, setModeMenuAnchor] =
-    React.useState<null | HTMLElement>(null);
   const [providerMenuAnchor, setProviderMenuAnchor] =
     React.useState<null | HTMLElement>(null);
 
@@ -418,6 +434,11 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
       (messageContent || images.length > 0 || attachments.length > 0) &&
       activeProvider
     ) {
+      // The bubble of this message flies up from here.
+      markSendOrigin(
+        messageContent,
+        editorBoxRef.current?.getBoundingClientRect(),
+      );
       await handleSendAgentMessage(messageContent);
       return true;
     }
@@ -657,7 +678,290 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
     }
   }, [pendingMessage, sessionId, activeProvider, isLoading, disabledReason]);
 
-  return (
+  const isEmpty =
+    !plainText.trim() && images.length === 0 && attachments.length === 0;
+  const sendButtonSize = isWorkspaceLook ? 32 : 22;
+
+  /** Send, or Stop while the assistant works. */
+  const renderSendButton = () => {
+    // Send and Stop get their own tooltips (keys): one shared tooltip stays
+    // open from the click on Send, as the disabled Send never tells it the
+    // mouse left.
+    if (isLoading) {
+      return (
+        <Tooltip
+          key="stop"
+          title={isCodeMode ? 'Stop code generation' : 'Stop generation'}
+          placement="top"
+          arrow
+          disableInteractive
+        >
+          <span>
+            <IconButton
+              color="primary"
+              size="small"
+              onClick={handleCancel}
+              disabled={isCanceling}
+              aria-label={
+                isCodeMode ? 'Stop code generation' : 'Stop generation'
+              }
+              sx={{
+                bgcolor: 'primary.main',
+                color: 'primary.contrastText',
+                width: sendButtonSize,
+                height: sendButtonSize,
+                borderRadius: '50%',
+                p: 0,
+                ml: 'auto',
+                '&:hover': { bgcolor: 'primary.dark' },
+                '&:disabled': {
+                  bgcolor: 'action.disabledBackground',
+                  color: 'action.disabled',
+                },
+              }}
+            >
+              <StopIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+      );
+    }
+
+    const sendDisabled =
+      isBlocked ||
+      !sessionId ||
+      isEmpty ||
+      isRunningCommand ||
+      !!messageLimitError ||
+      !activeProvider ||
+      activeContextManager.isResolvingContext;
+    let tooltipTitle = 'Send message (Enter)';
+    if (disabledReason) tooltipTitle = disabledReason;
+    else if (!activeProvider) tooltipTitle = 'Select an AI provider to send';
+    else if (!sessionId) tooltipTitle = 'Open or create a chat session';
+    else if (isEmpty)
+      tooltipTitle = 'Type a message or upload an image to enable send';
+    else if (messageLimitError) tooltipTitle = messageLimitError;
+    else if (activeContextManager.isResolvingContext)
+      tooltipTitle = 'Resolving context files...';
+    else if (activeContextManager.hasContext) {
+      tooltipTitle = `Send with ${activeContextManager.totalContextFiles} file${activeContextManager.totalContextFiles !== 1 ? 's' : ''} context (Enter)`;
+    }
+
+    return (
+      <Tooltip
+        key="send"
+        title={tooltipTitle}
+        placement="top"
+        arrow
+        disableInteractive
+      >
+        <span>
+          <IconButton
+            color="primary"
+            size="small"
+            onClick={handleSend}
+            disabled={sendDisabled}
+            aria-label="Send message"
+            sx={{
+              bgcolor: 'primary.main',
+              color: 'primary.contrastText',
+              width: sendButtonSize,
+              height: sendButtonSize,
+              borderRadius: '50%',
+              p: 0,
+              ml: 'auto',
+              '&:hover': {
+                bgcolor: 'primary.dark',
+              },
+              '&:disabled': {
+                bgcolor: 'action.disabledBackground',
+                color: 'action.disabled',
+              },
+            }}
+          >
+            <ArrowUpwardIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+    );
+  };
+  const sendButton = renderSendButton();
+
+  // What Studio and extensions put next to the Send button or in its place.
+  const visibleInputActions = visibleIn(inputActions, chatContext);
+  const SendAction = visibleInputActions.find(
+    (action) => action.placement === 'send',
+  )?.Component as React.ComponentType<ChatSendActionProps> | undefined;
+  const inputActionProps: ChatInputActionProps = {
+    ...chatContext,
+    text: plainText,
+    setText: (text) => {
+      setInput(plainTextToEditorHtml(text));
+      // The focus is on the action's button: the words are typed on (or
+      // sent with Enter) without a click into the input.
+      setFocusRequest((count) => count + 1);
+    },
+    send: (text) => {
+      sendFromAction(text);
+    },
+    disabled: inputDisabled || !sessionId,
+  };
+
+  // The parts of the input. In the AI workspace `+`, the actions and Send are
+  // next to the text in one card, with the model, the mode and the context
+  // under that card; next to a screen everything is in one row under the text.
+  const addContextButton = (
+    <>
+      <Tooltip
+        title={disabledReason ?? 'Add context...'}
+        placement="top"
+        arrow
+        enterDelay={500}
+      >
+        <IconButton
+          size="small"
+          onClick={(event) => {
+            if (!isBlocked) setAddMenuAnchor(event.currentTarget);
+          }}
+          disabled={isBlocked}
+          sx={{
+            width: isWorkspaceLook ? 28 : 20,
+            height: isWorkspaceLook ? 28 : 20,
+            color: 'text.secondary',
+            border: `1px solid ${theme.palette.divider}`,
+            borderRadius: isWorkspaceLook ? '50%' : 0.5,
+            '&:hover': {
+              color: 'text.primary',
+              bgcolor: 'action.hover',
+              borderColor: 'text.secondary',
+            },
+          }}
+        >
+          <AddIcon sx={{ fontSize: isWorkspaceLook ? '1rem' : '0.8rem' }} />
+        </IconButton>
+      </Tooltip>
+
+      <Menu
+        anchorEl={addMenuAnchor}
+        open={Boolean(addMenuAnchor)}
+        onClose={() => setAddMenuAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        PaperProps={{ sx: { mt: -0.5, minWidth: 160 } }}
+        MenuListProps={{ sx: { py: 0.5 } }}
+      >
+        <MenuItem
+          onClick={handleSelectImages}
+          disabled={isSelectingImages}
+          sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
+        >
+          <ImageOutlinedIcon
+            sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
+          />
+          <Typography variant="body2" sx={{ fontSize: 12 }}>
+            Upload image
+          </Typography>
+        </MenuItem>
+        {attachmentKinds.length > 0 && (
+          <MenuItem
+            onClick={handleSelectAttachments}
+            disabled={isSelectingAttachments}
+            sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
+          >
+            <AttachFileOutlinedIcon
+              sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
+            />
+            <Typography variant="body2" sx={{ fontSize: 12 }}>
+              Attach file
+            </Typography>
+          </MenuItem>
+        )}
+        {supportsFileContext && (
+          <MenuItem
+            onClick={() => {
+              setAddMenuAnchor(null);
+              setIsFilePickerOpen(true);
+            }}
+            sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
+          >
+            <InsertDriveFileOutlinedIcon
+              sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
+            />
+            <Typography variant="body2" sx={{ fontSize: 12 }}>
+              Files
+            </Typography>
+          </MenuItem>
+        )}
+      </Menu>
+
+      {supportsFileContext && (
+        <FilePickerModal
+          open={isFilePickerOpen}
+          onClose={() => setIsFilePickerOpen(false)}
+          onSelect={(selectedFiles) => {
+            const currentPaths = activeContextManager.additionalFiles.map(
+              (f) => f.path,
+            );
+            const toAdd = selectedFiles
+              .filter((f) => !currentPaths.includes(f.path))
+              .map((f) => ({ ...f, fileType: f.fileType ?? 'other' }));
+            if (toAdd.length > 0) activeContextManager.addFiles(toAdd);
+            setIsFilePickerOpen(false);
+          }}
+          selectedFiles={activeContextManager.additionalFiles.map(
+            (f) => f.path,
+          )}
+          excludeFiles={activeContextManager.additionalFiles.map((f) => f.path)}
+        />
+      )}
+    </>
+  );
+  // A run in flight does not lock the mode: Code and Autopilot can be
+  // switched while the assistant works.
+  const modePicker = (
+    <ChatModePicker
+      conversationId={sessionId}
+      toolMode={currentMode}
+      onToolModeChange={setToolMode}
+      disabled={isBlocked}
+      isRunning={isLoading}
+    />
+  );
+  const contextRing = (
+    <ContextUsageRing
+      breakdown={contextBreakdown ?? null}
+      // As large as the icon of the mode next to it.
+      size={isWorkspaceLook ? 14 : 16}
+    />
+  );
+  const actionButtons = (
+    <>
+      {visibleInputActions.map((action) =>
+        action.placement === 'send' ? null : (
+          <action.Component
+            key={action.id}
+            // eslint-disable-next-line react/jsx-props-no-spreading
+            {...inputActionProps}
+          />
+        ),
+      )}
+
+      {SendAction ? (
+        <SendAction
+          // eslint-disable-next-line react/jsx-props-no-spreading
+          {...inputActionProps}
+          isEmpty={isEmpty}
+          sendButton={sendButton}
+          size={sendButtonSize}
+        />
+      ) : (
+        sendButton
+      )}
+    </>
+  );
+
+  const inputArea = (
     <Box
       sx={{ display: 'flex', flexDirection: 'column', position: 'relative' }}
     >
@@ -759,19 +1063,21 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
       <Box
         sx={{
           px: isWorkspaceLook ? 1.25 : 1,
-          pt: isWorkspaceLook ? 1.25 : 1,
-          pb: 0.25,
+          pt: 1,
+          pb: isWorkspaceLook ? 1 : 0.25,
           display: 'flex',
-          alignItems: 'center',
+          // The buttons stay at the bottom while the text grows.
+          alignItems: 'flex-end',
           gap: 1,
         }}
       >
+        {isWorkspaceLook && <Box sx={besideTextSx}>{addContextButton}</Box>}
         <Box
           ref={editorBoxRef}
           sx={{
             flex: 1,
             minWidth: 0,
-            minHeight: 36,
+            minHeight: INPUT_LINE_HEIGHT,
             maxHeight: '40vh',
             overflow: 'auto',
             borderRadius: theme.spacing(0.75),
@@ -792,253 +1098,180 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             focusRequest={focusRequest}
           />
         </Box>
+        {isWorkspaceLook && <Box sx={besideTextSx}>{actionButtons}</Box>}
       </Box>
-      <Box
-        sx={{
-          px: 1.5,
-          pb: isWorkspaceLook ? 1.25 : 1,
-          display: 'flex',
-          alignItems: 'center',
-          gap: isWorkspaceLook ? 1 : 0.75,
-        }}
-      >
-        {/* + button to add context files */}
-        <>
-          <Tooltip
-            title={disabledReason ?? 'Add context...'}
-            placement="top"
-            arrow
-            enterDelay={500}
-          >
-            <IconButton
-              size="small"
-              onClick={(event) => {
-                if (!isBlocked) setAddMenuAnchor(event.currentTarget);
-              }}
-              disabled={isBlocked}
-              sx={{
-                width: isWorkspaceLook ? 28 : 20,
-                height: isWorkspaceLook ? 28 : 20,
-                color: 'text.secondary',
-                border: `1px solid ${theme.palette.divider}`,
-                borderRadius: isWorkspaceLook ? '50%' : 0.5,
-                '&:hover': {
-                  color: 'text.primary',
-                  bgcolor: 'action.hover',
-                  borderColor: 'text.secondary',
-                },
-              }}
-            >
-              <AddIcon sx={{ fontSize: isWorkspaceLook ? '1rem' : '0.8rem' }} />
-            </IconButton>
-          </Tooltip>
+    </Box>
+  );
 
-          <Menu
-            anchorEl={addMenuAnchor}
-            open={Boolean(addMenuAnchor)}
-            onClose={() => setAddMenuAnchor(null)}
-            anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
-            transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-            PaperProps={{ sx: { mt: -0.5, minWidth: 160 } }}
-            MenuListProps={{ sx: { py: 0.5 } }}
-          >
-            <MenuItem
-              onClick={handleSelectImages}
-              disabled={isSelectingImages}
-              sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
-            >
-              <ImageOutlinedIcon
-                sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
-              />
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
-                Upload image
-              </Typography>
-            </MenuItem>
-            {attachmentKinds.length > 0 && (
-              <MenuItem
-                onClick={handleSelectAttachments}
-                disabled={isSelectingAttachments}
-                sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
-              >
-                <AttachFileOutlinedIcon
-                  sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
-                />
-                <Typography variant="body2" sx={{ fontSize: 12 }}>
-                  Attach file
-                </Typography>
-              </MenuItem>
-            )}
-            {supportsFileContext && (
-              <MenuItem
-                onClick={() => {
-                  setAddMenuAnchor(null);
-                  setIsFilePickerOpen(true);
-                }}
-                sx={{ py: 0.5, px: 1.5, minHeight: 'auto' }}
-              >
-                <InsertDriveFileOutlinedIcon
-                  sx={{ fontSize: 14, mr: 1, color: 'text.secondary' }}
-                />
-                <Typography variant="body2" sx={{ fontSize: 12 }}>
-                  Files
-                </Typography>
-              </MenuItem>
-            )}
-          </Menu>
-
-          {supportsFileContext && (
-            <FilePickerModal
-              open={isFilePickerOpen}
-              onClose={() => setIsFilePickerOpen(false)}
-              onSelect={(selectedFiles) => {
-                const currentPaths = activeContextManager.additionalFiles.map(
-                  (f) => f.path,
-                );
-                const toAdd = selectedFiles
-                  .filter((f) => !currentPaths.includes(f.path))
-                  .map((f) => ({ ...f, fileType: f.fileType ?? 'other' }));
-                if (toAdd.length > 0) activeContextManager.addFiles(toAdd);
-                setIsFilePickerOpen(false);
-              }}
-              selectedFiles={activeContextManager.additionalFiles.map(
-                (f) => f.path,
-              )}
-              excludeFiles={activeContextManager.additionalFiles.map(
-                (f) => f.path,
-              )}
-            />
-          )}
-        </>
-
-        {/* Agent/Chat Mode Selector - Custom Dropdown */}
+  if (isWorkspaceLook) {
+    return (
+      <>
+        {/* One rounded card, raised above the darker main area: it has the
+            colour of the sides. */}
         <Box
-          onClick={(e) => {
-            if (!inputDisabled) {
-              setModeMenuAnchor(e.currentTarget);
-            }
-          }}
           sx={{
-            display: 'flex',
-            alignItems: 'center',
-            position: 'relative',
             border: '1px solid',
             borderColor: 'divider',
-            opacity: isBlocked ? 0.6 : 1,
-            cursor: inputDisabled ? 'default' : 'pointer',
-            '&:hover': {
-              bgcolor: inputDisabled ? 'transparent' : 'action.hover',
-            },
-            ...(isWorkspaceLook
-              ? {
-                  gap: 0.5,
-                  height: 28,
-                  px: 1.25,
-                  borderRadius: 999,
-                  flexShrink: 0,
-                }
-              : { gap: 0.25, borderRadius: 0.5, px: 0.5, py: 0.125 }),
+            borderRadius: 4,
+            bgcolor: 'background.paper',
+            boxShadow: '0 2px 12px rgba(0, 0, 0, 0.12)',
+            overflow: 'hidden',
+            transition: 'border-color 0.15s ease',
+            '&:focus-within': { borderColor: 'text.disabled' },
           }}
         >
-          {isCodeMode ? (
-            <CodeOutlinedIcon
-              sx={{
-                fontSize: isWorkspaceLook ? 16 : 14,
-                color: 'text.secondary',
-              }}
-            />
-          ) : (
-            <QuestionAnswerOutlinedIcon
-              sx={{
-                fontSize: isWorkspaceLook ? 16 : 14,
-                color: 'text.secondary',
-              }}
-            />
-          )}
-          <Typography
-            variant="caption"
-            sx={{
-              fontSize: isWorkspaceLook ? 12.5 : 11,
-              color: 'text.primary',
-              userSelect: 'none',
-            }}
-          >
-            {isCodeMode ? 'Code' : 'Ask'}
-          </Typography>
+          <GradientBorder loading={Boolean(isStreaming)} radius={4}>
+            {inputArea}
+          </GradientBorder>
         </Box>
-
-        {/* Autopilot: nothing is asked while it is on. It can be switched
-            while the assistant works, so a run in flight does not lock it. */}
-        <AutopilotToggle conversationId={sessionId} disabled={isBlocked} />
-
-        {/* The model. The AI workspace picks one per conversation; next to a
-            screen the chip switches the active provider of Studio. */}
-        {isWorkspaceLook && (
+        <Box
+          sx={{
+            px: 1,
+            pt: 0.5,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: 0.5,
+          }}
+        >
           <WorkspaceModelPicker
             sessionId={sessionId}
             disabled={inputDisabled}
           />
-        )}
-
-        {/* AI Provider Selector - Custom Dropdown */}
-        {!isWorkspaceLook && (
+          {modePicker}
+          {contextRing}
+        </Box>
+        {suggestions && (
           <Box
-            onClick={(e) =>
-              !switching &&
-              !inputDisabled &&
-              setProviderMenuAnchor(e.currentTarget)
-            }
             sx={{
               display: 'flex',
-              alignItems: 'center',
-              gap: 0.5,
-              position: 'relative',
-              borderRadius: 0.5,
-              px: 0.5,
-              py: 0.125,
-              border: '1px solid',
-              borderColor: 'divider',
-              opacity: isBlocked ? 0.6 : 1,
-              cursor: switching || inputDisabled ? 'default' : 'pointer',
-              '&:hover': {
-                bgcolor:
-                  switching || inputDisabled ? 'transparent' : 'action.hover',
-              },
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              gap: 1,
+              mt: 2,
+              // Nothing that was typed is replaced by a click. They keep
+              // their room, so the input does not move.
+              visibility: isEmpty ? 'visible' : 'hidden',
             }}
           >
-            <Box
-              component="img"
-              src={selectedIcon.src}
-              sx={{
-                width: 10,
-                height: 10,
-                filter:
-                  isDarkMode && selectedIcon.monochrome
-                    ? 'brightness(0) invert(1) opacity(0.85)'
-                    : undefined,
-              }}
-            />
-            <Typography
-              variant="caption"
-              sx={{
-                fontSize: 11,
-                color: 'text.primary',
-                userSelect: 'none',
-                maxWidth: 180,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {selectedModelLabel}
-            </Typography>
+            {suggestions.map((suggestion) => (
+              <Box
+                key={suggestion.text}
+                component="button"
+                type="button"
+                disabled={inputDisabled}
+                onClick={() =>
+                  inputActionProps.setText(suggestion.prompt ?? suggestion.text)
+                }
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  height: 32,
+                  px: 1.5,
+                  border: '1px solid',
+                  // Brighter than a divider: they are buttons, not labels.
+                  borderColor: alpha(theme.palette.text.primary, 0.18),
+                  borderRadius: 999,
+                  font: 'inherit',
+                  fontSize: 13,
+                  color: 'text.primary',
+                  bgcolor: 'transparent',
+                  cursor: 'pointer',
+                  transition:
+                    'background-color 0.15s ease, border-color 0.15s ease',
+                  '&:hover': {
+                    bgcolor: 'action.hover',
+                    borderColor: alpha(theme.palette.text.primary, 0.32),
+                  },
+                  '&:focus-visible': {
+                    outline: '2px solid',
+                    outlineColor: 'primary.main',
+                    outlineOffset: 1,
+                  },
+                  '&:disabled': { opacity: 0.5, cursor: 'default' },
+                }}
+              >
+                <suggestion.icon sx={{ fontSize: 16, color: 'primary.main' }} />
+                {suggestion.text}
+              </Box>
+            ))}
           </Box>
         )}
+      </>
+    );
+  }
 
-        {/* Context usage ring — right of provider selector */}
-        <ContextUsageRing
-          breakdown={contextBreakdown ?? null}
-          size={isWorkspaceLook ? 20 : 16}
-        />
+  return (
+    <Box
+      sx={{ display: 'flex', flexDirection: 'column', position: 'relative' }}
+    >
+      {inputArea}
+      <Box
+        sx={{
+          px: 1.5,
+          pb: 1,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.75,
+        }}
+      >
+        {addContextButton}
+        {modePicker}
+
+        {/* The active provider of Studio - Custom Dropdown */}
+        <Box
+          onClick={(e) =>
+            !switching &&
+            !inputDisabled &&
+            setProviderMenuAnchor(e.currentTarget)
+          }
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.5,
+            position: 'relative',
+            borderRadius: 0.5,
+            px: 0.5,
+            py: 0.125,
+            border: '1px solid',
+            borderColor: 'divider',
+            opacity: isBlocked ? 0.6 : 1,
+            cursor: switching || inputDisabled ? 'default' : 'pointer',
+            '&:hover': {
+              bgcolor:
+                switching || inputDisabled ? 'transparent' : 'action.hover',
+            },
+          }}
+        >
+          <Box
+            component="img"
+            src={selectedIcon.src}
+            sx={{
+              width: 10,
+              height: 10,
+              filter:
+                isDarkMode && selectedIcon.monochrome
+                  ? 'brightness(0) invert(1) opacity(0.85)'
+                  : undefined,
+            }}
+          />
+          <Typography
+            variant="caption"
+            sx={{
+              fontSize: 11,
+              color: 'text.primary',
+              userSelect: 'none',
+              maxWidth: 180,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {selectedModelLabel}
+          </Typography>
+        </Box>
+        {contextRing}
 
         <Menu
           anchorEl={providerMenuAnchor}
@@ -1088,7 +1321,11 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
                   <Box sx={{ flex: 1 }}>
                     <Typography
                       variant="body2"
-                      sx={{ fontSize: 12, fontWeight: 500, lineHeight: 1.4 }}
+                      sx={{
+                        fontSize: 12,
+                        fontWeight: 500,
+                        lineHeight: 1.4,
+                      }}
                     >
                       {p.name}
                     </Typography>
@@ -1109,223 +1346,8 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           )}
         </Menu>
 
-        <Menu
-          anchorEl={modeMenuAnchor}
-          open={Boolean(modeMenuAnchor)}
-          onClose={() => setModeMenuAnchor(null)}
-          anchorOrigin={{
-            vertical: 'top',
-            horizontal: 'left',
-          }}
-          transformOrigin={{
-            vertical: 'bottom',
-            horizontal: 'left',
-          }}
-          PaperProps={{
-            sx: {
-              mt: -0.5,
-              minWidth: 200,
-            },
-          }}
-          MenuListProps={{
-            sx: {
-              py: 0.5,
-            },
-          }}
-        >
-          <MenuItem
-            selected={currentMode === 'chat'}
-            onClick={() => {
-              setToolMode('chat');
-              setModeMenuAnchor(null);
-            }}
-            sx={{
-              py: 0.5,
-              px: 1.5,
-              minHeight: 'auto',
-            }}
-          >
-            <QuestionAnswerOutlinedIcon
-              sx={{ fontSize: 16, mr: 1, color: 'text.secondary' }}
-            />
-            <Box>
-              <Typography
-                variant="body2"
-                sx={{ fontWeight: currentMode === 'chat' ? 600 : 400 }}
-              >
-                Ask
-              </Typography>
-              <Typography variant="caption" color="text.disabled">
-                Ask questions about your project
-              </Typography>
-            </Box>
-          </MenuItem>
-          <MenuItem
-            selected={currentMode === 'agent'}
-            onClick={() => {
-              setToolMode('agent');
-              setModeMenuAnchor(null);
-            }}
-            sx={{
-              py: 0.5,
-              px: 1.5,
-              minHeight: 'auto',
-            }}
-          >
-            <CodeOutlinedIcon
-              sx={{ fontSize: 16, mr: 1, color: 'text.secondary' }}
-            />
-            <Box>
-              <Typography
-                variant="body2"
-                sx={{ fontWeight: currentMode === 'agent' ? 600 : 400 }}
-              >
-                Code
-              </Typography>
-              <Typography variant="caption" color="text.disabled">
-                Autonomously explore and edit code
-              </Typography>
-            </Box>
-          </MenuItem>
-        </Menu>
-
         <Box sx={{ flex: 1 }} />
-
-        {/* What Studio and extensions put next to the Send button */}
-        {visibleIn(inputActions, chatContext).map((action) => (
-          <action.Component
-            key={action.id}
-            // eslint-disable-next-line react/jsx-props-no-spreading
-            {...chatContext}
-            text={plainText}
-            setText={(text) => {
-              setInput(plainTextToEditorHtml(text));
-              // The focus is on the action's button: the words are typed
-              // on (or sent with Enter) without a click into the input.
-              setFocusRequest((count) => count + 1);
-            }}
-            send={(text) => {
-              sendFromAction(text);
-            }}
-            disabled={inputDisabled || !sessionId}
-          />
-        ))}
-
-        {isStreaming && (
-          <span
-            style={{
-              fontSize: isWorkspaceLook ? 12 : 11,
-              color: theme.palette.text.disabled,
-            }}
-          >
-            Generating…
-          </span>
-        )}
-        {(() => {
-          if (isLoading) {
-            return (
-              <Tooltip
-                title={isCodeMode ? 'Stop code generation' : 'Stop generation'}
-                placement="top"
-                arrow
-                disableInteractive
-              >
-                <span>
-                  <IconButton
-                    color="primary"
-                    size="small"
-                    onClick={handleCancel}
-                    disabled={isCanceling}
-                    aria-label={
-                      isCodeMode ? 'Stop code generation' : 'Stop generation'
-                    }
-                    sx={{
-                      bgcolor: 'primary.main',
-                      color: 'primary.contrastText',
-                      width: isWorkspaceLook ? 32 : 22,
-                      height: isWorkspaceLook ? 32 : 22,
-                      borderRadius: '50%',
-                      p: 0,
-                      ml: 'auto',
-                      '&:hover': { bgcolor: 'primary.dark' },
-                      '&:disabled': {
-                        bgcolor: 'action.disabledBackground',
-                        color: 'action.disabled',
-                      },
-                    }}
-                  >
-                    <StopIcon fontSize="small" />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            );
-          }
-
-          const sendDisabled =
-            isBlocked ||
-            !sessionId ||
-            (!plainText.trim() &&
-              images.length === 0 &&
-              attachments.length === 0) ||
-            isRunningCommand ||
-            !!messageLimitError ||
-            !activeProvider ||
-            activeContextManager.isResolvingContext;
-          let tooltipTitle = 'Send message (Enter)';
-          if (disabledReason) tooltipTitle = disabledReason;
-          else if (!activeProvider)
-            tooltipTitle = 'Select an AI provider to send';
-          else if (!sessionId) tooltipTitle = 'Open or create a chat session';
-          else if (
-            !plainText.trim() &&
-            images.length === 0 &&
-            attachments.length === 0
-          )
-            tooltipTitle = 'Type a message or upload an image to enable send';
-          else if (messageLimitError) tooltipTitle = messageLimitError;
-          else if (activeContextManager.isResolvingContext)
-            tooltipTitle = 'Resolving context files...';
-          else if (activeContextManager.hasContext) {
-            tooltipTitle = `Send with ${activeContextManager.totalContextFiles} file${activeContextManager.totalContextFiles !== 1 ? 's' : ''} context (Enter)`;
-          }
-
-          return (
-            <Tooltip
-              title={tooltipTitle}
-              placement="top"
-              arrow
-              disableInteractive
-            >
-              <span>
-                <IconButton
-                  color="primary"
-                  size="small"
-                  onClick={handleSend}
-                  disabled={sendDisabled}
-                  aria-label="Send message"
-                  sx={{
-                    bgcolor: 'primary.main',
-                    color: 'primary.contrastText',
-                    width: isWorkspaceLook ? 32 : 22,
-                    height: isWorkspaceLook ? 32 : 22,
-                    borderRadius: '50%',
-                    p: 0,
-                    ml: 'auto',
-                    '&:hover': {
-                      bgcolor: 'primary.dark',
-                    },
-                    '&:disabled': {
-                      bgcolor: 'action.disabledBackground',
-                      color: 'action.disabled',
-                    },
-                  }}
-                >
-                  <ArrowUpwardIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          );
-        })()}
+        {actionButtons}
       </Box>
     </Box>
   );

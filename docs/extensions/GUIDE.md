@@ -103,7 +103,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.commands.add(command)` | A command in the command palette |
 | `api.ai.chat.addScope(scope)` | How the assistant of a screen presents itself: header badge, when it cannot be used yet, the text of an empty chat (section 4.9) |
 | `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu |
-| `api.ai.chat.input.addAction(action)` | A button next to Send |
+| `api.ai.chat.input.addAction(action)` | A button next to Send, or in its place |
 | `api.ai.chat.commands.add(command)` | A slash command that does something in the window (section 4.9) |
 | `api.ai.chat.message.addAction(action)` | A button under an assistant message |
 | `api.ai.chat.renderers.addCodeBlock(renderer)` | A component for the fenced code blocks of a language |
@@ -638,10 +638,18 @@ api.ai.chat.input.addAction({                                                   
   when: (chat) => chat.scope === 'sql',
   Component: ({ text, setText, send, disabled }) => <DictateButton disabled={disabled} onText={setText} />,
 });
+api.ai.chat.input.addAction({                                                         // in the place of Send
+  id: 'my.talk',
+  placement: 'send',
+  Component: ({ isEmpty, disabled, sendButton, size }) =>
+    isEmpty && !disabled ? <TalkButton size={size} /> : sendButton,
+});
 api.ai.chat.message.addAction({ id: 'my.read-aloud', Component: ReadAloudButton });   // under a finished assistant message; gets { messageId, content }
 ```
 
 An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it and puts the focus into the input, so what you put there can be typed on or sent with Enter while the focus was on your button), `send(text?)` (sends `text`, or what is typed; a `text` the chat cannot take at that moment is put into the input instead of being lost) and `disabled` (no session, or a run in flight).
+
+With `placement: 'send'` the component stands in the place of Send and also gets `isEmpty` (no text, image or file to send), `sendButton` (the button Studio would show: Send, or Stop while the assistant works) and `size` (its width and height in pixels). Return `sendButton` whenever you have nothing of your own to show, always while `disabled` is true, or the user cannot send or stop. The component stays mounted while it returns `sendButton`. When several actions ask for this place, the first one by `order` gets it.
 
 In the AI workspace the actions of the chat header and its three-dots menu are shown in the bar of the workspace, not in a header of the chat; they get the same context and need no change. The chat of the AI workspace looks different from a chat next to a screen (larger and rounded); what a contribution gets and does is the same in both.
 
@@ -793,7 +801,7 @@ const audio = await api.ai.speech.synthesize('There are 42 orders.');           
 
 - `capabilities()` is false for both until the user has a provider whose kind has speech (of the ones Studio ships with: OpenAI). Ask again when a chat opens; the providers may have changed.
 - `requestMicrophone()` asks the operating system (macOS shows its dialog the first time) and is false when the user has to allow the microphone in the system settings.
-- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send (`input.addAction`), Read aloud under an answer (`message.addAction`), a voice mode switch in the header (`header.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
+- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send that is held down to talk (`input.addAction`), voice mode in the place of Send while the input is empty (`input.addAction` with `placement: 'send'`), Read aloud under an answer (`message.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
 
 ## 5. Libraries Studio shares with the UI half
 
@@ -1022,7 +1030,7 @@ Shared tool sets an agent can use are in `api.studio` (section 6): connection SQ
 
 **Running SQL.** `studio_sql_query` and `studio_ducklake_query` (from `createStudioSqlTools` / `createStudioDuckLakeTools`) take an optional `connectionId` / `instanceId`. When the SQL Editor has the connection open in the window of the chat, the statement is appended to the editor and runs there, and `studio_sql_get_agent_run_result` reads the outcome. Otherwise the tool runs the statement on the connection itself and returns the first rows. Statements that change data ask the user first in both cases.
 
-**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With Autopilot switched on for the conversation (the switch next to the mode of the chat, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
+**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With the conversation in Autopilot mode (picked next to Ask and Code, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
 
 `src/extensions/sql/main/index.ts` (agent, editor bridge), `src/extensions/analytics/main/index.ts` (agent, page bridge) and `src/extensions/notebooks/main/index.ts` (agent, notebook bridges, the empty-answer text, `onWillDelete`) are the examples.
 

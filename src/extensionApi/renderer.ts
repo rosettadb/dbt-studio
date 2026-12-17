@@ -61,6 +61,7 @@ import type {
   ChatMessageAction,
   ChatMessageActionProps,
   ChatScope,
+  ChatSendActionProps,
   ChatSidePanel,
   ChatToolCall,
   ChatToolCallRenderer,
@@ -114,6 +115,7 @@ export type {
   ChatMessageAction,
   ChatMessageActionProps,
   ChatScope,
+  ChatSendActionProps,
   ChatSidePanel,
   ChatToolCall,
   ChatToolCallRenderer,
@@ -752,7 +754,10 @@ export interface ExtensionRendererApi {
         addMenuItem: (item: ChatHeaderMenuItem) => Disposable;
       };
       readonly input: {
-        /** A button under the message input, left of Send. */
+        /**
+         * A button under the message input, left of Send, or in the place
+         * of Send (`placement: 'send'`).
+         */
         addAction: (action: ChatInputAction) => Disposable;
       };
       readonly commands: {

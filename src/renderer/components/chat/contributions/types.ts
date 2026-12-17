@@ -38,6 +38,11 @@ export interface ChatEmptyState {
   subtitle: string;
   bullets: Array<{
     text: string;
+    /**
+     * In the AI workspace a bullet is a button that puts this in the input
+     * (the text of the bullet when left out). Nothing is sent.
+     */
+    prompt?: string;
     /** Rendered small, in the primary color. */
     icon: React.ComponentType<any>;
   }>;
@@ -99,13 +104,40 @@ export interface ChatInputActionProps extends ChatContext {
   disabled: boolean;
 }
 
-/** A button (or anything small) left of the Send button. */
-export interface ChatInputAction {
+/** What a component in the place of the Send button gets. */
+export interface ChatSendActionProps extends ChatInputActionProps {
+  /** True while there is nothing to send: no text, image or file. */
+  isEmpty: boolean;
+  /**
+   * The button Studio would show: Send, or Stop while the assistant works.
+   * Return it whenever the component has nothing of its own to show.
+   */
+  sendButton: React.ReactElement;
+  /** Width and height of that button in pixels. */
+  size: number;
+}
+
+interface ChatInputActionBase {
   id: string;
   order?: number;
   when?: (context: ChatContext) => boolean;
-  Component: React.ComponentType<ChatInputActionProps>;
 }
+
+/**
+ * A button (or anything small) left of the Send button or, with
+ * `placement: 'send'`, in its place. Only the first one in its place shows.
+ */
+export type ChatInputAction = ChatInputActionBase &
+  (
+    | {
+        placement?: 'beside-send';
+        Component: React.ComponentType<ChatInputActionProps>;
+      }
+    | {
+        placement: 'send';
+        Component: React.ComponentType<ChatSendActionProps>;
+      }
+  );
 
 /** What a slash command gets when it is run. */
 export interface ChatCommandContext extends ChatContext {

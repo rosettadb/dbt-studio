@@ -13,11 +13,11 @@ import {
   Menu,
   MenuItem,
 } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
 import { Close, MoreHoriz, Add as AddIcon, Tag } from '@mui/icons-material';
 import { useQueryClient } from 'react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
+import { rosettaIcon } from '../../../../assets';
 import { useAppContext } from '../../hooks';
 import { useRefreshProjectFiles } from '../../hooks/useRefreshProjectFiles';
 import { useTabs } from '../../context/TabsProvider';
@@ -57,12 +57,15 @@ import { useContextManager } from '../../hooks/useContextManager';
 import { useAgentStream } from '../../hooks/useAgentStream';
 import { useToolMode } from '../../hooks/useToolMode';
 import { useSessionModel } from '../../hooks/useSessionModel';
-import { ChatLookProvider } from './chatLook';
+import {
+  ChatLookProvider,
+  WORKSPACE_COLUMN_WIDTH,
+  workspaceMainColor,
+} from './chatLook';
 import {
   useGetAgentContextOverhead,
   useOnStreamChunk,
   useOnContextUsage,
-  useAutopilot,
 } from '../../controllers/agent.controller';
 import { useGetFileContent } from '../../controllers/projects.controller';
 import { projectsServices } from '../../services';
@@ -124,10 +127,18 @@ export interface ChatWindowProps {
    * bar of the workspace), so the chat needs no bar of its own.
    */
   headerPortal?: HTMLElement | null;
+  /** `workspace` only: the column the open side panel is shown in. */
+  sidePanelPortal?: HTMLElement | null;
+  /** `workspace` only: told when a side panel is opened and closed. */
+  onSidePanelOpenChange?: (isOpen: boolean) => void;
+  /**
+   * `workspace` only: the section or the project the conversation was
+   * started in, if any.
+   */
+  newChatPlace?: { name: string; kind: 'section' | 'project' };
+  /** `workspace` only: makes it a plain conversation, in Recents. */
+  onLeaveNewChatPlace?: () => void;
 }
-
-/** The widest the conversation of the full-window chat gets, in pixels. */
-const WORKSPACE_COLUMN_WIDTH = 1040;
 
 const estimateTokens = (input: unknown): number => {
   if (input == null) return 0;
@@ -199,6 +210,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   sessionId: workspaceSessionId,
   projectPath: workspaceProjectPath,
   headerPortal,
+  sidePanelPortal,
+  onSidePanelOpenChange,
+  newChatPlace,
+  onLeaveNewChatPlace,
 }) => {
   const isWorkspace = variant === 'workspace';
   const { setIsChatOpen } = useAppContext();
@@ -230,11 +245,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const sessionModel = useSessionModel(
     isWorkspace ? selectedSessionId : undefined,
   );
-  // Autopilot of the conversation, for the frame of the input: it is
-  // tinted while everything runs without asking.
-  const { enabled: isAutopilotOn } = useAutopilot(
-    isWorkspace ? selectedSessionId : undefined,
-  );
   const previousScopeKeyRef = React.useRef<string | null>(null);
   const [lastUsage, setLastUsage] = React.useState<{
     promptTokens: number;
@@ -259,7 +269,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   // Load messages for the selected session (used to estimate context usage
   // on session switch, and for the connection the conversation works on)
-  const { data: sessionMessages = [] } =
+  const { data: sessionMessages = [], isSuccess: areMessagesLoaded } =
     useGetChatMessagesWithContext(selectedSessionId);
 
   // The connection the conversation last worked on: what its tool calls
@@ -325,6 +335,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const openSidePanel = sidePanels.find(
     (panel) => panel.id === openSidePanelId,
   );
+  const hasOpenSidePanel = Boolean(openSidePanel);
+  React.useEffect(() => {
+    if (!hasOpenSidePanel) return undefined;
+    onSidePanelOpenChange?.(true);
+    return () => onSidePanelOpenChange?.(false);
+  }, [hasOpenSidePanel, onSidePanelOpenChange]);
   // The preview panel: the side panel a card of the conversation moves its
   // result into. The card renders into `previewTarget`, the element of the
   // open panel; which card that is, is `previewOwner`.
@@ -363,34 +379,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         alignSelf: 'center',
       }
     : null;
-
-  // The frame of the workspace input: a soft ring in amber while Autopilot
-  // is on, in the primary colour while the assistant works or the input has
-  // focus, and a quiet border otherwise.
-  const theme = useTheme();
-  const isDark = theme.palette.mode === 'dark';
-  const restShadow = isDark
-    ? '0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25)'
-    : '0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 20px rgba(16, 24, 40, 0.06)';
-  const ringOf = (color: string) =>
-    `0 0 0 3px ${alpha(color, isDark ? 0.22 : 0.14)}, ${restShadow}`;
-  const inputFrameSx = isAutopilotOn
-    ? {
-        borderColor: alpha(theme.palette.warning.main, 0.7),
-        boxShadow: ringOf(theme.palette.warning.main),
-      }
-    : {
-        borderColor: streamState.isStreaming
-          ? alpha(theme.palette.primary.main, 0.45)
-          : 'divider',
-        boxShadow: streamState.isStreaming
-          ? ringOf(theme.palette.primary.main)
-          : restShadow,
-        '&:focus-within': {
-          borderColor: alpha(theme.palette.primary.main, 0.45),
-          boxShadow: ringOf(theme.palette.primary.main),
-        },
-      };
+  // There the conversation goes on behind the input: how tall that is says
+  // where the conversation ends.
+  const inputAreaRef = React.useRef<HTMLDivElement | null>(null);
+  React.useLayoutEffect(() => {
+    const inputArea = inputAreaRef.current;
+    if (!isWorkspace || !inputArea) return undefined;
+    const shareHeight = () =>
+      inputArea.parentElement?.style.setProperty(
+        '--chat-input-height',
+        `${inputArea.offsetHeight}px`,
+      );
+    shareHeight();
+    const observer = new ResizeObserver(shareHeight);
+    observer.observe(inputArea);
+    return () => observer.disconnect();
+  }, [isWorkspace]);
 
   // Load canonical project-specific AI context on the project screen only.
   const projectAgentContextPath =
@@ -944,6 +948,109 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     else openFile(path);
   };
 
+  // A conversation of the AI workspace without messages starts in the middle:
+  // the input under a question, with what can be asked as buttons.
+  const startScreen =
+    isWorkspace &&
+    areMessagesLoaded &&
+    sessionMessages.length === 0 &&
+    !streamState.isStreaming &&
+    !streamState.error &&
+    !disabledReason &&
+    providerSetupState === 'ready'
+      ? chatScope?.emptyState
+      : undefined;
+
+  const changedFilesBlock = changedFiles.length > 0 && (
+    <FilesChangedBlock
+      files={changedFiles}
+      onOpenFile={handleOpenFile}
+      onDismiss={() => {
+        const mutationIds = changedFiles.flatMap((file) =>
+          file.discard.action === 'rollback' ? [file.discard.mutationId] : [],
+        );
+        releaseFileMutations(mutationIds).catch(() => undefined);
+        if (currentRunKey) setDismissedRunKey(currentRunKey);
+      }}
+      onDiscard={async () => {
+        const results = await Promise.allSettled(
+          changedFiles.map(async (file) => {
+            if (file.discard.action === 'restore') {
+              const restored = await projectsServices.saveFileContent({
+                path: file.path,
+                content: file.discard.content,
+              });
+              const restoredContent = restored
+                ? await projectsServices.getFileContent({
+                    path: file.path,
+                  })
+                : null;
+              if (restoredContent !== file.discard.content) {
+                throw new Error('Restored file verification failed.');
+              }
+            } else if (file.discard.action === 'rollback') {
+              await restoreFileMutation(file.discard.mutationId);
+            } else {
+              await projectsServices.deleteItem({
+                filePath: file.path,
+              });
+            }
+          }),
+        );
+        const { successfulFiles, failedFiles } = partitionDiscardResults(
+          changedFiles,
+          results,
+        );
+        const failureCount = failedFiles.length;
+
+        if (successfulFiles.length > 0) {
+          if (currentRunKey) {
+            setCompletedDiscard((previous) => ({
+              runKey: currentRunKey,
+              paths: Array.from(
+                new Set([
+                  ...(previous?.runKey === currentRunKey ? previous.paths : []),
+                  ...successfulFiles.map((file) => file.path),
+                ]),
+              ),
+            }));
+          }
+
+          successfulFiles
+            .filter((file) => file.discard.action === 'delete')
+            .forEach((file) => closeFile(file.path));
+          try {
+            await refreshFileTree();
+          } catch {
+            toast.warning(
+              'File changes were discarded, but the project tree could not be refreshed.',
+            );
+          }
+
+          const restoredFiles = successfulFiles.filter(
+            (file) => file.discard.action !== 'delete',
+          );
+          await Promise.allSettled(
+            restoredFiles.map((file) =>
+              queryClient.invalidateQueries(['GET_FILE_CONTENT', file.path]),
+            ),
+          );
+          restoredFiles.forEach((file) => openFile(file.path));
+        }
+
+        if (failureCount > 0) {
+          toast.error(
+            `Failed to discard ${failureCount} file ${failureCount === 1 ? 'change' : 'changes'}. The failed changes were kept for retry.`,
+          );
+          return;
+        }
+
+        if (currentRunKey) setDismissedRunKey(currentRunKey);
+        toast.success('Agent file changes discarded.');
+      }}
+    />
+  );
+
   const renderMessages = () => {
     if (disabledReason) {
       return (
@@ -1035,108 +1142,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           }
         />
 
-        {changedFiles.length > 0 && (
-          <Box sx={{ px: 2, pb: 2, boxSizing: 'border-box', ...columnSx }}>
-            <FilesChangedBlock
-              files={changedFiles}
-              onOpenFile={handleOpenFile}
-              onDismiss={() => {
-                const mutationIds = changedFiles.flatMap((file) =>
-                  file.discard.action === 'rollback'
-                    ? [file.discard.mutationId]
-                    : [],
-                );
-                releaseFileMutations(mutationIds).catch(() => undefined);
-                if (currentRunKey) setDismissedRunKey(currentRunKey);
-              }}
-              onDiscard={async () => {
-                const results = await Promise.allSettled(
-                  changedFiles.map(async (file) => {
-                    if (file.discard.action === 'restore') {
-                      const restored = await projectsServices.saveFileContent({
-                        path: file.path,
-                        content: file.discard.content,
-                      });
-                      const restoredContent = restored
-                        ? await projectsServices.getFileContent({
-                            path: file.path,
-                          })
-                        : null;
-                      if (restoredContent !== file.discard.content) {
-                        throw new Error('Restored file verification failed.');
-                      }
-                    } else if (file.discard.action === 'rollback') {
-                      await restoreFileMutation(file.discard.mutationId);
-                    } else {
-                      await projectsServices.deleteItem({
-                        filePath: file.path,
-                      });
-                    }
-                  }),
-                );
-                const { successfulFiles, failedFiles } =
-                  partitionDiscardResults(changedFiles, results);
-                const failureCount = failedFiles.length;
-
-                if (successfulFiles.length > 0) {
-                  if (currentRunKey) {
-                    setCompletedDiscard((previous) => ({
-                      runKey: currentRunKey,
-                      paths: Array.from(
-                        new Set([
-                          ...(previous?.runKey === currentRunKey
-                            ? previous.paths
-                            : []),
-                          ...successfulFiles.map((file) => file.path),
-                        ]),
-                      ),
-                    }));
-                  }
-
-                  successfulFiles
-                    .filter((file) => file.discard.action === 'delete')
-                    .forEach((file) => closeFile(file.path));
-                  try {
-                    await refreshFileTree();
-                  } catch {
-                    toast.warning(
-                      'File changes were discarded, but the project tree could not be refreshed.',
-                    );
-                  }
-
-                  const restoredFiles = successfulFiles.filter(
-                    (file) => file.discard.action !== 'delete',
-                  );
-                  await Promise.allSettled(
-                    restoredFiles.map((file) =>
-                      queryClient.invalidateQueries([
-                        'GET_FILE_CONTENT',
-                        file.path,
-                      ]),
-                    ),
-                  );
-                  restoredFiles.forEach((file) => openFile(file.path));
-                }
-
-                if (failureCount > 0) {
-                  toast.error(
-                    `Failed to discard ${failureCount} file ${failureCount === 1 ? 'change' : 'changes'}. The failed changes were kept for retry.`,
-                  );
-                  return;
-                }
-
-                if (currentRunKey) setDismissedRunKey(currentRunKey);
-                toast.success('Agent file changes discarded.');
-              }}
-            />
-          </Box>
+        {!isWorkspace && changedFilesBlock && (
+          <Box sx={{ px: 2, pb: 2 }}>{changedFilesBlock}</Box>
         )}
       </Box>
     );
   };
 
   // What the header holds in both looks: the buttons Studio and extensions
-  // add (voice mode), the buttons of the side panels, and the menu.
+  // add, the buttons of the side panels, and the menu.
   const headerButtons = (
     <>
       {visibleIn(headerActions, chatContext).map((action) => (
@@ -1227,10 +1241,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       <ChatPreviewProvider value={previewHost}>
         <ChatLookProvider value={isWorkspace ? 'workspace' : 'panel'}>
           <Paper
-            // No shadow in the AI workspace: it drew dark lines along the
-            // sidebar and the status bar.
+            // Raised, it is a little lighter in the dark theme; in the AI
+            // workspace it has the colour of the main area it is in.
             elevation={isWorkspace ? 0 : 1}
             sx={{
+              ...(isWorkspace ? { bgcolor: 'transparent' } : null),
               height: '100%',
               minHeight: 0, // allow children to shrink and scroll
               display: 'flex',
@@ -1442,60 +1457,124 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
               <Box
                 sx={{
+                  position: 'relative',
                   flex: 1,
                   minWidth: 0,
                   minHeight: 0,
                   display: 'flex',
                   flexDirection: 'column',
+                  justifyContent: startScreen ? 'center' : undefined,
                 }}
               >
-                {/* Messages Area: as wide as the pane, so its scrollbar
-                    sits at the pane's edge; the conversation itself keeps
-                    a readable column inside it. */}
+                {/* Messages Area. All of it scrolls, so the scrollbar is at
+                    its edge; what is in it keeps to the column itself. */}
                 <Box
                   sx={{
-                    flex: 1,
+                    flex: startScreen ? '0 0 auto' : 1,
                     minHeight: 0,
                     display: 'flex',
                     flexDirection: 'column',
                   }}
                 >
-                  {renderMessages()}
+                  {startScreen ? (
+                    <>
+                      <img
+                        src={rosettaIcon}
+                        alt=""
+                        style={{
+                          width: 48,
+                          height: 48,
+                          alignSelf: 'center',
+                          marginBottom: 14,
+                        }}
+                      />
+                      <Typography
+                        align="center"
+                        sx={{ px: 2, mb: 3, fontSize: 24, fontWeight: 600 }}
+                      >
+                        {startScreen.title}
+                      </Typography>
+                    </>
+                  ) : (
+                    renderMessages()
+                  )}
                 </Box>
 
                 {/* Input Area */}
                 <Box
+                  ref={inputAreaRef}
                   sx={
                     isWorkspace
                       ? {
-                          // One soft rounded card that floats over the
-                          // conversation. Its frame says what is going on:
-                          // amber while Autopilot is on, the primary colour
-                          // while the assistant works or the input has focus.
+                          // The input draws its own card here, with the
+                          // model and the mode under it.
                           ...columnSx,
                           // Clear of the window's edges when it is narrow.
                           width: 'calc(100% - 32px)',
                           boxSizing: 'border-box',
-                          mb: 2.5,
-                          border: '1px solid',
-                          borderRadius: '20px',
-                          bgcolor: 'background.paper',
-                          overflow: 'hidden',
-                          // Above the messages (a positioned box), so the
-                          // top of its ring and shadow is not covered.
-                          position: 'relative',
-                          zIndex: 1,
-                          transition:
-                            'border-color 0.2s ease, box-shadow 0.2s ease',
-                          ...inputFrameSx,
+                          pb: 1,
+                          // In front of the conversation, which is not seen
+                          // through it.
+                          ...(startScreen
+                            ? null
+                            : {
+                                position: 'absolute',
+                                bottom: 0,
+                                left: 0,
+                                right: 0,
+                                mx: 'auto',
+                                zIndex: 2,
+                                bgcolor: workspaceMainColor,
+                              }),
                         }
                       : { borderTop: '1px solid', borderColor: 'divider' }
                   }
                 >
+                  {isWorkspace && changedFilesBlock && (
+                    <Box sx={{ pb: 1 }}>{changedFilesBlock}</Box>
+                  )}
+                  {startScreen && newChatPlace && (
+                    <Typography
+                      color="text.secondary"
+                      sx={{
+                        // Starts where the typed text does: the card's
+                        // border, padding, + button and gap, and the
+                        // editor's own padding.
+                        pl: '55px',
+                        pb: 1,
+                        fontSize: 13,
+                      }}
+                    >
+                      This conversation will be added to{' '}
+                      <Box
+                        component="strong"
+                        sx={{ color: 'text.primary', fontWeight: 600 }}
+                      >
+                        {newChatPlace.name}
+                      </Box>
+                      .{' '}
+                      <Box
+                        component="button"
+                        type="button"
+                        onClick={onLeaveNewChatPlace}
+                        sx={{
+                          p: 0,
+                          border: 0,
+                          bgcolor: 'transparent',
+                          font: 'inherit',
+                          color: 'inherit',
+                          textDecoration: 'underline',
+                          textUnderlineOffset: '2px',
+                          cursor: 'pointer',
+                          '&:hover': { color: 'text.primary' },
+                        }}
+                      >
+                        Don’t add it to this {newChatPlace.kind}
+                      </Box>
+                    </Typography>
+                  )}
                   <GradientBorder
-                    // The workspace shows a run in the colour of its frame.
                     loading={streamState.isStreaming && !isWorkspace}
-                    radius={isWorkspace ? 4 : 1}
                   >
                     <ChatInputBox
                       sessionId={selectedSessionId}
@@ -1533,17 +1612,21 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       }
                       onCancelStream={cancelStream}
                       contextBreakdown={contextBreakdown}
+                      suggestions={startScreen?.bullets}
                     />
                   </GradientBorder>
                 </Box>
               </Box>
-              {openSidePanel && (
-                <ChatSidePanelPane
-                  panel={openSidePanel}
-                  context={chatContext}
-                  onClose={() => setOpenSidePanelId(null)}
-                />
-              )}
+              {openSidePanel &&
+                sidePanelPortal &&
+                createPortal(
+                  <ChatSidePanelPane
+                    panel={openSidePanel}
+                    context={chatContext}
+                    onClose={() => setOpenSidePanelId(null)}
+                  />,
+                  sidePanelPortal,
+                )}
             </Box>
 
             <MemoryConsentDialog providerSetupState={providerSetupState} />

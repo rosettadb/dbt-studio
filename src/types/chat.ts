@@ -12,6 +12,7 @@ import {
 // Re-export types from database schema for consistency
 export type {
   ChatConversation,
+  ChatFolder,
   NewChatConversation,
   ChatMessage,
   NewChatMessage,

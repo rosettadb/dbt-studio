@@ -10,6 +10,7 @@ import type { CustomError } from '../../types/backend';
 import { QUERY_KEYS } from '../config/constants';
 import { chatService } from '../services/chat.service';
 import type {
+  ChatFolder,
   ChatSession,
   ChatMessage,
   ChatMessageWithContext,
@@ -101,6 +102,8 @@ export const useCreateChatSession = (
       connectionId?: string;
       notebookId?: string;
       pageId?: string;
+      folderId?: number;
+      inRecents?: boolean;
     }
   >,
 ): UseMutationResult<
@@ -113,6 +116,8 @@ export const useCreateChatSession = (
     connectionId?: string;
     notebookId?: string;
     pageId?: string;
+    folderId?: number;
+    inRecents?: boolean;
   }
 > => {
   const { onSuccess: onCustomSuccess, onError: onCustomError } =
@@ -127,6 +132,8 @@ export const useCreateChatSession = (
       connectionId,
       notebookId,
       pageId,
+      folderId,
+      inRecents,
     }) => {
       return chatService.createSession(
         title,
@@ -135,6 +142,8 @@ export const useCreateChatSession = (
         connectionId,
         notebookId,
         pageId,
+        folderId,
+        inRecents,
       );
     },
     onSuccess: async (session, variables, ...args) => {
@@ -203,6 +212,66 @@ export const useDeleteChatSession = (
     },
     onError: (...args) => {
       onCustomError?.(...args);
+    },
+  });
+};
+
+// The folders of the AI workspace
+export const useGetChatFolders = (
+  customOptions?: UseQueryOptions<ChatFolder[], CustomError, ChatFolder[]>,
+) =>
+  useQuery({
+    queryKey: [QUERY_KEYS.GET_CHAT_FOLDERS],
+    queryFn: () => chatService.getFolders(),
+    ...customOptions,
+  });
+
+export const useCreateChatFolder = (
+  customOptions?: UseMutationOptions<ChatFolder, CustomError, string>,
+): UseMutationResult<ChatFolder, CustomError, string> => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...customOptions,
+    mutationFn: (name: string) => chatService.createFolder(name),
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries([QUERY_KEYS.GET_CHAT_FOLDERS]);
+      customOptions?.onSuccess?.(...args);
+    },
+  });
+};
+
+export const useRenameChatFolder = (
+  customOptions?: UseMutationOptions<
+    void,
+    CustomError,
+    { id: number; name: string }
+  >,
+): UseMutationResult<void, CustomError, { id: number; name: string }> => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...customOptions,
+    mutationFn: ({ id, name }) => chatService.renameFolder(id, name),
+    onSuccess: async (...args) => {
+      await queryClient.invalidateQueries([QUERY_KEYS.GET_CHAT_FOLDERS]);
+      customOptions?.onSuccess?.(...args);
+    },
+  });
+};
+
+// Its conversations stay and are in no folder after this.
+export const useDeleteChatFolder = (
+  customOptions?: UseMutationOptions<void, CustomError, number>,
+): UseMutationResult<void, CustomError, number> => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...customOptions,
+    mutationFn: (id: number) => chatService.deleteFolder(id),
+    onSuccess: async (...args) => {
+      await Promise.all([
+        queryClient.invalidateQueries([QUERY_KEYS.GET_CHAT_FOLDERS]),
+        queryClient.invalidateQueries([QUERY_KEYS.GET_CHAT_SESSIONS]),
+      ]);
+      customOptions?.onSuccess?.(...args);
     },
   });
 };

@@ -1,6 +1,6 @@
 import React from 'react';
 import styled from '@mui/material/styles/styled';
-import { alpha, useTheme } from '@mui/material/styles';
+import { useTheme } from '@mui/material/styles';
 import Box from '@mui/material/Box';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
@@ -20,17 +20,17 @@ import Collapse from '@mui/material/Collapse';
 import { useSaveFileContent } from '../../controllers';
 import { useTabs } from '../../context/TabsProvider';
 
+import { takeSendOrigin } from './sendOrigin';
 import { ToggleSection } from './ToggleSection';
 import { ContextItemRow } from './ContextItemRow';
 import { ThinkingRow } from './ThinkingRow';
 import { ResponseActions } from './ResponseActions';
 import { AgentStepBlock } from './AgentStepBlock';
-import { ToolCallRow } from './ToolCallRow';
+import { ChatToolCallGroup, segmentsOfAnswer } from './ChatToolCallGroup';
 import { ImageLightbox } from './ImageLightbox';
 import { isVisibleUserContextItem } from './userContextVisibility';
 import { detectCodeBlockMeta } from './codeBlockMeta';
 import { useChatLook } from './chatLook';
-import { rosettaIcon } from '../../../../assets';
 import {
   findCodeBlockRenderer,
   useChatCodeBlockRenderers,
@@ -41,7 +41,6 @@ import type {
   AgentStep,
   ToolCallState,
   StreamContentPart,
-  ToolCallContentPart,
 } from '../../hooks/useAgentStream';
 
 // ---------------------------------------------------------------------------
@@ -326,7 +325,8 @@ const UserMessage = styled(MessageContainer)(({ theme }) => ({
 
 const AssistantMessage = styled(MessageContainer)(({ theme }) => ({
   alignSelf: 'flex-start',
-  backgroundColor: theme.palette.background.paper,
+  // On the colour of the chat it is in.
+  backgroundColor: 'transparent',
   color: theme.palette.text.primary,
   width: '100%',
   maxWidth: '100%',
@@ -770,52 +770,6 @@ const markdownComponents = {
   a: MarkdownA,
 };
 
-/**
- * The small mark above a reply in the AI workspace: the Studio logo on a
- * soft tile and "AI", quiet enough to only say who speaks.
- */
-const AssistantMark: React.FC = () => (
-  <Box
-    aria-hidden
-    sx={{
-      display: 'flex',
-      alignItems: 'center',
-      gap: 0.75,
-      mb: 0.75,
-      userSelect: 'none',
-    }}
-  >
-    <Box
-      sx={(theme) => ({
-        width: 22,
-        height: 22,
-        borderRadius: '7px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        bgcolor: alpha(
-          theme.palette.primary.main,
-          theme.palette.mode === 'dark' ? 0.16 : 0.07,
-        ),
-        border: '1px solid',
-        borderColor: alpha(theme.palette.primary.main, 0.12),
-      })}
-    >
-      <img
-        src={rosettaIcon}
-        alt=""
-        style={{ width: 13, height: 13, display: 'block' }}
-      />
-    </Box>
-    <Typography
-      component="span"
-      sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary' }}
-    >
-      AI
-    </Typography>
-  </Box>
-);
-
 export const MessageRenderer: React.FC<MessageRendererProps> = ({
   content,
   role,
@@ -832,6 +786,41 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
   imageAttachments,
 }) => {
   const Container = role === 'user' ? UserMessage : AssistantMessage;
+
+  // A message the user just sent flies up from the input to its place.
+  const bubbleRef = React.useRef<HTMLDivElement | null>(null);
+  React.useLayoutEffect(() => {
+    const bubble = bubbleRef.current;
+    if (role !== 'user' || !bubble) return undefined;
+    const from = takeSendOrigin(content || '');
+    if (!from) return undefined;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return undefined;
+    }
+    // Hidden until the chat has scrolled it into place: only then is
+    // where it lands known.
+    bubble.style.opacity = '0';
+    const frame = requestAnimationFrame(() => {
+      bubble.style.opacity = '';
+      const to = bubble.getBoundingClientRect();
+      bubble.animate(
+        [
+          {
+            transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
+            opacity: 0.6,
+          },
+          { transform: 'translate(0, 0)', opacity: 1 },
+        ],
+        { duration: 450, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+      );
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      bubble.style.opacity = '';
+    };
+    // Once, when the bubble first shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const isWorkspaceLook = useChatLook() === 'workspace';
   const { openFile } = useTabs();
   const visibleContextItems = React.useMemo(
@@ -876,9 +865,18 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
     // Full-width row that right-aligns the bubble with symmetric spacing
     <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
       <Container
+        ref={bubbleRef}
         sx={
           isWorkspaceLook
-            ? { borderRadius: '16px', px: 1.75, py: 1, mb: 1.5 }
+            ? {
+                borderRadius: '16px',
+                px: 1.75,
+                py: 1,
+                mb: 1.5,
+                // The usual light grey is that of the main area.
+                bgcolor: (theme) =>
+                  theme.palette.mode === 'dark' ? undefined : 'grey.300',
+              }
             : undefined
         }
       >
@@ -927,7 +925,6 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
     </Box>
   ) : (
     <Container>
-      {isWorkspaceLook && <AssistantMark />}
       {/* Thinking row for assistant */}
       {reasoning?.text?.trim() && (
         <ThinkingRow
@@ -940,15 +937,14 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
       {/* Interleaved Rendering (new style) vs Legacy block rendering */}
       {orderedParts && orderedParts.length > 0 ? (
         <Box sx={{ mt: 0.25 }}>
-          {orderedParts.map((part, idx) => {
-            if (part.type === 'text') {
-              if (!part.text) return null;
+          {segmentsOfAnswer(orderedParts).map((segment) => {
+            if (segment.type === 'text') {
               // Fallback: if content looks like HTML (legacy TipTap), strip tags for display
-              const looksLikeHtml = /<\/?[a-z][\s\S]*>/i.test(part.text);
-              let partDisplayContent = part.text;
+              const looksLikeHtml = /<\/?[a-z][\s\S]*>/i.test(segment.text);
+              let partDisplayContent = segment.text;
               if (looksLikeHtml) {
                 const div = document.createElement('div');
-                div.innerHTML = part.text;
+                div.innerHTML = segment.text;
                 const text = div.textContent || div.innerText || '';
                 partDisplayContent = text
                   .replace(/\u00A0/g, ' ')
@@ -956,8 +952,7 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
               }
               return (
                 <div
-                  // eslint-disable-next-line react/no-array-index-key
-                  key={`persisted-text-${idx}`}
+                  key={`persisted-${segment.key}`}
                   className="markdown-content"
                 >
                   <Markdown
@@ -970,29 +965,25 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
                 </div>
               );
             }
-            // tool-call part
-            const tc = part as ToolCallContentPart;
-            const persistedStatus = persistedToolStatusById.get(tc.toolCallId);
-            const status =
-              persistedStatus ??
-              normalizePersistedToolStatus(
-                tc.status,
-                tc.result,
-                tc.error,
-                isStreaming,
-              );
             return (
-              <ToolCallRow
-                key={tc.toolCallId}
-                toolCall={{
-                  id: tc.toolCallId,
-                  toolName: tc.toolName,
-                  args: tc.args,
-                  result: tc.result,
-                  error: tc.error,
-                  status,
-                  durationMs: tc.durationMs,
-                }}
+              <ChatToolCallGroup
+                key={segment.key}
+                calls={segment.calls.map((call) => ({
+                  id: call.toolCallId,
+                  toolName: call.toolName,
+                  args: call.args,
+                  result: call.result,
+                  error: call.error,
+                  status:
+                    persistedToolStatusById.get(call.toolCallId) ??
+                    normalizePersistedToolStatus(
+                      call.status,
+                      call.result,
+                      call.error,
+                      isStreaming,
+                    ),
+                  durationMs: call.durationMs,
+                }))}
               />
             );
           })}

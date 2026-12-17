@@ -30,6 +30,14 @@ export const aiProviders = sqliteTable(
   }),
 );
 
+// Folders the user makes in the AI workspace to group conversations
+export const chatFolders = sqliteTable('chat_folders', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
 // Chat Conversations Table
 export const chatConversations = sqliteTable(
   'chat_conversations',
@@ -44,6 +52,18 @@ export const chatConversations = sqliteTable(
     providerId: integer('provider_id').references(() => aiProviders.id, {
       onDelete: 'set null',
     }),
+    // The folder it is in; a folder that is deleted keeps its conversations.
+    folderId: integer('folder_id').references(() => chatFolders.id, {
+      onDelete: 'set null',
+    }),
+    // Listed under Recents (when in no folder), also when it has a project.
+    inRecents: integer('in_recents', { mode: 'boolean' })
+      .default(false)
+      .notNull(),
+    // Kept at the top of the list in the AI workspace.
+    isPinned: integer('is_pinned', { mode: 'boolean' })
+      .default(false)
+      .notNull(),
     createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
     updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
   },
@@ -56,6 +76,7 @@ export const chatConversations = sqliteTable(
     notebookIdx: index('chat_conversations_notebook_idx').on(table.notebookId),
     pageIdx: index('chat_conversations_page_idx').on(table.pageId),
     providerIdx: index('chat_conversations_provider_idx').on(table.providerId),
+    folderIdx: index('chat_conversations_folder_idx').on(table.folderId),
     createdAtIdx: index('chat_conversations_created_at_idx').on(
       table.createdAt,
     ),
@@ -356,6 +377,7 @@ export const aiUsageLogsRelations = relations(aiUsageLogs, ({ one }) => ({
 export type AIProvider = typeof aiProviders.$inferSelect;
 export type NewAIProvider = typeof aiProviders.$inferInsert;
 
+export type ChatFolder = typeof chatFolders.$inferSelect;
 export type ChatConversation = typeof chatConversations.$inferSelect;
 export type NewChatConversation = typeof chatConversations.$inferInsert;
 
