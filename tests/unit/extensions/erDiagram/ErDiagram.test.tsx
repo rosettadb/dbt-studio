@@ -5,8 +5,14 @@ import { ErDiagram } from '../../../../src/extensions/er-diagram/renderer/ErDiag
 import {
   buildErGraph,
   type ErColumnInput,
+  type ErGraph,
   type ErTableInput,
 } from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
+import {
+  ER_HEADER_HEIGHT,
+  ER_NODE_WIDTH,
+  ER_ROW_HEIGHT,
+} from '../../../../src/extensions/er-diagram/renderer/ErTableNode';
 import {
   erLayoutKey,
   loadErLayout,
@@ -200,6 +206,136 @@ describe('ErDiagram', () => {
     wrap(<ErDiagram graph={graph} />);
 
     expect(mockFlow.props.deleteKeyCode).toBeNull();
+  });
+
+  describe('layout', () => {
+    type TableBox = {
+      id: string;
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    };
+
+    // Each table's box as drawn, from its place and its number of columns.
+    const tableBoxes = (layoutGraph: ErGraph): TableBox[] => {
+      const columnCount = new Map(
+        layoutGraph.tables.map((t) => [t.id, t.columns.length]),
+      );
+      return mockFlow.props.nodes.map((node: any) => ({
+        id: node.id,
+        left: node.position.x,
+        top: node.position.y,
+        right: node.position.x + ER_NODE_WIDTH,
+        bottom:
+          node.position.y +
+          ER_HEADER_HEIGHT +
+          columnCount.get(node.id)! * ER_ROW_HEIGHT +
+          2,
+      }));
+    };
+    const boxOf = (boxes: TableBox[], name: string) =>
+      boxes.find((box) => box.id === id(name))!;
+
+    // One table that 199 others point at, as in a large real schema.
+    const hubGraph = buildErGraph([
+      table('customers', [col('id', { primaryKey: true }), col('name')]),
+      ...Array.from({ length: 199 }, (_, index) =>
+        table(`orders_${index}`, [
+          col('id', { primaryKey: true }),
+          col('customer_id', fk('customers')),
+          ...Array.from({ length: index % 5 }, (__, extra) =>
+            col(`note_${extra}`),
+          ),
+        ]),
+      ),
+    ]);
+
+    it('fits a large schema around one table into a screen-like shape, not a tall strip', () => {
+      wrap(<ErDiagram graph={hubGraph} />);
+      const boxes = tableBoxes(hubGraph);
+
+      const width =
+        Math.max(...boxes.map((box) => box.right)) -
+        Math.min(...boxes.map((box) => box.left));
+      const height =
+        Math.max(...boxes.map((box) => box.bottom)) -
+        Math.min(...boxes.map((box) => box.top));
+      expect(height).toBeLessThanOrEqual(width * 2);
+    });
+
+    it('never puts one table on top of another', () => {
+      wrap(<ErDiagram graph={hubGraph} />);
+      const boxes = tableBoxes(hubGraph);
+
+      const overlapping = boxes.flatMap((a, index) =>
+        boxes
+          .slice(index + 1)
+          .filter(
+            (b) =>
+              a.left < b.right &&
+              b.left < a.right &&
+              a.top < b.bottom &&
+              b.top < a.bottom,
+          )
+          .map((b) => `${a.id} and ${b.id}`),
+      );
+      expect(overlapping).toEqual([]);
+    });
+
+    it('keeps a small chain of tables in one row, left to right', () => {
+      wrap(<ErDiagram graph={graph} />);
+      const boxes = tableBoxes(graph);
+
+      const customers = boxOf(boxes, 'customers');
+      const orders = boxOf(boxes, 'orders');
+      const payments = boxOf(boxes, 'payments');
+      expect(customers.right).toBeLessThan(orders.left);
+      expect(orders.right).toBeLessThan(payments.left);
+      expect(customers.top).toBeLessThan(orders.bottom);
+      expect(orders.top).toBeLessThan(payments.bottom);
+    });
+
+    it('places many separate groups of tables in rows, not one tall column', () => {
+      // 12 pairs of tables, each pair joined by a line and apart from the rest.
+      const manyGroups = buildErGraph(
+        Array.from({ length: 12 }, (_, index) => [
+          table(`parent_${index}`, [col('id', { primaryKey: true })]),
+          table(`child_${index}`, [
+            col('id', { primaryKey: true }),
+            col('parent_ref', fk(`parent_${index}`)),
+          ]),
+        ]).flat(),
+      );
+      wrap(<ErDiagram graph={manyGroups} />);
+      const boxes = tableBoxes(manyGroups);
+
+      const lefts = new Set(
+        Array.from({ length: 12 }, (_, index) =>
+          Math.round(boxOf(boxes, `parent_${index}`).left),
+        ),
+      );
+      expect(lefts.size).toBeGreaterThan(1);
+      const width =
+        Math.max(...boxes.map((box) => box.right)) -
+        Math.min(...boxes.map((box) => box.left));
+      const height =
+        Math.max(...boxes.map((box) => box.bottom)) -
+        Math.min(...boxes.map((box) => box.top));
+      expect(height).toBeLessThanOrEqual(width * 2);
+    });
+
+    it('puts tables without lines underneath the linked ones', () => {
+      wrap(<ErDiagram graph={graph} />);
+      const boxes = tableBoxes(graph);
+
+      const linkedBottom = Math.max(
+        ...['customers', 'orders', 'payments', 'employees'].map(
+          (name) => boxOf(boxes, name).bottom,
+        ),
+      );
+      expect(boxOf(boxes, 'notes').top).toBeGreaterThan(linkedBottom);
+    });
   });
 
   describe('detail level', () => {
