@@ -104,6 +104,17 @@ describe('what the chat is built from', () => {
     expect(screenOf('wiki_search')).toBeUndefined();
   });
 
+  it('counts a query as run, so its screen gets the dot of new work', () => {
+    const renderers = chatToolCallRenderers.list();
+
+    expect(findToolCallRenderer(renderers, 'studio_sql_query')?.kind).toBe(
+      'run',
+    );
+    expect(findToolCallRenderer(renderers, 'studio_ducklake_query')?.kind).toBe(
+      'run',
+    );
+  });
+
   it('gives a tool to the first renderer registered for it', () => {
     const first = chatToolCallRenderers.add({
       id: 'test.first',

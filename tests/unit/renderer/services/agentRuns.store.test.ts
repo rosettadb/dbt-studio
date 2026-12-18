@@ -332,6 +332,24 @@ describe('the runs of the assistant, kept for the window', () => {
     });
   });
 
+  it('keeps the error of a failed tool as text, so the chat can show it', async () => {
+    const run = deferredRun();
+    const result = startAgentRun(7, { content: 'Go' }, queryClient);
+    chunk(7, { type: 'tool-call', toolCallId: 't1', toolName: 'runDbt' });
+
+    chunk(7, {
+      type: 'tool-error',
+      toolCallId: 't1',
+      error: new Error('table not found'),
+    });
+
+    expect(getAgentRunState(7).contentParts).toMatchObject([
+      { toolCallId: 't1', status: 'error', error: 'table not found' },
+    ]);
+    run.finish();
+    await result;
+  });
+
   it('never leaves a tool call spinning when the stream ends', async () => {
     const run = deferredRun();
     const result = startAgentRun(7, { content: 'Go' }, queryClient);

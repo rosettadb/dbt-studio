@@ -19,7 +19,6 @@ jest.mock('../../../../../src/renderer/controllers', () => ({
   useGetSelectedProject: () => ({ data: { id: 'p1' } }),
 }));
 
-let mockWorking = new Set<string>();
 let mockWithNews = new Set<string>();
 const mockUseAgentWorkPlaces = jest.fn();
 jest.mock(
@@ -27,7 +26,7 @@ jest.mock(
   () => ({
     useAgentWorkPlaces: (shownItemId: string | undefined) => {
       mockUseAgentWorkPlaces(shownItemId);
-      return { working: mockWorking, withNews: mockWithNews };
+      return mockWithNews;
     },
   }),
 );
@@ -46,7 +45,6 @@ beforeEach(() => {
   // The icons of the items load their SVG.
   (global.fetch as jest.Mock).mockResolvedValue({ text: async () => '' });
   mockAppContext.isAiWorkspace = false;
-  mockWorking = new Set();
   mockWithNews = new Set();
 });
 
@@ -96,14 +94,10 @@ describe('the AI Workspace item of the sidebar', () => {
     expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
   });
 
-  it('says where the assistant is working, and where it left new work', () => {
-    mockWorking = new Set(['connections']);
+  it('says where the assistant left new work', () => {
     mockWithNews = new Set(['flows']);
     renderSidebar('/app');
 
-    expect(item('connections')).toHaveAccessibleName(
-      'Database Connections: the assistant is working here',
-    );
     expect(item('flows')).toHaveAccessibleName(
       'Flows: new work from the assistant',
     );

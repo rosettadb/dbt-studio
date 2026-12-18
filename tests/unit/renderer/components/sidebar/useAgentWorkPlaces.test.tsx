@@ -1,9 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { useAgentWorkPlaces } from '../../../../../src/renderer/components/sidebar/useAgentWorkPlaces';
 
-// Where the assistant works, for the icons of the left sidebar: the screen
-// a running tool works in pulses, and one a finished tool changed something
-// in has news until it is shown.
+// The icons of the left sidebar with news from the assistant: when an
+// answer ends, the screens its tools changed or ran something in, and the
+// AI workspace for its own answers, until the screen is shown.
 
 type Part = {
   type: 'tool-call';
@@ -65,123 +65,95 @@ const setRunning = (ids: number[]) => {
   act(() => mockRunningListener?.());
 };
 
-/** The next look while a run goes. */
-const nextLook = () => {
-  act(() => {
-    jest.advanceTimersByTime(500);
-  });
+/** Conversation 1 runs with these tools, then its answer ends. */
+const answer = (parts: Part[], conversationId = 1) => {
+  mockParts = { ...mockParts, [conversationId]: parts };
+  setRunning([conversationId]);
+  setRunning([]);
 };
 
 beforeEach(() => {
-  jest.useFakeTimers();
   mockRunning = [];
   mockParts = {};
   mockScopes = {};
   mockRunningListener = undefined;
 });
 
-afterEach(() => {
-  jest.useRealTimers();
-});
-
 describe('useAgentWorkPlaces', () => {
-  it('has nothing while the assistant does nothing', () => {
+  it('has no news while the assistant does nothing', () => {
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
 
-    expect([...result.current.working]).toEqual([]);
-    expect([...result.current.withNews]).toEqual([]);
+    expect([...result.current]).toEqual([]);
   });
 
-  it('pulses the screen a running tool works in, and stops when it is done', () => {
+  it('gives no news while the answer still goes', () => {
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
 
-    mockParts = { 1: [tool('sql_query', 'a', 'running')] };
-    setRunning([1]);
-    expect([...result.current.working]).toEqual(['sql']);
-
     mockParts = { 1: [tool('sql_query', 'a', 'done')] };
-    nextLook();
-    expect([...result.current.working]).toEqual([]);
+    setRunning([1]);
+
+    expect([...result.current]).toEqual([]);
   });
 
-  it('gives news to the screen something was run in', () => {
+  it('gives news to the screen something was run in, once the answer ends', () => {
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
-    mockParts = { 1: [tool('sql_query', 'a', 'running')] };
-    setRunning([1]);
 
-    mockParts = { 1: [tool('sql_query', 'a', 'done')] };
-    nextLook();
+    answer([tool('sql_query', 'a', 'done')]);
 
-    expect([...result.current.withNews]).toEqual(['sql']);
+    expect([...result.current]).toEqual(['sql']);
+  });
+
+  it('gives news to the screen something was changed in', () => {
+    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
+
+    answer([tool('write_file', 'w', 'done')]);
+
+    expect([...result.current]).toEqual(['project']);
+  });
+
+  it('gives news to every screen the answer worked in', () => {
+    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
+
+    answer([tool('sql_query', 'a', 'done'), tool('write_file', 'w', 'done')]);
+
+    expect([...result.current].sort()).toEqual(['project', 'sql']);
   });
 
   it('gives no news for what was only read', () => {
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
-    mockParts = { 1: [tool('read_file', 'r', 'running')] };
-    setRunning([1]);
-    expect([...result.current.working]).toEqual(['project']);
 
-    mockParts = { 1: [tool('read_file', 'r', 'done')] };
-    setRunning([]);
+    answer([tool('read_file', 'r', 'done')]);
 
-    expect([...result.current.withNews]).toEqual([]);
+    expect([...result.current]).toEqual([]);
   });
 
-  it('sees a tool the run starts later, by looking while it goes', () => {
-    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
-    setRunning([1]);
-    expect([...result.current.working]).toEqual([]);
-
-    mockParts = { 1: [tool('write_file', 'w', 'running')] };
-    nextLook();
-
-    expect([...result.current.working]).toEqual(['project']);
-  });
-
-  it('gives news to the screen a finished change was made in, once', () => {
+  it('gives no news for a change that failed or was cut off', () => {
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
 
-    mockParts = { 1: [tool('write_file', 'w', 'running')] };
-    setRunning([1]);
-    mockParts = { 1: [tool('write_file', 'w', 'done')] };
-    nextLook();
-    expect([...result.current.withNews]).toEqual(['project']);
+    answer([
+      tool('write_file', 'w', 'error'),
+      tool('sql_query', 'a', 'running'),
+    ]);
 
-    const before = result.current.withNews;
-    nextLook();
-    expect(result.current.withNews).toBe(before);
-  });
-
-  it('counts the last change of a run that ended between two looks', () => {
-    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
-    mockParts = { 1: [tool('write_file', 'w', 'running')] };
-    setRunning([1]);
-
-    mockParts = { 1: [tool('write_file', 'w', 'done')] };
-    setRunning([]);
-
-    expect([...result.current.working]).toEqual([]);
-    expect([...result.current.withNews]).toEqual(['project']);
-  });
-
-  it('gives no news for a change that failed', () => {
-    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
-    mockParts = { 1: [tool('write_file', 'w', 'running')] };
-    setRunning([1]);
-
-    mockParts = { 1: [tool('write_file', 'w', 'error')] };
-    setRunning([]);
-
-    expect([...result.current.withNews]).toEqual([]);
+    expect([...result.current]).toEqual([]);
   });
 
   it('ignores tools that have no screen of their own', () => {
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
 
-    mockParts = { 1: [tool('web_search', 's', 'running')] };
-    setRunning([1]);
+    answer([tool('web_search', 's', 'done')]);
 
-    expect([...result.current.working]).toEqual([]);
+    expect([...result.current]).toEqual([]);
+  });
+
+  it('keeps the same news when another answer brings nothing new', () => {
+    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
+    answer([tool('write_file', 'w', 'done')]);
+    const before = result.current;
+
+    answer([tool('write_file', 'x', 'done')], 2);
+
+    expect(result.current).toBe(before);
   });
 
   it('gives no news to the screen that is shown, and clears it once a screen is shown', () => {
@@ -189,44 +161,40 @@ describe('useAgentWorkPlaces', () => {
       ({ shown }: { shown: string | undefined }) => useAgentWorkPlaces(shown),
       { initialProps: { shown: 'project' as string | undefined } },
     );
-    mockParts = { 1: [tool('write_file', 'w', 'running')] };
-    setRunning([1]);
-    mockParts = { 1: [tool('write_file', 'w', 'done')] };
-    setRunning([]);
-    expect([...result.current.withNews]).toEqual([]);
+    answer([tool('write_file', 'w', 'done')]);
+    expect([...result.current]).toEqual([]);
 
     rerender({ shown: 'sql' });
-    mockParts = { 2: [tool('write_file', 'x', 'running')] };
-    setRunning([2]);
-    mockParts = { 2: [tool('write_file', 'x', 'done')] };
-    setRunning([]);
-    expect([...result.current.withNews]).toEqual(['project']);
+    answer([tool('write_file', 'x', 'done')], 2);
+    expect([...result.current]).toEqual(['project']);
 
     rerender({ shown: 'project' });
-    expect([...result.current.withNews]).toEqual([]);
+    expect([...result.current]).toEqual([]);
   });
 
-  it('pulses the AI workspace while one of its conversations runs, with news once it ended', () => {
+  it('gives the AI workspace news once one of its answers ended', () => {
     mockScopes = { 3: 'studio', 4: 'sql' };
     const { result } = renderHook(() => useAgentWorkPlaces(undefined));
 
-    setRunning([4]);
-    expect(result.current.working.has('ai-workspace')).toBe(false);
-
     setRunning([3, 4]);
-    expect(result.current.working.has('ai-workspace')).toBe(true);
+    expect([...result.current]).toEqual([]);
 
-    setRunning([4]);
-    expect(result.current.working.has('ai-workspace')).toBe(false);
-    expect([...result.current.withNews]).toEqual(['ai-workspace']);
-  });
-
-  it('stops looking once nothing runs', () => {
-    renderHook(() => useAgentWorkPlaces(undefined));
-    setRunning([1]);
-    expect(jest.getTimerCount()).toBe(1);
+    setRunning([3]);
+    expect([...result.current]).toEqual([]);
 
     setRunning([]);
-    expect(jest.getTimerCount()).toBe(0);
+    expect([...result.current]).toEqual(['ai-workspace']);
+  });
+
+  it('looks only when an answer starts or ends, never on a timer', () => {
+    jest.useFakeTimers();
+    try {
+      renderHook(() => useAgentWorkPlaces(undefined));
+      setRunning([1]);
+
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
