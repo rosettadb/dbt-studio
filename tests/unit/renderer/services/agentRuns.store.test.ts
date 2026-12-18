@@ -5,6 +5,7 @@ import {
   cancelAgentRun,
   clearAgentConfirms,
   clearAgentRunError,
+  getAgentRunScope,
   getAgentRunState,
   getRunningConversationIds,
   resetAgentRunStore,
@@ -266,6 +267,25 @@ describe('the runs of the assistant, kept for the window', () => {
     unsubscribe();
   });
 
+  it('says where a run was started, also once it ended, until the store is reset', async () => {
+    const run = deferredRun();
+    const result = startAgentRun(
+      12,
+      { content: 'Explain my projects', scope: 'studio' },
+      queryClient,
+    );
+
+    expect(getAgentRunScope(12)).toBe('studio');
+    expect(getAgentRunScope(13)).toBeUndefined();
+
+    run.finish();
+    await result;
+    expect(getAgentRunScope(12)).toBe('studio');
+
+    resetAgentRunStore();
+    expect(getAgentRunScope(12)).toBeUndefined();
+  });
+
   it('follows the stream: text, tool calls with their results, and errors', async () => {
     const run = deferredRun();
     const result = startAgentRun(7, { content: 'Go' }, queryClient);
@@ -310,6 +330,24 @@ describe('the runs of the assistant, kept for the window', () => {
       currentText: '',
       contentParts: [{ toolCallId: 't1' }, { toolCallId: 't2' }],
     });
+  });
+
+  it('keeps the error of a failed tool as text, so the chat can show it', async () => {
+    const run = deferredRun();
+    const result = startAgentRun(7, { content: 'Go' }, queryClient);
+    chunk(7, { type: 'tool-call', toolCallId: 't1', toolName: 'runDbt' });
+
+    chunk(7, {
+      type: 'tool-error',
+      toolCallId: 't1',
+      error: new Error('table not found'),
+    });
+
+    expect(getAgentRunState(7).contentParts).toMatchObject([
+      { toolCallId: 't1', status: 'error', error: 'table not found' },
+    ]);
+    run.finish();
+    await result;
   });
 
   it('never leaves a tool call spinning when the stream ends', async () => {

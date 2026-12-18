@@ -5,11 +5,12 @@ import type {
 import {
   DictateButton,
   ReadAloudButton,
-  VoiceModeButton,
+  VoiceConversationButton,
 } from './VoiceButtons';
 import {
   bindVoice,
   getVoiceState,
+  isVoiceModeOnFor,
   refreshCapabilities,
   setVoiceMode,
 } from './voice';
@@ -28,31 +29,32 @@ const activate = (api: ExtensionRendererApi): void => {
     order: 100,
     Component: DictateButton,
   });
+  api.ai.chat.input.addAction({
+    id: 'voice.conversation',
+    order: 100,
+    placement: 'send',
+    Component: VoiceConversationButton,
+  });
   api.ai.chat.message.addAction({
     id: 'voice.read-aloud',
     order: 100,
     Component: ReadAloudButton,
-  });
-  api.ai.chat.header.addAction({
-    id: 'voice.mode',
-    order: 100,
-    Component: VoiceModeButton,
   });
   api.ai.chat.commands.add({
     id: 'voice.mode',
     name: 'voice',
     description: 'Turn voice mode on or off',
     argumentHint: '[on|off]',
-    run: async ({ args }) => {
+    run: async ({ args, conversationId }) => {
       await refreshCapabilities();
       const wanted = args.trim().toLowerCase();
-      const on = wanted ? wanted !== 'off' : !getVoiceState().voiceMode;
+      const on = wanted ? wanted !== 'off' : !isVoiceModeOnFor(conversationId);
       if (on && !getVoiceState().capabilities?.transcribe) {
         throw new Error(
           'Voice mode needs an AI provider that turns speech into text. Add one (OpenAI) under Settings > AI > Providers.',
         );
       }
-      setVoiceMode(on);
+      setVoiceMode(on, conversationId);
     },
   });
 };

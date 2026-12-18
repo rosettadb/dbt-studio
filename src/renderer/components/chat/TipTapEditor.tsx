@@ -13,8 +13,9 @@ const EditorContainer = styled('div', {
   position: 'relative',
   border: plain ? 'none' : `1px solid ${theme.palette.divider}`,
   borderRadius: theme.shape.borderRadius * 1.25,
-  padding: plain ? theme.spacing(0.75, 1) : theme.spacing(1, 1.25),
-  minHeight: plain ? 56 : 64,
+  // One line of plain text is as tall as the buttons next to it.
+  padding: plain ? '7.5px 8px' : theme.spacing(1, 1.25),
+  minHeight: plain ? 36 : 64,
   maxHeight: '100%',
   overflowY: 'auto',
   backgroundColor: plain ? 'transparent' : theme.palette.background.paper,
@@ -182,7 +183,7 @@ export const TipTapEditor: React.FC<TipTapEditorProps> = ({
           sx={(theme) => ({
             position: 'absolute',
             // match container vertical and horizontal padding
-            top: theme.spacing(plain ? 0.75 : 1),
+            top: plain ? '7.5px' : theme.spacing(1),
             left: theme.spacing(plain ? 1 : 1.25),
             color: 'text.disabled',
             pointerEvents: 'none',

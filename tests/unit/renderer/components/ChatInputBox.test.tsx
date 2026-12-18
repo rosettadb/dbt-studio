@@ -91,9 +91,9 @@ jest.mock('../../../../src/renderer/components/chat/ContextTabs', () => ({
 jest.mock('../../../../src/renderer/components/chat/ImageLightbox', () => ({
   ImageLightbox: () => null,
 }));
-// The Autopilot switch has its own tests (AutopilotToggle.test.tsx).
-jest.mock('../../../../src/renderer/components/chat/AutopilotToggle', () => ({
-  AutopilotToggle: () => null,
+// The mode picker has its own tests (ChatModePicker.test.tsx).
+jest.mock('../../../../src/renderer/components/chat/ChatModePicker', () => ({
+  ChatModePicker: () => null,
 }));
 
 const image: ChatImageAttachment = {
@@ -248,6 +248,29 @@ describe('ChatInputBox actions next to the Send button', () => {
       ),
     );
 
+    unmount();
+    registration.dispose();
+  });
+
+  it('tells the action whether its chat is hidden', () => {
+    const registration = chatInputActions.add({
+      id: 'test.hello',
+      Component: Action,
+    });
+    const { rerender, unmount } = render(
+      <ChatContextProvider value={chat}>
+        <ChatInputBox sessionId={1} scope="sql" isStreaming={false} />
+      </ChatContextProvider>,
+    );
+    expect(received[received.length - 1]).toMatchObject({ isHidden: false });
+
+    rerender(
+      <ChatContextProvider value={chat}>
+        <ChatInputBox sessionId={1} scope="sql" isStreaming={false} isHidden />
+      </ChatContextProvider>,
+    );
+
+    expect(received[received.length - 1]).toMatchObject({ isHidden: true });
     unmount();
     registration.dispose();
   });

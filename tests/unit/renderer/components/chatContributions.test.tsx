@@ -89,6 +89,35 @@ describe('what the chat is built from', () => {
     );
   });
 
+  it('names the screen of the sidebar each of its tools works in', () => {
+    const renderers = chatToolCallRenderers.list();
+    const screenOf = (tool: string) =>
+      findToolCallRenderer(renderers, tool)?.navigationItemId;
+
+    expect(screenOf('readFile')).toBe('project');
+    expect(screenOf('writeFile')).toBe('project');
+    // Creating or selecting a project changes what the Project screen shows
+    expect(screenOf('studio_projects_create')).toBe('project');
+    expect(screenOf('studio_projects_select')).toBe('project');
+    expect(screenOf('studio_sql_query')).toBe('sql');
+    expect(screenOf('studio_sql_schema_extract')).toBe('sql');
+    expect(screenOf('studio_connections_test')).toBe('connections');
+    expect(screenOf('studio_cloud_preview_data')).toBe('cloud-explorer');
+    // A tool that works in no screen
+    expect(screenOf('wiki_search')).toBeUndefined();
+  });
+
+  it('counts a query as run, so its screen gets the dot of new work', () => {
+    const renderers = chatToolCallRenderers.list();
+
+    expect(findToolCallRenderer(renderers, 'studio_sql_query')?.kind).toBe(
+      'run',
+    );
+    expect(findToolCallRenderer(renderers, 'studio_ducklake_query')?.kind).toBe(
+      'run',
+    );
+  });
+
   it('gives a tool to the first renderer registered for it', () => {
     const first = chatToolCallRenderers.add({
       id: 'test.first',

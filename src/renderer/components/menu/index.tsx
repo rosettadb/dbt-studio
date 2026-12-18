@@ -6,7 +6,7 @@ import {
   CircularProgress,
   Button,
 } from '@mui/material';
-import { AutoAwesome, OpenInNew } from '@mui/icons-material';
+import { OpenInNew } from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import { matchPath, useLocation } from 'react-router-dom';
 import {
@@ -44,13 +44,8 @@ type MenuProps = {
 export const Menu: React.FC<MenuProps> = ({ actions }) => {
   const location = useLocation();
   const theme = useTheme();
-  const {
-    isChatOpen,
-    setIsChatOpen,
-    isSidebarOpen,
-    setIsSidebarOpen,
-    setIsAiWorkspace,
-  } = useAppContext();
+  const { isChatOpen, setIsChatOpen, isSidebarOpen, setIsSidebarOpen } =
+    useAppContext();
 
   // Auth hooks
   const { data: apiKey, isLoading: apiKeyLoading } = useApiKey();
@@ -195,18 +190,6 @@ export const Menu: React.FC<MenuProps> = ({ actions }) => {
           </Tooltip>
         )}
         {profile && <CloudLocalEnvironmentSwitch />}
-        {setIsAiWorkspace && (
-          <Tooltip title="AI workspace: the whole window as a chat">
-            <IconButton
-              size="small"
-              aria-label="Open the AI workspace"
-              onClick={() => setIsAiWorkspace(true)}
-              color="primary"
-            >
-              <AutoAwesome sx={{ fontSize: 18 }} />
-            </IconButton>
-          </Tooltip>
-        )}
         {((isProjectSelected && isOnProjectDetails) || isOnAssistantScreen) && (
           <Tooltip title="AI Assistant (beta)">
             <IconButton

@@ -36,7 +36,10 @@ const activate = (api: ExtensionRendererApi): void => {
   api.ai.chat.addScope(analyticsChatScope);
   // How the chat shows the calls of the Analytics page tools.
   analyticsToolCalls.forEach((renderer) =>
-    api.ai.chat.renderers.addToolCall(renderer),
+    api.ai.chat.renderers.addToolCall({
+      ...renderer,
+      navigationItemId: analyticsNavigationItem.id,
+    }),
   );
   // In the full-window chat: the card of a page a call read, wrote or
   // ran, with the page rendered in the side panel.

@@ -16,6 +16,7 @@ export type NavItem =
   | 'cloud-explorer'
   | 'data-lake'
   | 'flows'
+  | 'ai-workspace'
   | 'connections'
   | 'settings';
 
@@ -27,6 +28,7 @@ export const NAV_ITEMS: NavItem[] = [
   'cloud-explorer',
   'data-lake',
   'flows',
+  'ai-workspace',
   'connections',
   'settings',
 ];
@@ -50,6 +52,8 @@ export class NavigationSidebarComponent extends BasePage {
 
   readonly flowsNavItem: Locator;
 
+  readonly aiWorkspaceNavItem: Locator;
+
   readonly connectionsNavItem: Locator;
 
   readonly settingsNavItem: Locator;
@@ -64,6 +68,7 @@ export class NavigationSidebarComponent extends BasePage {
     this.cloudExplorerNavItem = this.getByTestId('nav-item-cloud-explorer');
     this.dataLakeNavItem = this.getByTestId('nav-item-data-lake');
     this.flowsNavItem = this.getByTestId('nav-item-flows');
+    this.aiWorkspaceNavItem = this.getByTestId('nav-item-ai-workspace');
     this.connectionsNavItem = this.getByTestId('nav-item-connections');
     this.settingsNavItem = this.getByTestId('nav-item-settings');
   }
@@ -132,6 +137,13 @@ export class NavigationSidebarComponent extends BasePage {
    */
   async goToFlows(): Promise<void> {
     await this.flowsNavItem.click();
+  }
+
+  /**
+   * Open the AI workspace (the item under Flows)
+   */
+  async goToAiWorkspace(): Promise<void> {
+    await this.aiWorkspaceNavItem.click();
   }
 
   /**

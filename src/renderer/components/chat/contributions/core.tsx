@@ -8,7 +8,7 @@ import SettingsEthernetIcon from '@mui/icons-material/SettingsEthernet';
 import SearchIcon from '@mui/icons-material/Search';
 import StorageIcon from '@mui/icons-material/Storage';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
-import InsightsIcon from '@mui/icons-material/Insights';
+import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
 import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -238,6 +238,7 @@ const toolCallRenderers: ChatToolCallRenderer[] = [
   {
     id: 'studio.sql-query',
     tools: ['studio_ducklake_query', 'studio_sql_query'],
+    kind: 'run',
     summary: (call) => ({
       icon: <ChatToolIcon kind="sql" />,
       label: toolCallLabel(call, {
@@ -686,16 +687,22 @@ const studioChatScope: ChatScope = {
     subtitle: 'Ask for anything in Studio. Results show up here as you go.',
     bullets: [
       {
-        text: 'Explore a connection and run SQL on it',
+        text: 'What’s in my database?',
+        prompt:
+          'Show me the tables in my connection: how many rows each has, what they hold, and how they connect. One summary only.',
         icon: StorageIcon,
       },
       {
-        text: 'Work on the files and models of the project of this conversation',
+        text: 'Explain my projects',
+        prompt:
+          'Give me one table of my projects with their type and connection name, no IDs. Then explain the project you’re working on: what it does, how its parts fit together, and what could be better. Don’t switch projects.',
         icon: AccountTreeIcon,
       },
       {
-        text: 'Build notebooks and Analytics pages',
-        icon: InsightsIcon,
+        text: 'Make a notebook from my data',
+        prompt:
+          'Make a new notebook that explores my data using SQL cells: row counts, a few rows of each table, and one query that joins them. Run every cell.',
+        icon: LibraryBooksIcon,
       },
     ],
   },
@@ -739,4 +746,24 @@ chatScopes.add(studioChatScope);
 chatSidePanels.add(previewSidePanel);
 toolWidgets.forEach((widget) => chatToolWidgets.add(widget));
 headerMenuItems.forEach((item) => chatHeaderMenuItems.add(item));
-toolCallRenderers.forEach((renderer) => chatToolCallRenderers.add(renderer));
+// The items of the left sidebar Studio's own tools work in.
+const NAVIGATION_ITEM_OF_RENDERER: Record<string, string> = {
+  'studio.read-file': 'project',
+  'studio.write-file': 'project',
+  'studio.list-directory': 'project',
+  'studio.path-exists': 'project',
+  'studio.projects-change': 'project',
+  'studio.schema-extract': 'sql',
+  'studio.sql-query': 'sql',
+  'studio.sql-results': 'sql',
+  'studio.connections-list': 'connections',
+  'studio.connection-test': 'connections',
+  'studio.cloud-list-objects': 'cloud-explorer',
+  'studio.cloud-preview-data': 'cloud-explorer',
+};
+toolCallRenderers.forEach((renderer) =>
+  chatToolCallRenderers.add({
+    ...renderer,
+    navigationItemId: NAVIGATION_ITEM_OF_RENDERER[renderer.id],
+  }),
+);

@@ -19,7 +19,26 @@ import { useChatLook } from './chatLook';
 import {
   findToolCallRenderer,
   useChatToolCallRenderers,
+  type ChatToolCallRenderer,
+  type ChatToolCallSummary,
 } from './contributions';
+
+/**
+ * The line of a call: from the renderer registered for the tool, or the
+ * general one.
+ */
+export const toolCallSummaryOf = (
+  renderers: ReadonlyArray<ChatToolCallRenderer>,
+  toolCall: ToolCallState,
+): ChatToolCallSummary =>
+  findToolCallRenderer(renderers, toolCall.toolName)?.summary?.(toolCall) ?? {
+    icon: undefined,
+    label: `Used ${toolCall.toolName}`,
+    suffix: undefined,
+  };
+
+export const isFailedToolCall = (toolCall: ToolCallState): boolean =>
+  toolCall.status === 'error' || isToolResultFailure(toolCall.result);
 
 interface ToolCallRowProps {
   toolCall: ToolCallState;
@@ -35,17 +54,10 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
   const [expanded, setExpanded] = React.useState(isExpanded);
   const [showDetails, setShowDetails] = React.useState(false);
 
-  // The line of the call: from the renderer registered for the tool, or
-  // the general one.
   const renderers = useChatToolCallRenderers();
   const renderer = findToolCallRenderer(renderers, toolCall.toolName);
-  const { icon, label, suffix } = renderer?.summary?.(toolCall) ?? {
-    icon: undefined,
-    label: `Used ${toolCall.toolName}`,
-    suffix: undefined,
-  };
-  const hasError =
-    toolCall.status === 'error' || isToolResultFailure(toolCall.result);
+  const { icon, label, suffix } = toolCallSummaryOf(renderers, toolCall);
+  const hasError = isFailedToolCall(toolCall);
   const resultError = toolCall.error ?? getToolResultError(toolCall.result);
   const safeStringify = (obj: any) => {
     try {

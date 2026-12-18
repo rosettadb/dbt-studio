@@ -2,7 +2,7 @@
  * What the sidebar of the AI workspace does with its conversations, apart
  * from showing them: reading their times, grouping, searching.
  */
-import type { ChatSession } from '../../../types/chat';
+import type { ChatFolder, ChatSession } from '../../../types/chat';
 
 /** How the conversations are grouped in the sidebar. */
 export type WorkspaceGroupBy = 'project' | 'repo' | 'none';
@@ -37,7 +37,26 @@ export interface SessionGroup {
   sessions: ChatSession[];
 }
 
+/** A folder the user made, with what was put in it. */
+export interface FolderGroup {
+  folder: ChatFolder;
+  sessions: ChatSession[];
+}
+
+/** Where a conversation is put: in a folder, in Recents, or (neither) with its project. */
+export interface SessionPlace {
+  folderId: number | null;
+  inRecents: boolean;
+}
+
+/** What moving or pinning changes of a conversation. */
+export type SessionMove = Partial<SessionPlace> & { isPinned: boolean };
+
 export interface GroupedSessions {
+  /** Pinned conversations are in no other list. */
+  pinned: ChatSession[];
+  /** Every folder in the order given, also the empty ones. */
+  folders: FolderGroup[];
   groups: SessionGroup[];
   /** The conversations that belong to no group. */
   ungrouped: ChatSession[];
@@ -145,11 +164,18 @@ export const sortSessions = (
  * True for a conversation nothing was done with since it was started: a
  * new one is not needed while it is there.
  */
-export const isUntouchedSession = (session: ChatSession): boolean =>
-  Boolean(session.createdAt) && session.createdAt === session.updatedAt;
+export const isUntouchedSession = (session: ChatSession): boolean => {
+  // Known from its saved messages: a message does not always change when
+  // it was last used.
+  if (session.hasMessages !== undefined) return !session.hasMessages;
+  return Boolean(session.createdAt) && session.createdAt === session.updatedAt;
+};
 
 /**
- * Splits the conversations into groups. By project: one group per project
+ * Splits the conversations into groups. A pinned one is only among the
+ * pinned ones, whatever else it is in. One that was put in a folder is in
+ * that folder, and one that was put in Recents belongs to no group; the
+ * others are grouped as `groupBy` says. By project: one group per project
  * that has conversations. By repo: one group per `owner/repo`, so projects
  * that are clones of the same repository share one. A conversation without
  * a project, of a project that is gone, or (by repo) of a project without
@@ -160,17 +186,39 @@ export const groupSessions = (
   sessions: ReadonlyArray<ChatSession>,
   projects: ReadonlyArray<WorkspaceProject>,
   groupBy: WorkspaceGroupBy,
+  folders: ReadonlyArray<ChatFolder> = [],
 ): GroupedSessions => {
-  const sorted = sortSessions(sessions);
-  if (groupBy === 'none') return { groups: [], ungrouped: sorted };
-
+  const folderGroups = folders.map(
+    (folder): FolderGroup => ({
+      folder,
+      sessions: [],
+    }),
+  );
+  const foldersById = new Map(
+    folderGroups.map((group) => [group.folder.id, group]),
+  );
   const projectsById = new Map(
     projects.map((project) => [project.id, project]),
   );
   const groupsByKey = new Map<string, SessionGroup>();
   const ungrouped: ChatSession[] = [];
+  const pinned: ChatSession[] = [];
 
-  sorted.forEach((session) => {
+  sortSessions(sessions).forEach((session) => {
+    if (session.isPinned) {
+      pinned.push(session);
+      return;
+    }
+    const folder =
+      session.folderId === null ? undefined : foldersById.get(session.folderId);
+    if (folder) {
+      folder.sessions.push(session);
+      return;
+    }
+    if (groupBy === 'none' || session.inRecents) {
+      ungrouped.push(session);
+      return;
+    }
     const project =
       session.projectId === null || session.projectId === undefined
         ? undefined
@@ -198,5 +246,10 @@ export const groupSessions = (
 
   // A Map keeps the order of first insertion: the group of the most
   // recently used conversation comes first.
-  return { groups: [...groupsByKey.values()], ungrouped };
+  return {
+    pinned,
+    folders: folderGroups,
+    groups: [...groupsByKey.values()],
+    ungrouped,
+  };
 };

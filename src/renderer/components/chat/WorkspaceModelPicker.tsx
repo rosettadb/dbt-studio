@@ -10,9 +10,11 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
+  type PopoverActions,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import CheckIcon from '@mui/icons-material/Check';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import SearchIcon from '@mui/icons-material/Search';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
@@ -78,19 +80,51 @@ interface ProviderModelGroupProps {
   query: string;
   selectedProviderId?: number;
   selectedModel: string;
+  /** The models are shown. While searching they always are. */
+  isOpen: boolean;
+  onToggle: () => void;
   onPick: (provider: AIProvider, model: AIModel | { id: string }) => void;
 }
 
-/** One saved provider with the models it offers. */
+/** The height of a provider row and of a model row, in pixels. */
+const ROW_HEIGHT = 26;
+/** An open provider always has room for this many of its models. */
+const MIN_VISIBLE_MODELS = 5;
+
+/**
+ * One saved provider: a row that shows and hides the models it offers. Its
+ * models are asked for once they are needed. An open provider scrolls its
+ * own models, so the rows of the other providers stay in sight.
+ */
 const ProviderModelGroup: React.FC<ProviderModelGroupProps> = ({
   provider,
   query,
   selectedProviderId,
   selectedModel,
+  isOpen,
+  onToggle,
   onPick,
 }) => {
-  const { data: listed = [], isLoading } = useProviderModels(provider, true);
+  const isSearching = query !== '';
+  const isExpanded = isOpen || isSearching;
+  const { data: listed = [], isLoading } = useProviderModels(
+    provider,
+    isExpanded,
+  );
   const configured = providerModelOf(provider);
+
+  // The model in use is in sight when its provider opens (and once its
+  // models have arrived). Picking another one moves nothing.
+  const listRef = React.useRef<HTMLElement | null>(null);
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    const selected = list?.querySelector<HTMLElement>('.Mui-selected');
+    if (!list || !selected || isSearching) return;
+    list.scrollTop =
+      selected.offsetTop - (list.clientHeight - selected.offsetHeight) / 2;
+    // With many providers the list they are in scrolls too.
+    selected.scrollIntoView({ block: 'nearest' });
+  }, [isOpen, isSearching, isLoading]);
 
   // The model the provider was set up with is always offered, also when
   // the provider lists no models (or cannot be reached right now).
@@ -110,72 +144,141 @@ const ProviderModelGroup: React.FC<ProviderModelGroupProps> = ({
       )
     : models;
 
-  if (query && shown.length === 0) return null;
+  if (isSearching && shown.length === 0 && !isLoading) return null;
 
   return (
-    <Box role="group" aria-label={provider.name}>
+    <Box
+      role="group"
+      aria-label={provider.name}
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        flexShrink: isExpanded && !isSearching ? 1 : 0,
+        minHeight:
+          isExpanded && !isSearching
+            ? ROW_HEIGHT *
+              (1 + Math.min(Math.max(shown.length, 1), MIN_VISIBLE_MODELS))
+            : undefined,
+      }}
+    >
       <Box
+        component="button"
+        type="button"
+        aria-expanded={isExpanded}
+        // What is found is always shown: there is nothing to fold then.
+        disabled={isSearching}
+        onClick={onToggle}
         sx={{
           display: 'flex',
           alignItems: 'center',
           gap: 0.75,
-          px: 1.5,
-          pt: 1,
-          pb: 0.5,
+          mx: 0.75,
+          px: 1,
+          height: ROW_HEIGHT,
+          flexShrink: 0,
+          border: 0,
+          borderRadius: 1.5,
+          font: 'inherit',
+          textAlign: 'left',
+          color: 'text.primary',
+          bgcolor: 'transparent',
+          cursor: isSearching ? 'default' : 'pointer',
+          '&:hover': { bgcolor: isSearching ? 'transparent' : 'action.hover' },
+          '&:focus-visible': {
+            outline: '2px solid',
+            outlineColor: 'primary.main',
+            outlineOffset: -2,
+          },
         }}
       >
         <ProviderIcon type={provider.type} size={14} />
         <Typography
-          variant="caption"
+          variant="body2"
           noWrap
-          sx={{ fontWeight: 600, color: 'text.secondary', minWidth: 0 }}
+          sx={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600 }}
         >
           {provider.name}
         </Typography>
         {isLoading && <CircularProgress size={10} color="inherit" />}
-      </Box>
-      {shown.length === 0 && !isLoading && (
-        <Typography
-          variant="caption"
-          sx={{ display: 'block', px: 1.5, pb: 0.5, color: 'text.disabled' }}
-        >
-          This provider lists no models.
-        </Typography>
-      )}
-      {shown.map((model) => {
-        const isSelected =
-          provider.id === selectedProviderId && model.id === selectedModel;
-        return (
-          <MenuItem
-            key={model.id}
-            selected={isSelected}
-            onClick={() => onPick(provider, model)}
+        {!isSearching && (
+          <ChevronRightIcon
             sx={{
-              mx: 0.75,
-              px: 1,
-              py: 0.5,
-              minHeight: 30,
-              borderRadius: 1.5,
-              gap: 1,
+              fontSize: 16,
+              color: 'text.secondary',
+              transform: isExpanded ? 'rotate(90deg)' : undefined,
             }}
-          >
-            <Typography variant="body2" noWrap sx={{ flex: 1, fontSize: 13 }}>
-              {model.name || model.id}
+          />
+        )}
+      </Box>
+      {isExpanded && (
+        <Box
+          ref={listRef}
+          sx={{ position: 'relative', minHeight: 0, overflowY: 'auto' }}
+        >
+          {shown.length === 0 && !isLoading && (
+            <Typography
+              variant="caption"
+              sx={{
+                display: 'block',
+                pl: 4.25,
+                pr: 1.5,
+                py: 0.5,
+                color: 'text.disabled',
+              }}
+            >
+              This provider lists no models.
             </Typography>
-            {model.id === configured && (
-              <Typography
-                variant="caption"
-                sx={{ color: 'text.disabled', flexShrink: 0 }}
+          )}
+          {shown.map((model) => {
+            const isSelected =
+              provider.id === selectedProviderId && model.id === selectedModel;
+            return (
+              <MenuItem
+                key={model.id}
+                selected={isSelected}
+                onClick={() => onPick(provider, model)}
+                sx={{
+                  mx: 0.75,
+                  // Under the name of the provider, not under its icon.
+                  pl: 3.5,
+                  pr: 1,
+                  py: 0.25,
+                  minHeight: ROW_HEIGHT,
+                  borderRadius: 1.5,
+                  gap: 1,
+                  '&.Mui-selected, &.Mui-selected:hover': {
+                    bgcolor: 'action.selected',
+                  },
+                }}
               >
-                set up
-              </Typography>
-            )}
-            {isSelected && (
-              <CheckIcon sx={{ fontSize: 15, color: 'primary.main' }} />
-            )}
-          </MenuItem>
-        );
-      })}
+                <Typography
+                  variant="body2"
+                  noWrap
+                  title={model.name || model.id}
+                  sx={{
+                    flex: 1,
+                    fontSize: 12.5,
+                    fontWeight: isSelected ? 600 : 400,
+                  }}
+                >
+                  {model.name || model.id}
+                </Typography>
+                {model.id === configured && (
+                  <Typography
+                    variant="caption"
+                    sx={{ color: 'text.disabled', flexShrink: 0 }}
+                  >
+                    set up
+                  </Typography>
+                )}
+                {isSelected && (
+                  <CheckIcon sx={{ fontSize: 15, color: 'primary.main' }} />
+                )}
+              </MenuItem>
+            );
+          })}
+        </Box>
+      )}
     </Box>
   );
 };
@@ -199,7 +302,23 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
   const navigate = useNavigate();
   const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
   const [query, setQuery] = React.useState('');
+  // The provider whose models are shown; one at a time.
+  const [openProviderId, setOpenProviderId] = React.useState<number>();
   const open = Boolean(anchor);
+  const popoverActions = React.useRef<PopoverActions>(null);
+  const [paper, setPaper] = React.useState<HTMLElement | null>(null);
+
+  // The picker stands above its button: when it grows or shrinks (a provider
+  // is opened or closed) it is put in place again, or it would grow down
+  // and out of the window.
+  React.useEffect(() => {
+    if (!paper) return undefined;
+    const observer = new ResizeObserver(() =>
+      popoverActions.current?.updatePosition(),
+    );
+    observer.observe(paper);
+    return () => observer.disconnect();
+  }, [paper]);
   const { data: providers = [] } = useGetAIProviders();
   const { provider, model, effort, isDefault, setChoice } =
     useSessionModel(sessionId);
@@ -210,6 +329,12 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
   const efforts =
     currentModels.find((candidate) => candidate.id === model)?.efforts ?? [];
 
+  // It opens on the models of the provider in use.
+  const openPicker = (target: HTMLElement) => {
+    setAnchor(target);
+    setOpenProviderId(provider?.id);
+  };
+
   const close = () => {
     setAnchor(null);
     setQuery('');
@@ -217,6 +342,8 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
 
   const pick = (picked: AIProvider, pickedModel: { id: string }) => {
     if (picked.id == null) return;
+    // Picked from a search: its provider is the open one afterwards.
+    setOpenProviderId(picked.id);
     const levels = (pickedModel as AIModel).efforts ?? [];
     setChoice({
       providerId: picked.id,
@@ -259,13 +386,13 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
           aria-disabled={unusable}
           tabIndex={unusable ? -1 : 0}
           onClick={(event) => {
-            if (!unusable) setAnchor(event.currentTarget);
+            if (!unusable) openPicker(event.currentTarget);
           }}
           onKeyDown={(event) => {
             if (unusable) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
-              setAnchor(event.currentTarget);
+              openPicker(event.currentTarget);
             }
           }}
           sx={{
@@ -273,12 +400,10 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
             alignItems: 'center',
             gap: 0.75,
             height: 28,
-            pl: 1.25,
-            pr: 0.75,
+            pl: 1,
+            pr: 0.5,
             minWidth: 0,
             borderRadius: 999,
-            border: '1px solid',
-            borderColor: 'divider',
             opacity: disabled ? 0.6 : 1,
             cursor: unusable ? 'default' : 'pointer',
             userSelect: 'none',
@@ -312,17 +437,19 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
       </Tooltip>
 
       <Popover
+        action={popoverActions}
         open={open}
         anchorEl={anchor}
         onClose={close}
-        anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
-        transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         slotProps={{
           paper: {
+            ref: setPaper,
             'aria-label': 'Model of this conversation',
             sx: {
               mt: -1,
-              width: 340,
+              width: 280,
               maxWidth: '90vw',
               borderRadius: 3,
               border: 1,
@@ -330,7 +457,7 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
               boxShadow: 8,
               display: 'flex',
               flexDirection: 'column',
-              maxHeight: 'min(520px, 80vh)',
+              maxHeight: 'min(360px, 80vh)',
             },
           } as any,
         }}
@@ -341,7 +468,8 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
             alignItems: 'center',
             gap: 0.75,
             px: 1.5,
-            py: 1,
+            py: 0.5,
+            flexShrink: 0,
             borderBottom: 1,
             borderColor: 'divider',
           }}
@@ -354,11 +482,21 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search models"
             inputProps={{ 'aria-label': 'Search models' }}
-            sx={{ fontSize: 13 }}
+            // The theme makes every input 48 pixels tall.
+            sx={{ fontSize: 13, height: 24 }}
           />
         </Box>
 
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pb: 0.75 }}>
+        <Box
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            py: 0.5,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
           {providers.length === 0 && (
             <Typography
               variant="body2"
@@ -375,6 +513,12 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
                 query={normalizedQuery}
                 selectedProviderId={provider?.id}
                 selectedModel={model}
+                isOpen={candidate.id === openProviderId}
+                onToggle={() =>
+                  setOpenProviderId((current) =>
+                    current === candidate.id ? undefined : candidate.id,
+                  )
+                }
                 onPick={pick}
               />
             ))}
@@ -437,9 +581,9 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
               setChoice(undefined);
               close();
             }}
-            sx={{ mx: 0.75, px: 1, minHeight: 30, borderRadius: 1.5 }}
+            sx={{ mx: 0.75, px: 1, minHeight: ROW_HEIGHT, borderRadius: 1.5 }}
           >
-            <Typography variant="body2" sx={{ fontSize: 13 }}>
+            <Typography variant="body2" sx={{ fontSize: 12.5 }}>
               {isDefault
                 ? 'Using the active provider'
                 : 'Use the active provider again'}
@@ -450,12 +594,18 @@ export const WorkspaceModelPicker: React.FC<WorkspaceModelPickerProps> = ({
               close();
               navigate(aiSettingsPath('Providers'));
             }}
-            sx={{ mx: 0.75, px: 1, minHeight: 30, borderRadius: 1.5, gap: 1 }}
+            sx={{
+              mx: 0.75,
+              px: 1,
+              minHeight: ROW_HEIGHT,
+              borderRadius: 1.5,
+              gap: 1,
+            }}
           >
             <SettingsOutlinedIcon
               sx={{ fontSize: 15, color: 'text.secondary' }}
             />
-            <Typography variant="body2" sx={{ fontSize: 13 }}>
+            <Typography variant="body2" sx={{ fontSize: 12.5 }}>
               Manage providers
             </Typography>
           </MenuItem>

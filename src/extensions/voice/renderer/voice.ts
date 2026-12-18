@@ -4,21 +4,29 @@ import type {
   ExtensionRendererApi,
 } from '../../../extensionApi/renderer';
 import { speechTextOf } from './speechText';
-import { watchForSilence } from './silence';
+import { watchForSilence, type SilenceVerdict } from './silence';
 
 /**
  * The state of voice in the window: one microphone and one voice, shared by
  * every chat that is open. Everything goes through the public `api.ai`.
  */
-export type VoicePhase = 'idle' | 'recording' | 'transcribing' | 'speaking';
+export type VoicePhase =
+  | 'idle'
+  /** The microphone is being opened; nothing is recorded yet. */
+  | 'opening'
+  | 'recording'
+  | 'transcribing'
+  | 'speaking';
 
 export interface VoiceState {
   /**
-   * Voice mode: what is dictated is sent right away, the answer to it is
-   * read aloud, and the microphone opens again when the answer was read.
-   * Off again with every start of Studio.
+   * Voice mode, a spoken conversation: what is said is sent when the speaker
+   * stops talking, the answer is read aloud, and the microphone opens again
+   * when the answer was read. Off again with every start of Studio.
    */
   voiceMode: boolean;
+  /** The chat voice mode is on for. */
+  voiceModeConversationId?: number;
   phase: VoicePhase;
   /** The message that is being read aloud. */
   speakingMessageId: number | null;
@@ -84,6 +92,8 @@ export const stopSpeaking = (): void => {
 
 // ── Recording ──────────────────────────────────────────────────────────
 
+/** The microphone that is being opened; marked when it is not needed. */
+let opening: { cancelled: boolean } | undefined;
 let recorder: MediaRecorder | undefined;
 let recording: Promise<Blob> | undefined;
 let recordingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -98,25 +108,57 @@ const releaseRecorder = () => {
   recorder = undefined;
 };
 
+/** True while nobody can start a recording. */
+export const isMicrophoneBusy = (phase: VoicePhase): boolean =>
+  phase === 'opening' || phase === 'recording' || phase === 'transcribing';
+
 /**
- * Opens the microphone and records until `finishRecording`. With
- * `onStoppedTalking` the microphone is listened to as well: it is called
- * once, when the speaker has stopped talking (or said nothing at all), and
+ * Opens the microphone and records until `finishRecording`. Resolves true
+ * once it records, false when it does not: the microphone was busy, or
+ * `cancelRecording` came before it was open. With `onStoppedTalking` the
+ * microphone is listened to as well: it is called once, when the speaker
+ * has stopped talking (`silence`) or said nothing at all (`no-speech`), and
  * whoever started the recording ends it then.
  */
 export const startRecording = async (
-  onStoppedTalking?: () => void,
-): Promise<void> => {
-  if (state.phase === 'recording' || state.phase === 'transcribing') return;
+  onStoppedTalking?: (verdict: Exclude<SilenceVerdict, 'listening'>) => void,
+): Promise<boolean> => {
+  if (isMicrophoneBusy(state.phase)) return false;
   // The user talks now: whatever is being read aloud stops.
   stopSpeaking();
-  if (!(await speechApi().requestMicrophone())) {
-    throw new Error(
-      'Studio is not allowed to use the microphone. Allow it in the system settings and try again.',
-    );
+  const request = { cancelled: false };
+  opening = request;
+  update({ phase: 'opening' });
+  let stream: MediaStream;
+  try {
+    if (!(await speechApi().requestMicrophone())) {
+      throw new Error(
+        'Studio is not allowed to use the microphone. Allow it in the system settings and try again.',
+      );
+    }
+    if (request.cancelled) return false;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    if (!request.cancelled) {
+      opening = undefined;
+      update({ phase: 'idle' });
+    }
+    throw error;
   }
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const active = new MediaRecorder(stream);
+  if (request.cancelled) {
+    stream.getTracks().forEach((track) => track.stop());
+    return false;
+  }
+  opening = undefined;
+  let active: MediaRecorder;
+  try {
+    active = new MediaRecorder(stream);
+  } catch (error) {
+    // The microphone is let go again, and another try can start.
+    stream.getTracks().forEach((track) => track.stop());
+    update({ phase: 'idle' });
+    throw error;
+  }
   const chunks: Blob[] = [];
   recording = new Promise<Blob>((resolve) => {
     active.ondataavailable = (event) => {
@@ -126,21 +168,37 @@ export const startRecording = async (
       resolve(new Blob(chunks, { type: active.mimeType || 'audio/webm' }));
   });
   recorder = active;
-  active.start();
+  try {
+    active.start();
+  } catch (error) {
+    releaseRecorder();
+    recording = undefined;
+    update({ phase: 'idle' });
+    throw error;
+  }
   // A forgotten microphone closes by itself; what was said is kept until
   // the user ends the recording.
   recordingTimer = setTimeout(() => {
-    if (active.state === 'recording') active.stop();
+    if (active.state !== 'recording') return;
+    if (onStoppedTalking) {
+      onStoppedTalking('silence');
+      return;
+    }
+    // Held too long: the microphone closes now (stopping the recorder does
+    // not close it), and what was said waits to be sent on the release.
+    active.stop();
+    active.stream.getTracks().forEach((track) => track.stop());
   }, MAX_RECORDING_MS);
   if (onStoppedTalking) {
-    stopSilenceWatch = watchForSilence(stream, () => {
+    stopSilenceWatch = watchForSilence(stream, (verdict) => {
       // Only for the recording it was started for, while it still runs.
       if (recorder === active && active.state === 'recording') {
-        onStoppedTalking();
+        onStoppedTalking(verdict);
       }
     });
   }
   update({ phase: 'recording' });
+  return true;
 };
 
 /** Ends the recording and returns its words. Empty when nothing was said. */
@@ -163,12 +221,16 @@ export const finishRecording = async (): Promise<string> => {
   }
 };
 
-/** Drops a recording without transcribing it. */
+/** Drops a recording, or one about to start, without transcribing it. */
 export const cancelRecording = (): void => {
+  if (opening) opening.cancelled = true;
+  opening = undefined;
   if (recorder?.state === 'recording') recorder.stop();
   releaseRecorder();
   recording = undefined;
-  if (state.phase === 'recording') update({ phase: 'idle' });
+  if (state.phase === 'opening' || state.phase === 'recording') {
+    update({ phase: 'idle' });
+  }
 };
 
 // ── Reading aloud ──────────────────────────────────────────────────────
@@ -214,9 +276,7 @@ export const speakMessage = async (
   markdown: string,
 ): Promise<boolean> => {
   stopSpeaking();
-  if (state.phase === 'recording' || state.phase === 'transcribing') {
-    return false;
-  }
+  if (isMicrophoneBusy(state.phase)) return false;
   const text = speechTextOf(markdown);
   if (!text) return true;
   const run = { interrupted: false };
@@ -265,17 +325,54 @@ let awaited:
   | undefined;
 let candidates: Array<{ messageId: number; content: string }> = [];
 let pickTimer: ReturnType<typeof setTimeout> | undefined;
+/** Counts the voice sessions: each time voice mode goes on or off. */
+let voiceSession = 0;
 
-export const setVoiceMode = (on: boolean): void => {
-  if (!on) {
-    awaited = undefined;
-    stopSpeaking();
+/**
+ * The voice session going on now. What a session started (a recording, an
+ * error of it) is acted on only while it is still the one going on.
+ */
+export const currentVoiceSession = (): number => voiceSession;
+
+const dropAwaitedAnswer = () => {
+  if (pickTimer) clearTimeout(pickTimer);
+  pickTimer = undefined;
+  candidates = [];
+  awaited = undefined;
+};
+
+/** True while voice mode is on for this chat. */
+export const isVoiceModeOnFor = (conversationId: number | undefined): boolean =>
+  state.voiceMode && state.voiceModeConversationId === conversationId;
+
+/**
+ * Switches voice mode on for a chat, or off. The button of that chat opens
+ * the microphone; switching it off closes the microphone and stops reading.
+ */
+export const setVoiceMode = (on: boolean, conversationId?: number): void => {
+  if (on ? isVoiceModeOnFor(conversationId) : !state.voiceMode) return;
+  // Off for a chat: only when voice mode is on for that chat.
+  if (
+    !on &&
+    conversationId !== undefined &&
+    state.voiceModeConversationId !== conversationId
+  ) {
+    return;
   }
-  update({ voiceMode: on });
+  voiceSession += 1;
+  // An answer of the session before is not read aloud any more.
+  dropAwaitedAnswer();
+  const wasOn = state.voiceMode;
+  update({
+    voiceMode: on,
+    voiceModeConversationId: on ? conversationId : undefined,
+  });
+  stopSpeaking();
+  if (wasOn) cancelRecording();
 };
 
 /**
- * A dictated message was sent: its answer is the one to read aloud.
+ * A message was sent in voice mode: its answer is the one to read aloud.
  * `onAnswerRead` is called when that answer was read to its end with voice
  * mode still on (the microphone opens again then, so a conversation needs
  * no clicks); not when the reading was stopped.
@@ -346,10 +443,7 @@ export const bindVoice = (api: ExtensionRendererApi): (() => void) => {
   return () => {
     cancelRecording();
     stopSpeaking();
-    if (pickTimer) clearTimeout(pickTimer);
-    pickTimer = undefined;
-    candidates = [];
-    awaited = undefined;
+    dropAwaitedAnswer();
     newestSeen.clear();
     speech = undefined;
     state = INITIAL;

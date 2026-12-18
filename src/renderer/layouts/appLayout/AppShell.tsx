@@ -3,12 +3,18 @@ import { Box, CssBaseline } from '@mui/material';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar, StatusBar, Menu } from '../../components';
 import { ChatWindow } from '../../components/chat/ChatWindow';
+import { workspaceMainColor } from '../../components/chat/chatLook';
 import { PluginsPage } from '../../components/aiWorkspace/PluginsPage';
 import {
   WorkspaceSidebar,
   type WorkspaceView,
 } from '../../components/aiWorkspace/WorkspaceSidebar';
+import { WorkspaceBrand } from '../../components/aiWorkspace/WorkspaceBrand';
+import { WorkspaceControls } from '../../components/aiWorkspace/WorkspaceControls';
 import { WorkspaceTopBar } from '../../components/aiWorkspace/WorkspaceTopBar';
+import { StyledToolbar } from '../../components/menu/styles';
+import { AI_WORKSPACE_PATH } from '../../components/sidebar/elements';
+import { ResizablePane } from '../../components/resizablePane';
 import { useAiWorkspace } from '../../components/aiWorkspace/useAiWorkspace';
 import { useAppContext } from '../../hooks';
 import { STUDIO_CHAT_SCOPE } from '../../../types/agentEvents';
@@ -16,9 +22,12 @@ import { Content, Main, Root, ContentColumn } from './styles';
 import { AppLayoutContext, AppLayoutSlots } from './context';
 
 const SETTINGS_PATH = '/app/settings';
-/** The settings page the workspace opens: the AI settings. */
-const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/ai-providers`;
+/** The settings page the workspace opens when the IDE is not on one. */
+const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/general`;
 const SIDEBAR_OPEN_KEY = 'aiWorkspace:sidebarOpen';
+
+/** The path of a route, without its query. */
+const pathOf = (route: string) => route.split('?')[0];
 
 const isSettingsPath = (pathname: string) =>
   pathname === SETTINGS_PATH || pathname.startsWith(`${SETTINGS_PATH}/`);
@@ -35,18 +44,23 @@ export const AppShell: React.FC = () => {
   const [slots, setSlots] = React.useState<AppLayoutSlots>({});
   const { isAiWorkspace = false, setIsAiWorkspace } = useAppContext();
 
-  const ctxValue = React.useMemo(() => ({ setSlots }), []);
+  // Set further down, once what it needs is there.
+  const openAiWorkspaceRef = React.useRef<() => void>(() => undefined);
+  const ctxValue = React.useMemo(
+    () => ({ setSlots, openAiWorkspace: () => openAiWorkspaceRef.current() }),
+    [],
+  );
   const location = useLocation();
   const navigate = useNavigate();
   // Home has no top bar, so its page area also gets the top bar's 37px
   // (36px bar + 1px border) that Main's height normally leaves out.
   const isOnHome = location.pathname === '/app';
 
-  // The conversations of the AI workspace; nothing is loaded while the IDE
-  // is shown.
-  const workspace = useAiWorkspace(isAiWorkspace);
   // What the main area of the workspace shows.
   const [view, setViewState] = React.useState<WorkspaceView>('chat');
+  // The conversations of the AI workspace; nothing is loaded while the IDE
+  // is shown.
+  const workspace = useAiWorkspace(isAiWorkspace, view === 'chat');
   const viewRef = React.useRef<WorkspaceView>(view);
   const setView = React.useCallback((next: WorkspaceView) => {
     viewRef.current = next;
@@ -70,8 +84,13 @@ export const AppShell: React.FC = () => {
   React.useEffect(() => {
     if (view === 'settings') setIsWorkspaceSidebarOpen(true);
   }, [view]);
-  // Where the chat puts the controls of its header: in the top bar.
+  // Where the chat puts the controls of its header, and its side panel: that
+  // stands next to the main area, as tall as the sidebar.
   const [headerSlot, setHeaderSlot] = React.useState<HTMLElement | null>(null);
+  const [sidePanelSlot, setSidePanelSlot] = React.useState<HTMLElement | null>(
+    null,
+  );
+  const [isSidePanelOpen, setIsSidePanelOpen] = React.useState(false);
 
   const route = `${location.pathname}${location.search}`;
   const shownRouteRef = React.useRef(route);
@@ -82,6 +101,15 @@ export const AppShell: React.FC = () => {
   const ownRouteRef = React.useRef<string | null>(null);
   const isAiWorkspaceRef = React.useRef(isAiWorkspace);
   isAiWorkspaceRef.current = isAiWorkspace;
+  // The screen that was shown before the sidebar item of the workspace was
+  // clicked: leaving the workspace in place (something in the chat opens
+  // the screen that is already there) goes back to it, as the workspace's
+  // own route has no screen.
+  const routeBeforeWorkspaceRef = React.useRef<string | null>(null);
+  // The route while the workspace was last shown: leaving it by going to a
+  // screen (an item of the sidebar) is told apart from leaving it in place.
+  const workspaceRouteRef = React.useRef(route);
+  if (isAiWorkspace) workspaceRouteRef.current = route;
 
   // Going to a screen (a link in the chat, a command, a widget that opens
   // something) leaves the AI workspace: the screen is what was asked for.
@@ -96,6 +124,27 @@ export const AppShell: React.FC = () => {
       return;
     }
     ownRouteRef.current = null;
+    // The workspace's own route (a link, the command palette) opens it.
+    if (pathOf(route) === AI_WORKSPACE_PATH) {
+      if (!isAiWorkspaceRef.current) {
+        routeBeforeWorkspaceRef.current = previousRoute;
+        setIsAiWorkspace?.(true);
+        return;
+      }
+      // Open already, on its settings or plugins: back to the conversation,
+      // and the IDE back where it was before the settings (or before this
+      // route, which has no screen).
+      const back =
+        returnRouteRef.current ??
+        (pathOf(previousRoute) === AI_WORKSPACE_PATH ? null : previousRoute);
+      returnRouteRef.current = null;
+      setView('chat');
+      if (back && back !== route) {
+        ownRouteRef.current = back;
+        navigate(back, { replace: true });
+      }
+      return;
+    }
     if (!isAiWorkspaceRef.current) return;
     if (isSettingsPath(location.pathname)) {
       if (viewRef.current !== 'settings') {
@@ -106,11 +155,20 @@ export const AppShell: React.FC = () => {
     }
     returnRouteRef.current = null;
     setIsAiWorkspace?.(false);
-  }, [route, location.pathname, setIsAiWorkspace, setView]);
+  }, [route, location.pathname, setIsAiWorkspace, setView, navigate]);
 
-  // Leaving the workspace, however that was asked for (its bar, the
-  // command palette): the IDE is where it was before the workspace opened
-  // the settings, and the workspace starts on the conversation next time.
+  // Opened on the workspace's own route (a reload keeps it): the workspace
+  // shows, as that route has no screen.
+  React.useEffect(() => {
+    if (pathOf(shownRouteRef.current) !== AI_WORKSPACE_PATH) return;
+    if (!isAiWorkspaceRef.current) setIsAiWorkspace?.(true);
+    // Once, when the window opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Leaving the workspace, however that was asked for: the IDE is where it
+  // was before the workspace opened the settings, and the workspace starts
+  // on the conversation next time.
   const wasAiWorkspaceRef = React.useRef(isAiWorkspace);
   React.useEffect(() => {
     if (wasAiWorkspaceRef.current === isAiWorkspace) return;
@@ -120,18 +178,25 @@ export const AppShell: React.FC = () => {
     returnRouteRef.current = null;
     const wasOnSettings = viewRef.current === 'settings';
     setView('chat');
-    if (wasOnSettings && back && back !== shownRouteRef.current) {
-      ownRouteRef.current = back;
-      navigate(back);
+    const here = shownRouteRef.current;
+    // Left by going to a screen: that screen is shown.
+    if (here !== workspaceRouteRef.current) return;
+    let target = wasOnSettings ? back : null;
+    // The workspace's own route has no screen: the one before it is shown.
+    if (pathOf(target ?? here) === AI_WORKSPACE_PATH) {
+      target = routeBeforeWorkspaceRef.current ?? '/app';
+    }
+    if (target && target !== here) {
+      ownRouteRef.current = target;
+      navigate(target);
     }
   }, [isAiWorkspace, navigate, setView]);
 
   const openSettings = () => {
     returnRouteRef.current = route;
     setView('settings');
-    // From the workspace the settings open on their AI page.
-    if (location.pathname !== FIRST_SETTINGS_ROUTE)
-      navigate(FIRST_SETTINGS_ROUTE);
+    // On a settings page already (the IDE was left there): that page.
+    if (!isSettingsPath(location.pathname)) navigate(FIRST_SETTINGS_ROUTE);
   };
 
   const closeSettings = () => {
@@ -144,53 +209,117 @@ export const AppShell: React.FC = () => {
     }
   };
 
+  // The sidebar item of the workspace: opens it over the screen that is
+  // shown, or goes back to its conversation from its settings or plugins.
+  const openAiWorkspace = () => {
+    if (!isAiWorkspace) {
+      setIsAiWorkspace?.(true);
+      return;
+    }
+    if (viewRef.current === 'settings') closeSettings();
+    else setView('chat');
+  };
+  openAiWorkspaceRef.current = openAiWorkspace;
+
   const isSettingsShown = isAiWorkspace && view === 'settings';
   // In the AI workspace the screens stay mounted and are only hidden: what
   // is open in them (unsaved editors, results) is still there on the way
   // back, and the assistant's tools keep reaching the open documents.
   const screensDisplay = isAiWorkspace && !isSettingsShown ? 'none' : undefined;
 
+  let title = workspace.selectedSession?.title;
+  if (view === 'plugins') title = 'Plugins';
+  else if (view === 'settings') title = 'Settings';
+
+  // The side panel belongs to the conversation, not to the other pages.
+  const isSidePanelShown = isSidePanelOpen && view === 'chat';
+  // In one place at a time: above the side panel, or in the top bar.
+  // Where the open conversation was started: in a section, or with its
+  // project. Its start screen says so, and can undo it.
+  const openSession = workspace.selectedSession;
+  const openSessionSection = workspace.folders.find(
+    (folder) => folder.id === openSession?.folderId,
+  );
+  const openSessionProject =
+    openSession && !openSession.inRecents
+      ? workspace.projects.find(
+          (project) => project.id === openSession.projectId,
+        )
+      : undefined;
+  let newChatPlace: { name: string; kind: 'section' | 'project' } | undefined;
+  if (openSessionSection) {
+    newChatPlace = { name: openSessionSection.name, kind: 'section' };
+  } else if (openSessionProject) {
+    newChatPlace = { name: openSessionProject.name, kind: 'project' };
+  }
+
+  const workspaceControls = (
+    <WorkspaceControls
+      onHeaderSlot={setHeaderSlot}
+      isChatShown={view === 'chat'}
+    />
+  );
+
   return (
     <AppLayoutContext.Provider value={ctxValue}>
       <Root>
         <CssBaseline />
-        {isAiWorkspace && (
-          <WorkspaceTopBar
-            isSidebarOpen={isWorkspaceSidebarOpen}
-            onToggleSidebar={toggleWorkspaceSidebar}
-            onHeaderSlot={setHeaderSlot}
-            isChatShown={view === 'chat'}
-            onOpenIde={() => setIsAiWorkspace?.(false)}
-          />
-        )}
         <Box sx={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-          <Box sx={{ display: isAiWorkspace ? 'none' : 'contents' }}>
-            <Sidebar
-              content={slots.sidebarContent}
-              panelHeaderLeft={slots.panelHeaderLeft}
-              panelTitle={slots.panelTitle}
-            />
-          </Box>
+          {/* Also next to the AI workspace, so the screens are a click away. */}
+          <Sidebar
+            content={slots.sidebarContent}
+            isPanelHidden={isAiWorkspace}
+            onOpenAiWorkspace={openAiWorkspace}
+            panelHeaderLeft={slots.panelHeaderLeft}
+            panelTitle={slots.panelTitle}
+          />
           {isAiWorkspace && isWorkspaceSidebarOpen && (
-            <WorkspaceSidebar
-              workspace={workspace}
-              view={view}
-              onShowChat={() => {
-                if (viewRef.current === 'settings') closeSettings();
-                else setView('chat');
-              }}
-              onOpenPlugins={() => setView('plugins')}
-              onOpenSettings={openSettings}
-              onCloseSettings={closeSettings}
-              onCollapse={toggleWorkspaceSidebar}
-              settingsContent={slots.sidebarContent}
-            />
+            <ResizablePane
+              storageKey="aiWorkspace:sidebarWidth"
+              edge="right"
+              defaultWidth={268}
+              // Narrower, the name and its button do not fit.
+              minWidth={240}
+              maxWidth="420px"
+            >
+              {/* As tall as the bar of the main area next to it. */}
+              <StyledToolbar variant="dense" sx={{ gap: 1 }}>
+                <WorkspaceBrand
+                  isSidebarOpen
+                  onToggleSidebar={toggleWorkspaceSidebar}
+                />
+              </StyledToolbar>
+              <WorkspaceSidebar
+                workspace={workspace}
+                view={view}
+                onShowChat={() => {
+                  if (viewRef.current === 'settings') closeSettings();
+                  else setView('chat');
+                }}
+                onOpenPlugins={() => setView('plugins')}
+                onOpenSettings={openSettings}
+                onCloseSettings={closeSettings}
+                settingsContent={slots.sidebarContent}
+              />
+            </ResizablePane>
           )}
           <ContentColumn
-            // The workspace's bar is above this row, not inside the column.
-            // 48px of the workspace bar and the status bar under the window.
-            style={isAiWorkspace ? { height: 'calc(100vh - 73px)' } : undefined}
+            // The main area of the AI workspace lies behind its sides, so it
+            // is darker than they are. What is in it has no colour of its own.
+            sx={isAiWorkspace ? { bgcolor: workspaceMainColor } : undefined}
           >
+            {isAiWorkspace && (
+              <WorkspaceTopBar
+                isSidebarOpen={isWorkspaceSidebarOpen}
+                onToggleSidebar={toggleWorkspaceSidebar}
+                title={title}
+                projectName={
+                  view === 'chat' ? workspace.project?.name : undefined
+                }
+              >
+                {!isSidePanelShown && workspaceControls}
+              </WorkspaceTopBar>
+            )}
             <Box sx={{ display: isAiWorkspace ? 'none' : 'contents' }}>
               <Menu actions={slots.topMenuActions} />
             </Box>
@@ -219,6 +348,13 @@ export const AppShell: React.FC = () => {
                   projectPath={workspace.project?.path ?? null}
                   sessionId={workspace.selectedSession?.id}
                   headerPortal={headerSlot}
+                  sidePanelPortal={sidePanelSlot}
+                  onSidePanelOpenChange={setIsSidePanelOpen}
+                  newChatPlace={newChatPlace}
+                  onLeaveNewChatPlace={() => {
+                    if (openSession) workspace.makePlainSession(openSession.id);
+                  }}
+                  isHidden={view !== 'chat'}
                   variant="workspace"
                 />
               </Box>
@@ -233,6 +369,32 @@ export const AppShell: React.FC = () => {
               </Box>
             )}
           </ContentColumn>
+          {isAiWorkspace && isSidePanelOpen && (
+            // Stays mounted under the settings and the plugins, as the chat.
+            <Box sx={{ display: isSidePanelShown ? 'contents' : 'none' }}>
+              <ResizablePane
+                storageKey="aiWorkspace:sidePanelWidth"
+                edge="left"
+                defaultWidth={window.innerWidth >= 1200 ? 420 : 320}
+                minWidth={280}
+                // Half of the window, so the conversation always has room.
+                maxWidth="50vw"
+              >
+                <StyledToolbar variant="dense">
+                  {isSidePanelShown && workspaceControls}
+                </StyledToolbar>
+                <Box
+                  ref={setSidePanelSlot}
+                  sx={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                />
+              </ResizablePane>
+            </Box>
+          )}
         </Box>
         <StatusBar />
       </Root>

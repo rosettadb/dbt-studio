@@ -40,7 +40,10 @@ const activate = (api: ExtensionRendererApi): void => {
   api.ai.chat.addScope(notebooksChatScope);
   // How the chat shows the calls of the notebook tools.
   notebookToolCalls.forEach((renderer) =>
-    api.ai.chat.renderers.addToolCall(renderer),
+    api.ai.chat.renderers.addToolCall({
+      ...renderer,
+      navigationItemId: notebooksNavigationItem.id,
+    }),
   );
   // In the full-window chat a cell is a card under its call: its source,
   // "Run cell", its output, and the way to it in the Notebooks screen.

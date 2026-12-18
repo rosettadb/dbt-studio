@@ -158,6 +158,8 @@ const App: React.FC = () => {
             element={<DataLake />}
           />
           <Route path="flows" element={<Flows />} />
+          {/* The AI workspace covers the screens: the route has none. */}
+          <Route path="ai-workspace" element={null} />
           <Route path="loading" element={<Loading />} />
           {extensionScreens.flatMap((screen) => [
             ...screen.paths.map((path) => (

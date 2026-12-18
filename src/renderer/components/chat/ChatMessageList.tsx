@@ -4,9 +4,11 @@ import {
   Typography,
   Stack,
   Divider,
-  CircularProgress,
   Button,
+  Fade,
+  IconButton,
 } from '@mui/material';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ChatIcon from '@mui/icons-material/Chat';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import TipsAndUpdatesIcon from '@mui/icons-material/TipsAndUpdates';
@@ -14,18 +16,15 @@ import ExploreIcon from '@mui/icons-material/Explore';
 import { useGetChatMessagesWithContext } from '../../controllers/chat.controller';
 import { useGetAISettings } from '../../controllers/aiSettings.controller';
 import { MessageRenderer } from './MessageRenderer';
-import { ToolCallRow } from './ToolCallRow';
+import { ChatToolCallGroup, segmentsOfAnswer } from './ChatToolCallGroup';
 import { TerminalConfirmBanner } from './TerminalConfirmBanner';
 import { AgentErrorAlert } from './AgentErrorAlert';
 import { RunElapsed } from './RunDuration';
-import { useChatLook } from './chatLook';
+import { WorkingLogo } from './WorkingLogo';
+import { useChatLook, WORKSPACE_COLUMN_WIDTH } from './chatLook';
 import { subscribeToContextCompacted } from '../../services/agentEvents.service';
 import { useChatScope, type ChatEmptyState } from './contributions';
-import { WorkspaceEmptyState } from './WorkspaceEmptyState';
-import type {
-  AgentStreamState,
-  ToolCallContentPart,
-} from '../../hooks/useAgentStream';
+import type { AgentStreamState } from '../../hooks/useAgentStream';
 
 interface TokenUsage {
   promptTokens: number;
@@ -50,9 +49,6 @@ interface ChatMessageListProps {
   };
 }
 
-/** The width of the conversation column in the AI workspace. */
-const WORKSPACE_MESSAGE_COLUMN = 1040;
-
 /** The empty chat of the project screen, and of a scope without its own. */
 const DEFAULT_EMPTY_STATE: ChatEmptyState = {
   title: 'dbt Agent Ready',
@@ -73,6 +69,13 @@ const DEFAULT_EMPTY_STATE: ChatEmptyState = {
     },
   ],
 };
+
+/** How close to the end still counts as being at the bottom. */
+const FOLLOW_DISTANCE_PX = 48;
+
+/** How long after the user's own scroll input a move up counts as theirs. */
+const USER_SCROLL_WINDOW_MS = 1000;
+const SCROLL_UP_KEYS = ['ArrowUp', 'PageUp', 'Home'];
 
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   sessionId,
@@ -139,11 +142,80 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     return firstActiveMessageIndex === -1 ? 0 : firstActiveMessageIndex;
   }, [compactionInfo, hasPersistedCompaction, messages]);
 
+  // The chat follows new words only while the user is at the bottom: once
+  // they scroll up to read, it stays put and the jump button shows.
+  const [isFollowing, setIsFollowing] = React.useState(true);
+  const isFollowingRef = React.useRef(true);
+  const lastScrollTopRef = React.useRef(0);
+  // Only the user stops the following. The browser also moves the chat up
+  // a little, to keep what is in view in place when something above it
+  // folds up, and that must not count.
+  const userScrolledAtRef = React.useRef(0);
+  const isDraggingScrollbarRef = React.useRef(false);
+  const setFollowing = React.useCallback((next: boolean) => {
+    isFollowingRef.current = next;
+    setIsFollowing(next);
+  }, []);
+
+  // A new conversation starts at its end.
+  React.useEffect(() => {
+    lastScrollTopRef.current = 0;
+    setFollowing(true);
+  }, [sessionId, setFollowing]);
+
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const isUserScroll =
+      isDraggingScrollbarRef.current ||
+      Date.now() - userScrolledAtRef.current < USER_SCROLL_WINDOW_MS;
+    if (distanceFromBottom <= FOLLOW_DISTANCE_PX) {
+      setFollowing(true);
+    } else if (isUserScroll && el.scrollTop < lastScrollTopRef.current) {
+      setFollowing(false);
+    }
+    lastScrollTopRef.current = el.scrollTop;
+  };
+
+  const markUserScroll = () => {
+    userScrolledAtRef.current = Date.now();
+  };
+
+  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    if (event.deltaY < 0) markUserScroll();
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (SCROLL_UP_KEYS.includes(event.key)) markUserScroll();
+  };
+
+  // A finger moving over the messages scrolls them; whether up or down is
+  // told by the scroll itself.
+  const handleTouchMove = () => markUserScroll();
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    // On the scrollbar: the list itself, not a message in it.
+    if (event.target !== event.currentTarget) return;
+    isDraggingScrollbarRef.current = true;
+    window.addEventListener(
+      'pointerup',
+      () => {
+        isDraggingScrollbarRef.current = false;
+      },
+      { once: true },
+    );
+  };
+
+  const jumpToBottom = () => {
+    setFollowing(true);
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
+
   // Helper to scroll to bottom
   type ScrollBehaviorType = 'auto' | 'smooth';
   const scrollToBottom = React.useCallback(
     (behavior: ScrollBehaviorType = 'smooth') => {
-      if (!autoScroll) return;
+      if (!autoScroll || !isFollowingRef.current) return;
       if (bottomRef.current) {
         bottomRef.current.scrollIntoView({ behavior, block: 'end' });
       } else if (containerRef.current) {
@@ -181,7 +253,10 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     Boolean(projectMemoryPrompt),
   ]);
 
-  // Keep scrolled to bottom on container resize (layout changes)
+  // Keep scrolled to bottom when the chat area changes size, and when the
+  // conversation grows without new words: a tool card that fills in, a
+  // result that shows.
+  const [contentEl, setContentEl] = React.useState<HTMLDivElement | null>(null);
   React.useEffect(() => {
     const el = containerRef.current;
     if (!el) return undefined;
@@ -190,10 +265,11 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       scrollToBottom('auto');
     });
     ro.observe(el);
+    if (contentEl) ro.observe(contentEl);
     return () => {
       ro.disconnect();
     };
-  }, [scrollToBottom]);
+  }, [scrollToBottom, contentEl]);
 
   // What an empty chat says comes from whoever owns the scope.
   const emptyState = useChatScope(scope)?.emptyState ?? DEFAULT_EMPTY_STATE;
@@ -207,7 +283,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           p: 2,
-          backgroundColor: 'background.paper',
+          backgroundColor: isWorkspaceLook ? 'transparent' : 'background.paper',
         }}
       >
         <Stack alignItems="center" spacing={1.25}>
@@ -232,6 +308,11 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   return (
     <Box
       ref={containerRef}
+      onScroll={handleScroll}
+      onWheel={handleWheel}
+      onTouchMove={handleTouchMove}
+      onKeyDown={handleKeyDown}
+      onPointerDown={handlePointerDown}
       sx={{
         flex: 1,
         minHeight: 0,
@@ -240,30 +321,20 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
         py: 0.5,
         pb: 0.5,
         overflowY: 'auto',
-        gap: 1,
-        backgroundColor: 'background.paper',
-        // In the AI workspace the list scrolls over the whole pane (its
-        // scrollbar at the pane's edge) and the conversation keeps a
-        // readable column in the middle of it.
         ...(isWorkspaceLook
           ? {
-              '& > *': {
-                width: '100%',
-                maxWidth: WORKSPACE_MESSAGE_COLUMN,
-                alignSelf: 'center',
-                boxSizing: 'border-box',
-              },
-              scrollbarWidth: 'thin',
-              '&::-webkit-scrollbar': { width: 10 },
-              '&::-webkit-scrollbar-track': { background: 'transparent' },
-              '&::-webkit-scrollbar-thumb': {
-                backgroundColor: 'action.disabled',
-                borderRadius: 999,
-                border: '3px solid transparent',
-                backgroundClip: 'content-box',
-              },
+              // It goes on behind the input, so the scrollbar reaches the
+              // bottom of the window. The end of the chat is above the input.
+              pb: 'calc(var(--chat-input-height, 0px) + 4px)',
+              // Scrolled to the end, the last line stays this far above it.
+              scrollPaddingBottom: 'calc(var(--chat-input-height, 0px) + 24px)',
+              // As much room on the left as the scrollbar takes on the
+              // right, so the messages stay in line with the input.
+              scrollbarGutter: 'stable both-edges',
             }
           : null),
+        gap: 1,
+        backgroundColor: isWorkspaceLook ? 'transparent' : 'background.paper',
       }}
     >
       {isLoading && (
@@ -275,194 +346,108 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       messages.length === 0 &&
       !isAgentRunning &&
       !projectMemoryPrompt ? (
-        <>
-          {isWorkspaceLook && <WorkspaceEmptyState emptyState={emptyState} />}
-          {!isWorkspaceLook && (
-            <Box
+        <Box
+          sx={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            px: 3,
+            textAlign: 'center',
+          }}
+        >
+          <Stack
+            spacing={isWorkspaceLook ? 1.5 : 1}
+            sx={{ maxWidth: isWorkspaceLook ? 520 : 420, alignItems: 'center' }}
+          >
+            <Typography
+              variant="body2"
               sx={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                px: 3,
-                textAlign: 'center',
+                fontWeight: 600,
+                color: 'text.primary',
+                ...(isWorkspaceLook ? { fontSize: 22 } : null),
               }}
             >
-              <Stack
-                spacing={isWorkspaceLook ? 1.5 : 1}
-                sx={{
-                  maxWidth: isWorkspaceLook ? 520 : 420,
-                  alignItems: 'center',
-                }}
-              >
-                <Typography
-                  variant="body2"
+              {emptyState.title}
+            </Typography>
+            <Typography
+              variant="caption"
+              sx={{
+                color: 'text.secondary',
+                lineHeight: 1.5,
+                ...(isWorkspaceLook ? { fontSize: 13.5 } : null),
+              }}
+            >
+              {emptyState.subtitle}
+            </Typography>
+            <Stack
+              spacing={0.75}
+              sx={{
+                alignItems: 'flex-start',
+                ...(isWorkspaceLook
+                  ? { '& .MuiTypography-caption': { fontSize: 13 } }
+                  : null),
+              }}
+            >
+              {emptyState.bullets.map((item) => (
+                <Box
+                  key={item.text}
                   sx={{
-                    fontWeight: 600,
-                    color: 'text.primary',
-                    ...(isWorkspaceLook ? { fontSize: 22 } : null),
-                  }}
-                >
-                  {emptyState.title}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 1,
                     color: 'text.secondary',
-                    lineHeight: 1.5,
-                    ...(isWorkspaceLook ? { fontSize: 13.5 } : null),
+                    textAlign: 'left',
                   }}
                 >
-                  {emptyState.subtitle}
-                </Typography>
-                <Stack
-                  spacing={0.75}
-                  sx={{
-                    alignItems: 'flex-start',
-                    ...(isWorkspaceLook
-                      ? { '& .MuiTypography-caption': { fontSize: 13 } }
-                      : null),
-                  }}
-                >
-                  {emptyState.bullets.map((item) => (
-                    <Box
-                      key={item.text}
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 1,
-                        color: 'text.secondary',
-                        textAlign: 'left',
-                      }}
-                    >
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          color: 'primary.main',
-                          opacity: 0.8,
-                        }}
-                      >
-                        <item.icon sx={{ fontSize: '0.9rem' }} />
-                      </Box>
-                      <Typography variant="caption" sx={{ lineHeight: 1.45 }}>
-                        {item.text}
-                      </Typography>
-                    </Box>
-                  ))}
-                </Stack>
-              </Stack>
-            </Box>
-          )}
-        </>
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      color: 'primary.main',
+                      opacity: 0.8,
+                    }}
+                  >
+                    <item.icon sx={{ fontSize: '0.9rem' }} />
+                  </Box>
+                  <Typography variant="caption" sx={{ lineHeight: 1.45 }}>
+                    {item.text}
+                  </Typography>
+                </Box>
+              ))}
+            </Stack>
+          </Stack>
+        </Box>
       ) : (
         <Stack
+          ref={setContentEl}
           spacing={0.25}
           sx={{
             minWidth: 0,
-            overflowX: 'hidden',
-            // In the AI workspace the list keeps its full height, so the
-            // pane around it scrolls (scrollbar at the pane's edge) and not
-            // this column: `overflowX: hidden` would let it scroll itself.
-            ...(isWorkspaceLook ? { flexShrink: 0 } : null),
+            // Never scrolls itself: the whole chat area does, which the
+            // jump button and the following listen to.
+            overflowX: 'clip',
+            flexShrink: 0,
             px: 1.5,
             pb: '50px',
             // Larger type in the AI workspace. The markdown parts set
             // their size inline, hence the `!important`.
             ...(isWorkspaceLook
               ? {
+                  width: '100%',
+                  maxWidth: WORKSPACE_COLUMN_WIDTH,
+                  alignSelf: 'center',
+                  boxSizing: 'border-box',
                   pt: 1.5,
-                  // New messages ease in.
-                  '@keyframes chatMessageIn': {
-                    from: { opacity: 0, transform: 'translateY(4px)' },
-                    to: { opacity: 1, transform: 'none' },
-                  },
-                  '& > *': { animation: 'chatMessageIn 0.28s ease-out' },
                   '& .markdown-content': {
                     '& p, & li, & ul, & ol': {
                       fontSize: '14px !important',
-                      lineHeight: '1.65 !important',
+                      lineHeight: '1.6 !important',
                     },
-                    // A little air between paragraphs and lists.
-                    '& p:not(:last-child)': { marginBottom: '10px !important' },
-                    '& ul, & ol': {
-                      margin: '8px 0 !important',
-                      paddingLeft: '22px !important',
-                      listStylePosition: 'outside !important',
-                    },
-                    '& li': { margin: '4px 0 !important', paddingLeft: '2px' },
-                    '& li::marker': { color: 'text.disabled' },
-                    // Headings: a touch larger, with room above them.
-                    '& h1, & h2, & h3, & h4, & h5, & h6': {
-                      fontWeight: '650 !important',
-                      letterSpacing: '-0.01em',
-                      margin: '18px 0 6px !important',
-                      lineHeight: 1.35,
-                    },
-                    '& > :first-child, & > :first-child > :first-child': {
-                      marginTop: '0 !important',
-                    },
-                    '& h1': { fontSize: '1.3rem !important' },
-                    '& h2': { fontSize: '1.15rem !important' },
-                    '& h3': { fontSize: '1.02rem !important' },
-                    '& h4, & h5, & h6': { fontSize: '0.92rem !important' },
-                    // Inline code: a soft grey pill, not red text.
-                    '& code.inline-code': {
-                      fontFamily:
-                        'ui-monospace, SFMono-Regular, Menlo, monospace !important',
-                      fontSize: '12.5px !important',
-                      fontWeight: '500 !important',
-                      color: (theme: any) =>
-                        `${theme.palette.text.primary} !important`,
-                      padding: '1px 6px !important',
-                      borderRadius: '6px !important',
-                      border: '1px solid',
-                      borderColor: (theme: any) =>
-                        theme.palette.mode === 'dark'
-                          ? 'rgba(255, 255, 255, 0.08)'
-                          : 'rgba(16, 24, 40, 0.08)',
-                    },
-                    '& a': {
-                      color: 'primary.main',
-                      textUnderlineOffset: '3px',
-                      textDecorationThickness: '1px',
-                    },
-                    '& blockquote': {
-                      margin: '10px 0',
-                      padding: '2px 0 2px 14px',
-                      borderLeft: '3px solid',
-                      borderColor: 'divider',
-                      color: 'text.secondary',
-                    },
-                    '& hr': {
-                      border: 0,
-                      height: '1px',
-                      margin: '18px 0',
-                      bgcolor: 'divider',
-                    },
-                    // Tables: a soft rounded frame, quiet header row.
-                    '& table': {
-                      borderCollapse: 'separate',
-                      borderSpacing: 0,
-                      margin: '10px 0',
-                      fontSize: '13px',
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: '10px',
-                      overflow: 'hidden',
-                    },
-                    '& th': {
-                      fontWeight: 600,
-                      textAlign: 'left',
-                      color: 'text.secondary',
-                      bgcolor: 'action.hover',
-                    },
-                    '& th, & td': {
-                      padding: '7px 12px',
-                      borderBottom: '1px solid',
-                      borderColor: 'divider',
-                    },
-                    '& tr:last-child td': { borderBottom: 0 },
+                    '& h1': { fontSize: '1.25rem !important' },
+                    '& h2': { fontSize: '1.1rem !important' },
+                    '& h3': { fontSize: '1rem !important' },
+                    '& h4, & h5, & h6': { fontSize: '0.9rem !important' },
                   },
                 }
               : null),
@@ -618,38 +603,37 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 lastMsg?.toolCalls?.length > 0;
               if (alreadyPersisted) return null;
 
+              const segments = segmentsOfAnswer(streamState!.contentParts);
               return (
                 <Box sx={{ mt: 0.25 }}>
-                  {streamState!.contentParts.map((part, idx) => {
-                    if (part.type === 'text') {
-                      // Only render non-empty text parts
-                      if (!part.text) return null;
+                  {segments.map((segment, index) => {
+                    if (segment.type === 'text') {
                       const assistantRole = 'assistant' as const;
                       return (
                         <MessageRenderer
-                          // eslint-disable-next-line react/no-array-index-key
-                          key={`live-text-${idx}`}
+                          key={`live-${segment.key}`}
                           messageId={-1}
                           role={assistantRole}
-                          content={part.text}
+                          content={segment.text}
                           isStreaming={!!isAgentRunning}
                         />
                       );
                     }
-                    // tool-call part
-                    const tc = part as ToolCallContentPart;
                     return (
-                      <ToolCallRow
-                        key={tc.toolCallId}
-                        toolCall={{
-                          id: tc.toolCallId,
-                          toolName: tc.toolName,
-                          args: tc.args,
-                          result: tc.result,
-                          error: tc.error,
-                          status: tc.status,
-                          durationMs: tc.durationMs,
-                        }}
+                      <ChatToolCallGroup
+                        key={segment.key}
+                        isActive={
+                          !!isAgentRunning && index === segments.length - 1
+                        }
+                        calls={segment.calls.map((call) => ({
+                          id: call.toolCallId,
+                          toolName: call.toolName,
+                          args: call.args,
+                          result: call.result,
+                          error: call.error,
+                          status: call.status,
+                          durationMs: call.durationMs,
+                        }))}
                       />
                     );
                   })}
@@ -689,11 +673,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 color: 'text.disabled',
               }}
             >
-              <CircularProgress
-                size={10}
-                color="inherit"
-                sx={{ opacity: 0.6 }}
-              />
+              <WorkingLogo isPaused={Boolean(streamState?.pendingConfirm)} />
               <Typography
                 variant="caption"
                 sx={{
@@ -752,6 +732,78 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
           <div ref={bottomRef} />
         </Stack>
       )}
+      {/* Stays at the bottom of the view, above the input in the workspace. */}
+      <Box
+        sx={{
+          position: 'sticky',
+          // Measured from above the list's bottom padding, which in the
+          // workspace is already the input's height.
+          bottom: 12,
+          alignSelf: 'center',
+          width: 0,
+          height: 0,
+          // Takes back the gap above it, so it adds no room to scroll.
+          mt: -1,
+          zIndex: 3,
+        }}
+      >
+        <Fade in={!isFollowing}>
+          <IconButton
+            aria-label="Jump to the latest message"
+            onClick={jumpToBottom}
+            sx={{
+              position: 'absolute',
+              bottom: 0,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: 32,
+              height: 32,
+              border: '1px solid',
+              borderColor: 'divider',
+              bgcolor: 'background.paper',
+              color: 'text.primary',
+              boxShadow: 2,
+              '&:hover': {
+                bgcolor: 'background.paper',
+                borderColor: 'text.secondary',
+              },
+            }}
+          >
+            <ArrowDownwardIcon sx={{ fontSize: 18 }} />
+            {isAgentRunning && !isFollowing && (
+              // Turns while the assistant is still writing below, inside a
+              // frame that cuts off its turning corners: they would make
+              // the chat taller and shorter, its scrollbar come and go.
+              <Box
+                component="span"
+                aria-hidden
+                sx={{
+                  position: 'absolute',
+                  inset: -3,
+                  borderRadius: '50%',
+                  overflow: 'hidden',
+                  pointerEvents: 'none',
+                }}
+              >
+                <Box
+                  component="span"
+                  sx={{
+                    position: 'absolute',
+                    inset: 0,
+                    borderRadius: '50%',
+                    border: '2px solid transparent',
+                    borderTopColor: 'text.secondary',
+                    '@keyframes jumpToBottomSpin': {
+                      to: { transform: 'rotate(360deg)' },
+                    },
+                    animation: 'jumpToBottomSpin 1s linear infinite',
+                  }}
+                />
+              </Box>
+            )}
+          </IconButton>
+        </Fade>
+      </Box>
     </Box>
   );
 };

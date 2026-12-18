@@ -112,8 +112,17 @@ export const FilesChangedBlock: React.FC<FilesChangedBlockProps> = ({
       </Box>
 
       <Collapse in={expanded}>
+        {/* A long list scrolls by itself: Keep and Discard above it stay in
+            view, also over the input of the AI workspace. */}
         <Box
-          sx={{ p: 0.5, display: 'flex', flexDirection: 'column', gap: 0.25 }}
+          sx={{
+            p: 0.5,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0.25,
+            maxHeight: 160,
+            overflowY: 'auto',
+          }}
         >
           {files.map((file) => (
             <Box

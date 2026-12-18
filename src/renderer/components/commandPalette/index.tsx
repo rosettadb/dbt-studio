@@ -11,7 +11,6 @@ import {
 } from '@mui/material';
 import {
   ArrowForward,
-  AutoAwesome,
   Code,
   ChevronRight,
   ExpandMore,
@@ -19,7 +18,7 @@ import {
   InsertDriveFileOutlined,
   Search as SearchIcon,
 } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
   useGetProjectFiles,
@@ -28,9 +27,10 @@ import {
   useSelectProject,
 } from '../../controllers';
 import { useTabs } from '../../context/TabsProvider';
+import { useAppLayoutContext } from '../../layouts/appLayout/context';
 import { path as nodePath } from '../../lib/path';
 import { projectsServices } from '../../services';
-import { useNavigationItems } from '../sidebar/elements';
+import { AI_WORKSPACE_ITEM_ID, useNavigationItems } from '../sidebar/elements';
 import { LetterAvatar } from '../letterAvatar';
 import { HighlightedLine, toRelativePath } from '../searchInFiles';
 import { FileNode, FileSearchResult, Project } from '../../../types/backend';
@@ -137,6 +137,7 @@ const getFolderInsideProject = (
 export const CommandPalette: React.FC = () => {
   const theme = useTheme();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { openFile, openFileAt, revealFolderInTree } = useTabs();
   const {
     isSidebarOpen,
@@ -146,6 +147,26 @@ export const CommandPalette: React.FC = () => {
     isAiWorkspace,
     setIsAiWorkspace,
   } = useAppContext();
+  const openAiWorkspace = useAppLayoutContext()?.openAiWorkspace;
+  // Going to a screen; the AI workspace opens over the screen that is shown,
+  // which stays as it is (its route would take that screen away). Outside
+  // the window of the screens, its route opens it.
+  const goTo = React.useCallback(
+    (element: { id: string; path: string }) => {
+      if (element.id === AI_WORKSPACE_ITEM_ID && openAiWorkspace) {
+        openAiWorkspace();
+        return;
+      }
+      // The screen behind the workspace: its route does not change, so the
+      // window of the screens does not see it and the workspace is left
+      // here (another route leaves it there, the settings stay in it).
+      if (isAiWorkspace && element.path === pathname) {
+        setIsAiWorkspace?.(false);
+      }
+      navigate(element.path);
+    },
+    [openAiWorkspace, isAiWorkspace, setIsAiWorkspace, pathname, navigate],
+  );
   const registeredCommands = React.useSyncExternalStore(
     subscribeCommands,
     getCommands,
@@ -334,7 +355,7 @@ export const CommandPalette: React.FC = () => {
             label: `Go to ${element.label}`,
             description: element.description,
             icon: <ArrowForward sx={{ fontSize: 16 }} />,
-            run: () => navigate(element.path),
+            run: () => goTo(element),
           })),
         {
           id: 'command-sidebar',
@@ -348,19 +369,6 @@ export const CommandPalette: React.FC = () => {
           icon: <Code sx={{ fontSize: 16 }} />,
           run: () => setIsChatOpen?.(!isChatOpen),
         },
-        ...(setIsAiWorkspace
-          ? [
-              {
-                id: 'command-ai-workspace',
-                label: isAiWorkspace ? 'Open IDE' : 'Open the AI workspace',
-                description: isAiWorkspace
-                  ? 'Leave the AI workspace'
-                  : undefined,
-                icon: <AutoAwesome sx={{ fontSize: 16 }} />,
-                run: () => setIsAiWorkspace(!isAiWorkspace),
-              },
-            ]
-          : []),
       ];
       const matches = commands.filter((item) =>
         `${item.label} ${item.description ?? ''}`
@@ -386,7 +394,7 @@ export const CommandPalette: React.FC = () => {
         label: element.label,
         description: element.description,
         icon: <ArrowForward sx={{ fontSize: 16 }} />,
-        run: () => navigate(element.path),
+        run: () => goTo(element),
       }));
 
     const projectItems: PaletteItem[] = projects
@@ -530,11 +538,10 @@ export const CommandPalette: React.FC = () => {
     setIsSidebarOpen,
     isChatOpen,
     setIsChatOpen,
-    isAiWorkspace,
-    setIsAiWorkspace,
     lowerQuery,
     selectedProject?.id,
     navigationElements,
+    goTo,
     projects,
     projectEntries,
     projectPath,

@@ -190,6 +190,71 @@ test.describe('Sidebar Navigation', () => {
     ).toBeVisible();
   });
 
+  test('should place AI Workspace right under Flows', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+
+    const [flowsBox, aiWorkspaceBox] = await Promise.all([
+      nav.flowsNavItem.boundingBox(),
+      nav.aiWorkspaceNavItem.boundingBox(),
+    ]);
+    expect(aiWorkspaceBox!.y).toBeGreaterThan(flowsBox!.y);
+    // The next item down: nothing between Flows and AI Workspace.
+    expect(aiWorkspaceBox!.y - flowsBox!.y).toBeLessThan(
+      flowsBox!.height * 1.5,
+    );
+  });
+
+  test('should open the AI workspace next to the sidebar and leave it from there', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+    const workspace = mainWindow.getByRole('main', { name: 'AI workspace' });
+    const sqlScreenMarker = mainWindow.locator(
+      '[data-testid="sql-connection-select"]',
+    );
+
+    await nav.goToSqlEditor();
+    await expect(sqlScreenMarker).toBeVisible();
+
+    await nav.goToAiWorkspace();
+    await expect(workspace).toBeVisible();
+    // The sidebar stays, with the workspace as its active item.
+    await nav.expectToBeVisible();
+    await nav.expectActiveItem('ai-workspace');
+    await nav.expectNotActiveItem('sql');
+    await expect(sqlScreenMarker).toBeHidden();
+    // The way back is the sidebar: no Open IDE button.
+    await expect(
+      mainWindow.getByRole('button', { name: 'Open IDE' }),
+    ).toHaveCount(0);
+
+    // Another item leaves the workspace for its screen.
+    await nav.goToSqlEditor();
+    await expect(workspace).toBeHidden();
+    await expect(sqlScreenMarker).toBeVisible();
+    await nav.expectActiveItem('sql');
+    await nav.expectNotActiveItem('ai-workspace');
+  });
+
+  test('should not offer the AI workspace in the top bar', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+
+    await nav.goToSqlEditor();
+    await expect(
+      mainWindow.locator('[data-testid="sql-connection-select"]'),
+    ).toBeVisible();
+    await expect(
+      mainWindow.getByRole('button', { name: 'Open the AI workspace' }),
+    ).toHaveCount(0);
+  });
+
   test('should keep the SQL editor state when navigating away and back', async ({
     electronApp,
   }) => {

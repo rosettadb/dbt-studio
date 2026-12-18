@@ -91,8 +91,15 @@ const activate = (api: ExtensionRendererApi): void => {
 
   // How the chat shows the calls of the pipeline tools, and which pipeline
   // file a call wrote (for "Files With Changes" and the open editor tab).
-  api.ai.chat.renderers.addToolCall(pipelineReadToolCalls);
-  api.ai.chat.renderers.addToolCall(pipelineWriteToolCalls);
+  // The pipelines are files of the project: Studio's Project item.
+  api.ai.chat.renderers.addToolCall({
+    ...pipelineReadToolCalls,
+    navigationItemId: 'project',
+  });
+  api.ai.chat.renderers.addToolCall({
+    ...pipelineWriteToolCalls,
+    navigationItemId: 'project',
+  });
   // In the full-window chat: the card of a pipeline a call read or wrote,
   // with its graph in the side panel.
   api.ai.chat.widgets.add(pipelineChatWidget);

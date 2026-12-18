@@ -103,7 +103,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.commands.add(command)` | A command in the command palette |
 | `api.ai.chat.addScope(scope)` | How the assistant of a screen presents itself: header badge, when it cannot be used yet, the text of an empty chat (section 4.9) |
 | `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu |
-| `api.ai.chat.input.addAction(action)` | A button next to Send |
+| `api.ai.chat.input.addAction(action)` | A button next to Send, or in its place |
 | `api.ai.chat.commands.add(command)` | A slash command that does something in the window (section 4.9) |
 | `api.ai.chat.message.addAction(action)` | A button under an assistant message |
 | `api.ai.chat.renderers.addCodeBlock(renderer)` | A component for the fenced code blocks of a language |
@@ -638,10 +638,18 @@ api.ai.chat.input.addAction({                                                   
   when: (chat) => chat.scope === 'sql',
   Component: ({ text, setText, send, disabled }) => <DictateButton disabled={disabled} onText={setText} />,
 });
+api.ai.chat.input.addAction({                                                         // in the place of Send
+  id: 'my.talk',
+  placement: 'send',
+  Component: ({ isEmpty, disabled, sendButton, size }) =>
+    isEmpty && !disabled ? <TalkButton size={size} /> : sendButton,
+});
 api.ai.chat.message.addAction({ id: 'my.read-aloud', Component: ReadAloudButton });   // under a finished assistant message; gets { messageId, content }
 ```
 
-An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it and puts the focus into the input, so what you put there can be typed on or sent with Enter while the focus was on your button), `send(text?)` (sends `text`, or what is typed; a `text` the chat cannot take at that moment is put into the input instead of being lost) and `disabled` (no session, or a run in flight).
+An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it and puts the focus into the input, so what you put there can be typed on or sent with Enter while the focus was on your button), `send(text?)` (sends `text`, or what is typed; a `text` the chat cannot take at that moment is put into the input instead of being lost) `disabled` (no session, or a run in flight) and `isHidden` (the chat is kept but not shown, as the AI workspace's chat is while its settings or plugins are open; close a microphone then).
+
+With `placement: 'send'` the component stands in the place of Send and also gets `isEmpty` (no text, image or file to send), `sendButton` (the button Studio would show: Send, or Stop while the assistant works) and `size` (its width and height in pixels). Return `sendButton` whenever you have nothing of your own to show, always while `disabled` is true, or the user cannot send or stop. The component stays mounted while it returns `sendButton`. When several actions ask for this place, the first one by `order` gets it.
 
 In the AI workspace the actions of the chat header and its three-dots menu are shown in the bar of the workspace, not in a header of the chat; they get the same context and need no change. The chat of the AI workspace looks different from a chat next to a screen (larger and rounded); what a contribution gets and does is the same in both.
 
@@ -696,6 +704,7 @@ api.ai.chat.renderers.addToolCall({
 | `renderArguments(call)` / `renderResult(call)` | What the opened row shows. Return undefined for the general display. One that throws also falls back to it. |
 | `hideRawResult` | Leaves out the raw JSON of the result the opened row offers. Set it when the result holds content the chat should not repeat. |
 | `kind` | `read`, `write` or `run`: the group the call is in for conversations saved before steps were kept in order. Defaults to `read`. |
+| `navigationItemId` | The `id` of the item of the left sidebar of the screen your tools work in (your own item of `api.navigation.addItem`, or Studio's `project`, `sql`, `connections`). When an answer of the assistant ends, its icon blinks and keeps a dot until the user opens it, if one of them with `kind: 'write'` or `'run'` finished. Leave it out for tools that work in no screen. |
 | `fileChange(call, projectPath)` | The project file a finished call wrote: `{ path (absolute), added, removed, discard }`, or null. The chat lists it under "Files With Changes" and the project editor refreshes its tab. `discard` says how Discard takes it back: `{ action: 'delete' }` for a file the call created, `{ action: 'restore', content }` with the text before the call, or `{ action: 'rollback', mutationId }` for a write of Studio's file tools. Without `discard` the file is refreshed but not listed. Return null for a path outside the project. |
 
 `@rosetta/studio-api` has the pieces Studio's own displays are built from: `toolCallLabel`, `ChatToolIcon`, `ChatToolCode` (a code box, highlighted on request), `ChatToolDuration`, `fileReadToolDisplay` and `fileWriteToolDisplay` (the whole display of a tool that reads or writes one file by `filePath`, the way `readFile` and `writeFile` show), `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge`.
@@ -706,7 +715,7 @@ The line of `useTools` (section 6.8) reads "Using Notebooks, SQL Editor": it nam
 
 `src/extensions/pipeline/renderer/pipelineToolCalls.tsx` (own display, results hidden, discard by restore), `src/extensions/dbt/renderer/dbtToolCalls.tsx` (Studio's file displays reused for the dbt model tools) and `src/extensions/notebooks/renderer/notebooksToolCalls.tsx` (a label that depends on what the call worked on) are the examples.
 
-**The full-window chat.** The AI workspace (the button in the top bar, or "Open the AI workspace" in the command palette) turns the whole window into a chat with the scope `studio`. Its sidebar lists the conversations of the workspace (searched by name, grouped by project or repository, renamed and deleted there), starts new ones, and opens the Plugins page (skills, MCP servers, extensions) and the settings, which are shown inside the workspace. Each conversation belongs to a project: the one that was selected when it was started, or one it created or selected since; its bar has "Open IDE" for the way back. The screens stay mounted behind the workspace, so what is open in them is still there on the way back, and going to a screen from the chat (any route but the settings) leaves the workspace. The user can pick a model and, where the model has levels, an effort for each conversation there; a chat next to a screen runs on the active provider as before. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
+**The full-window chat.** The AI workspace (its item in the sidebar, under Flows, or "Go to AI Workspace" in the command palette) turns the whole window into a chat with the scope `studio`. Its sidebar lists the conversations of the workspace (searched by name, grouped by project or repository, renamed and deleted there), starts new ones, and opens the Plugins page (skills, MCP servers, extensions) and the settings, which are shown inside the workspace. A conversation started in a project belongs to that project; one started in Recents or in a section has no project of its own and works on the project selected in Studio, until the assistant creates or selects one for it, so its project can change between messages; the sidebar of the screens stays next to it, so they are a click away, and clicking one of them leaves the workspace. The screens stay mounted behind the workspace, so what is open in them is still there on the way back, and going to a screen from the chat (any route but the settings) leaves the workspace. The user can pick a model and, where the model has levels, an effort for each conversation there; a chat next to a screen runs on the active provider as before. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
 
 **Widgets.** A widget is a component the chat shows right under a finished call of your tools, without the user opening the call:
 
@@ -793,7 +802,7 @@ const audio = await api.ai.speech.synthesize('There are 42 orders.');           
 
 - `capabilities()` is false for both until the user has a provider whose kind has speech (of the ones Studio ships with: OpenAI). Ask again when a chat opens; the providers may have changed.
 - `requestMicrophone()` asks the operating system (macOS shows its dialog the first time) and is false when the user has to allow the microphone in the system settings.
-- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send (`input.addAction`), Read aloud under an answer (`message.addAction`), a voice mode switch in the header (`header.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
+- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send that is held down to talk (`input.addAction`), voice mode in the place of Send while the input is empty (`input.addAction` with `placement: 'send'`), Read aloud under an answer (`message.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
 
 ## 5. Libraries Studio shares with the UI half
 
@@ -1022,7 +1031,7 @@ Shared tool sets an agent can use are in `api.studio` (section 6): connection SQ
 
 **Running SQL.** `studio_sql_query` and `studio_ducklake_query` (from `createStudioSqlTools` / `createStudioDuckLakeTools`) take an optional `connectionId` / `instanceId`. When the SQL Editor has the connection open in the window of the chat, the statement is appended to the editor and runs there, and `studio_sql_get_agent_run_result` reads the outcome. Otherwise the tool runs the statement on the connection itself and returns the first rows. Statements that change data ask the user first in both cases.
 
-**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With Autopilot switched on for the conversation (the switch next to the mode of the chat, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
+**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With the conversation in Autopilot mode (picked next to Ask and Code, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
 
 `src/extensions/sql/main/index.ts` (agent, editor bridge), `src/extensions/analytics/main/index.ts` (agent, page bridge) and `src/extensions/notebooks/main/index.ts` (agent, notebook bridges, the empty-answer text, `onWillDelete`) are the examples.
 
@@ -1344,7 +1353,7 @@ Both are optional. Studio uses the active provider when its kind has the capabil
 
 The chat of the AI workspace has the scope `studio` and Studio's own agent. That agent is given everything: Studio's tools (projects: list, create, select; connections, SQL, DuckLake, cloud storage), the file tools and the project tools of the project of the conversation (its type's profile, `api.ai.projectAgent.addTools`), every toolset registered with `api.ai.tools.add`, and the tools of the connected MCP servers. Nothing has to be registered a second time for it.
 
-The project of a conversation is the one that was selected in Studio when the conversation was started, whatever is selected by the time a message arrives; a conversation without a project (or whose project was deleted) works on the selected one.
+The project of a conversation is the one it was started in, whatever is selected by the time a message arrives. A conversation started in Recents or in a section has no project of its own until the assistant creates or selects one for it; until then, and when its project was deleted, it works on the project selected in Studio, which can change between messages.
 
 To keep that from filling the context, the model is not shown all of them. It always has a small core (the lists of projects and connections, reading files of the project of the conversation, skills, attachments, the memory) and an index of the rest as toolsets, one line each:
 
