@@ -314,7 +314,9 @@ describe('Analytics extension', () => {
     ]);
     // Every tool it names is one it builds, and the other way round.
     expect(
-      Object.keys(await toolset.createTools({ conversationId: 3 })).sort(),
+      Object.keys(
+        await toolset.createTools({ conversationId: 3, studioAgent: true }),
+      ).sort(),
     ).toEqual(toolset.tools.map((info) => info.name).sort());
 
     // What it ran on stored pages for the agent is forgotten on a factory

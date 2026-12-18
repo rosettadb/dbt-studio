@@ -12,6 +12,7 @@ import { analyticsChatScope } from './analyticsChat';
 import { analyticsToolCalls } from './analyticsToolCalls';
 import { analyticsPageChatWidget } from './analyticsChatWidget';
 import { bindAnalyticsPageBridge } from './analyticsEditorBridge.service';
+import { listenToAnalyticsAgentWork } from './agentAnalyticsWork';
 
 /**
  * UI half of the Analytics extension: the Analytics screen with its sidebar
@@ -48,6 +49,10 @@ const activate = (api: ExtensionRendererApi): void => {
   // The agent's way to a page that is open in this window: its tools ask
   // here first, and work on the stored page when it is not open.
   bindAnalyticsPageBridge(api);
+
+  // A page the AI assistant created or worked on is where the sidebar entry
+  // opens next, until the user opened it.
+  listenToAnalyticsAgentWork();
 };
 
 export const analyticsRenderer: ExtensionRendererModule = { activate };

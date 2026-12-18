@@ -51,6 +51,45 @@ describe('ToolCallRow', () => {
     expect(screen.queryByText('Used pathExists')).toBeNull();
   });
 
+  it('shows a call that only switched its tool set on as a grey step, not as done or failed', () => {
+    const { rerender } = render(
+      <ToolCallRow
+        toolCall={{
+          id: 'call-3',
+          toolName: 'pathExists',
+          status: 'done',
+          args: { path: 'models/orders.sql' },
+          result: {
+            ok: false,
+            error:
+              'pathExists was not run: the Project tools were not switched on.',
+            switchedOnToolset: 'Project',
+          },
+        }}
+      />,
+    );
+
+    const line = screen.getByText('Loaded the Project tools');
+    expect(line).toBeTruthy();
+    expect(screen.queryByText(/Failed|Checked path/u)).toBeNull();
+    expect(screen.queryByTestId('CheckCircleOutlineIcon')).toBeNull();
+
+    // The same call once it ran: its own line, with the check
+    rerender(
+      <ToolCallRow
+        toolCall={{
+          id: 'call-3',
+          toolName: 'pathExists',
+          status: 'done',
+          args: { path: 'models/orders.sql' },
+          result: { exists: true },
+        }}
+      />,
+    );
+    expect(screen.getByText('Checked path')).toBeTruthy();
+    expect(screen.getByTestId('CheckCircleOutlineIcon')).toBeTruthy();
+  });
+
   it('takes the line, the details and the raw result from a registered renderer, until it is removed', () => {
     const registration = chatToolCallRenderers.add({
       id: 'acme.lookup',

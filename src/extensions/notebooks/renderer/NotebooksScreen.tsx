@@ -108,6 +108,11 @@ import useSecureStorage from '../../../extensionApi/studio/useSecureStorage';
 import { resolveConnectionCredentials } from '../../../extensionApi/studio/connectionCredentialTransfer';
 import { useNotebookConnectionState } from './hooks/useNotebookConnectionState';
 import type { NotebookOpenRequest } from './notebookCellWidget';
+import {
+  forgetNotebookAgentWork,
+  openRequestFromSearch,
+  useNotebookAgentWork,
+} from './agentNotebookWork';
 import { useNotebookSidebarState } from './hooks/useNotebookSidebarState';
 import { useAppContext } from '../../../extensionApi/studio/hooks';
 
@@ -247,8 +252,12 @@ const Notebooks = () => {
   // Notebooks state - fetch from backend
   const { data: notebooks = [], isLoading: isLoadingNotebooks } =
     useNotebooks(activeConnectionId);
-  const { data: pythonNotebooks = [], isLoading: isLoadingPythonNotebooks } =
-    usePythonNotebooks(activeConnectionId);
+  const {
+    data: pythonNotebooks = [],
+    isLoading: isLoadingPythonNotebooks,
+    isFetching: isFetchingPythonNotebooks,
+    refetch: refetchPythonNotebooks,
+  } = usePythonNotebooks(activeConnectionId);
   const createPythonNotebook = useCreatePythonNotebook();
   const renamePythonNotebook = useRenamePythonNotebook();
   const duplicatePythonNotebook = useDuplicatePythonNotebook();
@@ -474,8 +483,17 @@ const Notebooks = () => {
   // Opened from a chat ("Open in Notebooks") with `state.open`: the notebook
   // on its connection, scrolled to the cell. The connection is switched to
   // first, as picking it in the list does; its notebooks load after that.
-  const openRequest = (location.state as { open?: NotebookOpenRequest } | null)
-    ?.open;
+  // The sidebar entry asks the same with `?connection=…&notebook=…&cell=…`
+  // when the assistant worked on a notebook the user has not opened yet.
+  const openFromAddress = useMemo(
+    () => openRequestFromSearch(location.search),
+    [location.search],
+  );
+  const openRequest =
+    (location.state as { open?: NotebookOpenRequest } | null)?.open ??
+    openFromAddress;
+  // The open request the Python notebook list was read again for, once.
+  const listReloadedFor = useRef<NotebookOpenRequest | null>(null);
   const [revealCell, setRevealCell] = useState<{
     notebookId: string;
     cellId: string;
@@ -511,13 +529,22 @@ const Notebooks = () => {
     }
 
     if (isLoadingNotebooks || isLoadingPythonNotebooks) return;
-    // Handled once: a back-navigation does not open it again.
-    done();
     const notebook = allNotebooks.find((n) => n.id === notebookId);
     if (!notebook) {
+      // A notebook the assistant made a moment ago is not in a list read
+      // before it: read the list once more before giving up.
+      if (isFetchingPythonNotebooks) return;
+      if (listReloadedFor.current !== openRequest) {
+        listReloadedFor.current = openRequest;
+        refetchPythonNotebooks();
+        return;
+      }
+      done();
       toast.info('This notebook is no longer there.');
       return;
     }
+    // Handled once: a back-navigation does not open it again.
+    done();
     notebookTabManager.openNotebook(notebook, connectionId);
     if (cellId) setRevealCell({ notebookId, cellId });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -531,6 +558,7 @@ const Notebooks = () => {
     isLoadingDuckLakeInstances,
     isLoadingNotebooks,
     isLoadingPythonNotebooks,
+    isFetchingPythonNotebooks,
     allNotebooks,
   ]);
   const revealCellId =
@@ -538,6 +566,15 @@ const Notebooks = () => {
       ? revealCell.cellId
       : undefined;
   const handleCellRevealed = useCallback(() => setRevealCell(null), []);
+
+  // The notebook the assistant worked on is open now, however it was
+  // opened: the sidebar entry opens this screen as usual again.
+  const agentWork = useNotebookAgentWork();
+  useEffect(() => {
+    if (agentWork && agentWork.notebookId === notebookTabManager.activeTabId) {
+      forgetNotebookAgentWork(agentWork.notebookId);
+    }
+  }, [agentWork, notebookTabManager.activeTabId]);
 
   // Handle schema refresh
   const handleRefreshSchema = useCallback(() => {

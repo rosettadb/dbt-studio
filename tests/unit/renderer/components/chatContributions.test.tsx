@@ -99,7 +99,8 @@ describe('what the chat is built from', () => {
     // Creating or selecting a project changes what the Project screen shows
     expect(screenOf('studio_projects_create')).toBe('project');
     expect(screenOf('studio_projects_select')).toBe('project');
-    expect(screenOf('studio_sql_query')).toBe('sql');
+    // A query straight on a connection does not happen in the SQL Editor
+    expect(screenOf('studio_sql_query')).toBeUndefined();
     expect(screenOf('studio_sql_schema_extract')).toBe('sql');
     expect(screenOf('studio_connections_test')).toBe('connections');
     expect(screenOf('studio_cloud_preview_data')).toBe('cloud-explorer');

@@ -5,6 +5,7 @@ import {
   analyticsPageChatWidget,
   pageOfCall,
 } from '../../../src/extensions/analytics/renderer/analyticsChatWidget';
+import { analyticsToolCalls } from '../../../src/extensions/analytics/renderer/analyticsToolCalls';
 import {
   ChatPreviewProvider,
   type ChatPreviewHost,
@@ -346,5 +347,39 @@ describe('the card of an Analytics page', () => {
     );
 
     expect(container.textContent).toBe('');
+  });
+});
+
+describe('the line of an analytics_page_create call', () => {
+  const createLine = analyticsToolCalls.find(
+    (renderer) => renderer.id === 'analytics.page-create',
+  )!;
+  const labelOf = (status: ChatToolCall['status'], title?: unknown) =>
+    (
+      createLine.summary!({
+        id: 'c',
+        toolName: 'analytics_page_create',
+        status,
+        args: { title, connectionId: 'c1' },
+      }) as { label: string }
+    ).label;
+
+  it('names the page it created, as a change for the sidebar dot', () => {
+    expect(createLine.tools).toEqual(['analytics_page_create']);
+    expect(createLine.kind).toBe('write');
+    expect(labelOf('done', ' Icon page ')).toBe(
+      'Created Analytics page Icon page',
+    );
+    expect(labelOf('running', 'Icon page')).toBe(
+      'Creating Analytics page Icon page',
+    );
+    expect(labelOf('error', 'Icon page')).toBe(
+      'Failed creating Analytics page Icon page',
+    );
+  });
+
+  it('leaves the title out when there is none yet', () => {
+    expect(labelOf('running')).toBe('Creating Analytics page');
+    expect(labelOf('done', '  ')).toBe('Created Analytics page');
   });
 });

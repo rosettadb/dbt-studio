@@ -10,6 +10,7 @@ type Part = {
   toolName: string;
   toolCallId: string;
   status: 'running' | 'done' | 'error';
+  result?: unknown;
 };
 
 let mockRunning: number[] = [];
@@ -136,6 +137,19 @@ describe('useAgentWorkPlaces', () => {
     answer([
       tool('write_file', 'w', 'error'),
       tool('sql_query', 'a', 'running'),
+    ]);
+
+    expect(ids(result.current)).toEqual([]);
+  });
+
+  it('gives no news for a call that only switched its tool set on', () => {
+    const { result } = renderHook(() => useAgentWorkPlaces(undefined));
+
+    answer([
+      {
+        ...tool('write_file', 'w', 'done'),
+        result: { ok: false, switchedOnToolset: 'Project' },
+      },
     ]);
 
     expect(ids(result.current)).toEqual([]);

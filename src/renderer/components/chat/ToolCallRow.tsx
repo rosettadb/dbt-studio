@@ -11,6 +11,7 @@ import { useTheme } from '@mui/material/styles';
 import {
   getToolResultError,
   isToolResultFailure,
+  toolsetSwitchedOnBy,
 } from '../../../shared/toolResult';
 import type { ToolCallState } from '../../hooks/useAgentStream';
 import { renderArguments, renderResult } from './ToolCallFormatters';
@@ -56,8 +57,19 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
 
   const renderers = useChatToolCallRenderers();
   const renderer = findToolCallRenderer(renderers, toolCall.toolName);
-  const { icon, label, suffix } = toolCallSummaryOf(renderers, toolCall);
+  // A call that only switched its tool set on, without running: a grey
+  // step of its own, not the tool's line.
+  const switchedOnToolset = toolsetSwitchedOnBy(toolCall.result);
+  const { icon, label, suffix } = switchedOnToolset
+    ? {
+        icon: undefined,
+        label: `Loaded the ${switchedOnToolset} tools`,
+        suffix: undefined,
+      }
+    : toolCallSummaryOf(renderers, toolCall);
   const hasError = isFailedToolCall(toolCall);
+  const ranAndWorked =
+    toolCall.status === 'done' && !hasError && !switchedOnToolset;
   const resultError = toolCall.error ?? getToolResultError(toolCall.result);
   const safeStringify = (obj: any) => {
     try {
@@ -152,7 +164,11 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
-            color: hasError ? 'error.main' : 'text.primary',
+            color: hasError
+              ? 'error.main'
+              : switchedOnToolset
+                ? 'text.secondary'
+                : 'text.primary',
             display: 'flex',
             alignItems: 'center',
             gap: 0.5,
@@ -168,7 +184,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
             sx={{ ml: 1, opacity: 0.7 }}
           />
         )}
-        {toolCall.status === 'done' && !hasError && (
+        {ranAndWorked && (
           <CheckCircleOutlineIcon
             sx={{
               width: 14,
@@ -181,9 +197,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
       </Box>
       {/* What the call produced, as a component, when someone registered
           one for this tool and this chat. */}
-      {toolCall.status === 'done' && !hasError && (
-        <ChatToolWidgetSlot call={toolCall} />
-      )}
+      {ranAndWorked && <ChatToolWidgetSlot call={toolCall} />}
       <Collapse in={expanded}>
         <Box
           sx={{
