@@ -289,9 +289,9 @@ export interface ChatToolCallRenderer {
   ) => ChatToolFileChange | null;
   /**
    * The item of the left sidebar (its `id`) of the screen the tools work
-   * in. Its icon pulses while one of them runs, and it is marked as having
-   * something new once one that writes or runs (`kind: 'write'` or `'run'`)
-   * has finished.
+   * in. When an answer of the assistant ends, the icon blinks and keeps a
+   * dot if one of them that writes or runs (`kind: 'write'` or `'run'`)
+   * finished.
    */
   navigationItemId?: string;
 }

@@ -47,8 +47,6 @@ type SidebarNavItemProps = {
   isActive: boolean;
   isBarExpanded: boolean;
   onClick?: () => void;
-  /** The assistant is working in its screen: the icon pulses. */
-  isWorking?: boolean;
   /** The assistant finished work there: it blinks, then keeps a dot. */
   hasNews?: boolean;
 };
@@ -63,7 +61,6 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
   isActive,
   isBarExpanded,
   onClick,
-  isWorking = false,
   hasNews = false,
 }) => {
   const theme = useTheme();
@@ -115,33 +112,10 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
           justifyContent: 'center',
           position: 'relative',
           '& > *': { transform: 'scale(1.08)' },
-          // Working there: a ring goes out from the icon, again and again.
-          ...(isWorking && {
-            '@keyframes navItemWorking': {
-              '0%': { transform: 'scale(0.6)', opacity: 0.7 },
-              '100%': { transform: 'scale(1.35)', opacity: 0 },
-            },
-            '&::after': {
-              content: '""',
-              position: 'absolute',
-              width: 34,
-              height: 34,
-              left: '50%',
-              top: '50%',
-              ml: '-17px',
-              mt: '-17px',
-              borderRadius: '50%',
-              border: `2px solid ${theme.palette.primary.main}`,
-              opacity: 0.5,
-              pointerEvents: 'none',
-              animation: 'navItemWorking 1.6s ease-out infinite',
-              [lessMotion]: { animation: 'none' },
-            },
-          }),
         }}
       >
         <element.icon />
-        {hasNews && !isWorking && (
+        {hasNews && (
           <Box
             component="span"
             sx={{
@@ -170,9 +144,9 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
     </ListItem>
   );
 
-  let tooltip = element.label;
-  if (isWorking) tooltip = `${element.label}: the assistant is working here`;
-  else if (hasNews) tooltip = `${element.label}: new work from the assistant`;
+  const tooltip = hasNews
+    ? `${element.label}: new work from the assistant`
+    : element.label;
 
   const wrapped = (
     <StyledNavLink
@@ -238,7 +212,7 @@ export const Sidebar: React.FC<Props> = ({
   const shownItemId = [...mainElements, ...bottomElements].find(
     isItemActive,
   )?.id;
-  const { working, withNews } = useAgentWorkPlaces(shownItemId);
+  const withNews = useAgentWorkPlaces(shownItemId);
   const handleItemClick = (element: SidebarItem) => () => {
     if (isAiWorkspace && element.id !== AI_WORKSPACE_ITEM_ID) {
       setIsAiWorkspace?.(false);
@@ -322,7 +296,6 @@ export const Sidebar: React.FC<Props> = ({
                 isActive={isItemActive(el)}
                 isBarExpanded={isBarExpanded}
                 onClick={handleItemClick(el)}
-                isWorking={working.has(el.id)}
                 hasNews={withNews.has(el.id)}
               />
             ))}
@@ -337,7 +310,6 @@ export const Sidebar: React.FC<Props> = ({
               isActive={isItemActive(el)}
               isBarExpanded={isBarExpanded}
               onClick={handleItemClick(el)}
-              isWorking={working.has(el.id)}
               hasNews={withNews.has(el.id)}
             />
           ))}
