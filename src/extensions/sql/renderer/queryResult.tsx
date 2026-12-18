@@ -407,7 +407,8 @@ export const QueryResult: React.FC<Props> = ({
       setIsExporting(true);
 
       const escapedPath = result.filePath.replace(/'/g, "''");
-      const baseSql = resolvedOriginalSql;
+      // A statement's own `;` would end it inside the COPY.
+      const baseSql = resolvedOriginalSql.trim().replace(/;+\s*$/, '');
       const exportQuery = `COPY (${baseSql}) TO '${escapedPath}' (FORMAT PARQUET)`;
 
       if (
@@ -425,8 +426,9 @@ export const QueryResult: React.FC<Props> = ({
           throw new Error(duckLakeExportResult.error);
         }
       } else if (
-        // other nativeExport types (DuckDB) run through connector:executeQuery
-        !isDuckLakeType(exportContext.connectionType) &&
+        // other nativeExport types (DuckDB) run through connector:executeQuery;
+        // so does DuckLake without its instance (a SQL card of the chat),
+        // where its statements ran too
         exportContext.connectionId
       ) {
         const duckDbExportResult = await ipc.invoke('connector:executeQuery', {
