@@ -33,28 +33,50 @@ jest.mock('../../../../src/renderer/components', () => {
     Sidebar: ({
       content,
       isPanelHidden,
+      onOpenAiWorkspace,
     }: {
       content?: React.ReactNode;
       isPanelHidden?: boolean;
+      onOpenAiWorkspace?: () => void;
     }) => (
       <nav aria-label="IDE sidebar">
+        {/* The real item opens the workspace without going to its route */}
+        <button type="button" onClick={onOpenAiWorkspace}>
+          Open AI Workspace
+        </button>
         <RouterLink to="/app/ai-workspace">AI Workspace</RouterLink>
         <RouterLink to="/app/sql">SQL Editor</RouterLink>
         {!isPanelHidden && content}
       </nav>
     ),
     StatusBar: () => <footer>Status bar</footer>,
-    Menu: () => <div>Top menu</div>,
+    // Its command palette opens the workspace the way the shell says
+    Menu: () => {
+      const { useAppLayoutContext } = jest.requireActual(
+        '../../../../src/renderer/layouts/appLayout/context',
+      );
+      const layout = useAppLayoutContext();
+      return (
+        <div>
+          Top menu
+          <button type="button" onClick={() => layout?.openAiWorkspace?.()}>
+            Palette: Go to AI Workspace
+          </button>
+        </div>
+      );
+    },
   };
 });
 
 let mockWorkspace: AiWorkspace;
 const mockUseAiWorkspace = jest.fn();
+let mockIsChatShown: boolean | undefined;
 jest.mock(
   '../../../../src/renderer/components/aiWorkspace/useAiWorkspace',
   () => ({
-    useAiWorkspace: (active: boolean) => {
+    useAiWorkspace: (active: boolean, isChatShown?: boolean) => {
       mockUseAiWorkspace(active);
+      mockIsChatShown = isChatShown;
       return mockWorkspace;
     },
   }),
@@ -414,6 +436,12 @@ describe('AppShell and the AI workspace', () => {
         expect(screen.getByRole('region', { name: 'Plugins' })).toBeVisible();
         expect(screen.getByText('Plugins page')).toBeVisible();
         expect(chatArea()).not.toBeVisible();
+        // The chat knows it is hidden (a microphone closes), and an answer
+        // that ends meanwhile is not seen
+        expect(mockChatProps).toHaveBeenLastCalledWith(
+          expect.objectContaining({ isHidden: true }),
+        );
+        expect(mockIsChatShown).toBe(false);
         expect(screens()).not.toBeVisible();
         const bar = workspaceBar();
         expect(within(bar).getByText('Plugins')).toBeVisible();
@@ -553,6 +581,43 @@ describe('AppShell and the AI workspace', () => {
         expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
       });
 
+      it('goes back to the conversation with the item of the workspace, and the IDE back where it was', () => {
+        renderShell();
+        openSettings();
+        fireEvent.click(screen.getByRole('link', { name: 'AI Providers' }));
+        expect(mockChatProps).toHaveBeenLastCalledWith(
+          expect.objectContaining({ isHidden: true }),
+        );
+
+        fireEvent.click(
+          within(ideSidebar()).getByRole('button', {
+            name: 'Open AI Workspace',
+          }),
+        );
+
+        expect(route()).toBe('/app/editor');
+        expect(chatArea()).toBeVisible();
+        expect(screens()).not.toBeVisible();
+        expect(mockChatProps).toHaveBeenLastCalledWith(
+          expect.objectContaining({ isHidden: false }),
+        );
+        expect(mockIsChatShown).toBe(true);
+        expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
+      });
+
+      it('goes back to the conversation on the route of the workspace (the command palette)', () => {
+        renderShell();
+        openSettings();
+
+        fireEvent.click(
+          within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+        );
+
+        expect(route()).toBe('/app/editor');
+        expect(chatArea()).toBeVisible();
+        expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
+      });
+
       it('puts the IDE back where it was when the workspace is left in place from the settings', () => {
         const view = renderShell();
         openSettings();
@@ -599,7 +664,50 @@ describe('AppShell and the AI workspace', () => {
   });
 
   describe('its item in the sidebar of the IDE', () => {
-    it('opens the workspace from a screen', () => {
+    it('opens the workspace over the screen that is shown, which stays on its route', () => {
+      renderShell();
+
+      fireEvent.click(
+        within(ideSidebar()).getByRole('button', { name: 'Open AI Workspace' }),
+      );
+
+      expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledWith(true);
+      expect(route()).toBe('/app/editor');
+    });
+
+    it('goes back to the conversation from the plugins by the command palette, on the same route', () => {
+      mockAppContext.isAiWorkspace = true;
+      renderShell();
+      fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Palette: Go to AI Workspace',
+          hidden: true,
+        }),
+      );
+
+      expect(chatArea()).toBeVisible();
+      expect(screen.queryByText('Plugins page')).toBeNull();
+      expect(route()).toBe('/app/editor');
+    });
+
+    it('goes back to the conversation from the plugins', () => {
+      mockAppContext.isAiWorkspace = true;
+      renderShell();
+      fireEvent.click(screen.getByRole('button', { name: 'Plugins' }));
+      expect(chatArea()).not.toBeVisible();
+
+      fireEvent.click(
+        within(ideSidebar()).getByRole('button', { name: 'Open AI Workspace' }),
+      );
+
+      expect(chatArea()).toBeVisible();
+      expect(screen.queryByText('Plugins page')).toBeNull();
+      expect(route()).toBe('/app/editor');
+    });
+
+    it('opens the workspace from a screen by its route', () => {
       renderShell();
 
       fireEvent.click(

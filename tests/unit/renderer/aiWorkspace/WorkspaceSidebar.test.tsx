@@ -283,6 +283,16 @@ describe('the conversations in the sidebar', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.getByText('No conversations yet.')).toBeInTheDocument();
   });
+
+  it('does not say there are none when the only ones are pinned', () => {
+    const pinned = { ...session(21, 'Kept', null), isPinned: true };
+    renderSidebar(
+      makeWorkspace({ sessions: [pinned], selectedSession: pinned }),
+    );
+
+    expect(row('Kept')).toBeInTheDocument();
+    expect(screen.queryByText('No conversations yet.')).toBeNull();
+  });
 });
 
 describe('searching the conversations by name', () => {
@@ -314,6 +324,21 @@ describe('searching the conversations by name', () => {
     expect(
       screen.queryByRole('button', { name: /^Show \d+ more$/u }),
     ).toBeNull();
+  });
+
+  it('keeps every section open while searching: they cannot be closed then', () => {
+    renderSidebar();
+
+    fireEvent.change(search(), { target: { value: 'churn' } });
+
+    const shopGroup = screen.getByRole('button', { name: 'Shop' });
+    expect(shopGroup).toBeDisabled();
+    fireEvent.click(shopGroup);
+    expect(rowTitles()).toEqual(['Churn model']);
+    fireEvent.click(rowAction('More for Shop'));
+    expect(
+      within(lastMenu()).getByRole('menuitem', { name: 'Collapse' }),
+    ).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('says so when nothing has that name, and is cleared with its button or Escape', () => {

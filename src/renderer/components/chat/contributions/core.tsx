@@ -752,6 +752,7 @@ const NAVIGATION_ITEM_OF_RENDERER: Record<string, string> = {
   'studio.write-file': 'project',
   'studio.list-directory': 'project',
   'studio.path-exists': 'project',
+  'studio.projects-change': 'project',
   'studio.schema-extract': 'sql',
   'studio.sql-query': 'sql',
   'studio.sql-results': 'sql',

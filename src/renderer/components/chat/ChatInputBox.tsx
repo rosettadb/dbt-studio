@@ -234,6 +234,8 @@ interface ChatInputBoxProps {
   disabledReason?: string | null;
   /** What can be asked, as buttons under the input (AI workspace only). */
   suggestions?: ChatEmptyState['bullets'];
+  /** The chat is kept but not shown (the AI workspace shows its settings). */
+  isHidden?: boolean;
 }
 
 export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
@@ -246,6 +248,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   contextBreakdown,
   disabledReason,
   suggestions,
+  isHidden = false,
 }) => {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
@@ -806,6 +809,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
       sendFromAction(text);
     },
     disabled: inputDisabled || !sessionId,
+    isHidden,
   };
 
   // The parts of the input. In the AI workspace `+`, the actions and Send are

@@ -44,18 +44,23 @@ export const AppShell: React.FC = () => {
   const [slots, setSlots] = React.useState<AppLayoutSlots>({});
   const { isAiWorkspace = false, setIsAiWorkspace } = useAppContext();
 
-  const ctxValue = React.useMemo(() => ({ setSlots }), []);
+  // Set further down, once what it needs is there.
+  const openAiWorkspaceRef = React.useRef<() => void>(() => undefined);
+  const ctxValue = React.useMemo(
+    () => ({ setSlots, openAiWorkspace: () => openAiWorkspaceRef.current() }),
+    [],
+  );
   const location = useLocation();
   const navigate = useNavigate();
   // Home has no top bar, so its page area also gets the top bar's 37px
   // (36px bar + 1px border) that Main's height normally leaves out.
   const isOnHome = location.pathname === '/app';
 
-  // The conversations of the AI workspace; nothing is loaded while the IDE
-  // is shown.
-  const workspace = useAiWorkspace(isAiWorkspace);
   // What the main area of the workspace shows.
   const [view, setViewState] = React.useState<WorkspaceView>('chat');
+  // The conversations of the AI workspace; nothing is loaded while the IDE
+  // is shown.
+  const workspace = useAiWorkspace(isAiWorkspace, view === 'chat');
   const viewRef = React.useRef<WorkspaceView>(view);
   const setView = React.useCallback((next: WorkspaceView) => {
     viewRef.current = next;
@@ -119,11 +124,24 @@ export const AppShell: React.FC = () => {
       return;
     }
     ownRouteRef.current = null;
-    // The sidebar item of the workspace (or the command palette) opens it.
+    // The workspace's own route (a link, the command palette) opens it.
     if (pathOf(route) === AI_WORKSPACE_PATH) {
       if (!isAiWorkspaceRef.current) {
         routeBeforeWorkspaceRef.current = previousRoute;
         setIsAiWorkspace?.(true);
+        return;
+      }
+      // Open already, on its settings or plugins: back to the conversation,
+      // and the IDE back where it was before the settings (or before this
+      // route, which has no screen).
+      const back =
+        returnRouteRef.current ??
+        (pathOf(previousRoute) === AI_WORKSPACE_PATH ? null : previousRoute);
+      returnRouteRef.current = null;
+      setView('chat');
+      if (back && back !== route) {
+        ownRouteRef.current = back;
+        navigate(back, { replace: true });
       }
       return;
     }
@@ -137,7 +155,7 @@ export const AppShell: React.FC = () => {
     }
     returnRouteRef.current = null;
     setIsAiWorkspace?.(false);
-  }, [route, location.pathname, setIsAiWorkspace, setView]);
+  }, [route, location.pathname, setIsAiWorkspace, setView, navigate]);
 
   // Opened on the workspace's own route (a reload keeps it): the workspace
   // shows, as that route has no screen.
@@ -191,6 +209,18 @@ export const AppShell: React.FC = () => {
     }
   };
 
+  // The sidebar item of the workspace: opens it over the screen that is
+  // shown, or goes back to its conversation from its settings or plugins.
+  const openAiWorkspace = () => {
+    if (!isAiWorkspace) {
+      setIsAiWorkspace?.(true);
+      return;
+    }
+    if (viewRef.current === 'settings') closeSettings();
+    else setView('chat');
+  };
+  openAiWorkspaceRef.current = openAiWorkspace;
+
   const isSettingsShown = isAiWorkspace && view === 'settings';
   // In the AI workspace the screens stay mounted and are only hidden: what
   // is open in them (unsaved editors, results) is still there on the way
@@ -239,6 +269,7 @@ export const AppShell: React.FC = () => {
           <Sidebar
             content={slots.sidebarContent}
             isPanelHidden={isAiWorkspace}
+            onOpenAiWorkspace={openAiWorkspace}
             panelHeaderLeft={slots.panelHeaderLeft}
             panelTitle={slots.panelTitle}
           />
@@ -323,6 +354,7 @@ export const AppShell: React.FC = () => {
                   onLeaveNewChatPlace={() => {
                     if (openSession) workspace.makePlainSession(openSession.id);
                   }}
+                  isHidden={view !== 'chat'}
                   variant="workspace"
                 />
               </Box>

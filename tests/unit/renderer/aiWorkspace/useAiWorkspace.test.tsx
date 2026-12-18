@@ -209,8 +209,15 @@ const renderWorkspace = (active = true) => {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
   const view = renderHook(
-    ({ isActive }: { isActive: boolean }) => useAiWorkspace(isActive),
-    { wrapper, initialProps: { isActive: active } },
+    ({ isActive, isChatShown }: { isActive: boolean; isChatShown?: boolean }) =>
+      useAiWorkspace(isActive, isChatShown),
+    {
+      wrapper,
+      initialProps: { isActive: active } as {
+        isActive: boolean;
+        isChatShown?: boolean;
+      },
+    },
   );
   return { ...view, queryClient };
 };
@@ -442,6 +449,17 @@ describe('starting a conversation', () => {
     expect(mockChatService.createSession).not.toHaveBeenCalled();
   });
 
+  it('shows one without a project from before Recents existed, which is not marked as in Recents', async () => {
+    mockDb.push({ ...untouched(4, null, 2), inRecents: false });
+    const { result } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+
+    act(() => result.current.startConversation());
+
+    expect(result.current.selectedSession?.id).toBe(4);
+    expect(mockChatService.createSession).not.toHaveBeenCalled();
+  });
+
   it('starts another when the only one nothing was done with is somewhere else', async () => {
     mockDb.push(untouched(5, 2, 2), untouched(6, null, 2, 7));
     const { result } = renderWorkspace();
@@ -590,6 +608,20 @@ describe('answers that ended while another conversation was shown', () => {
     await waitFor(() => expect(result.current.unseenIds).toEqual([3]));
 
     act(() => result.current.selectSession(3));
+    await waitFor(() => expect(result.current.unseenIds).toEqual([]));
+  });
+
+  it('stays unseen for the chosen conversation while the settings or plugins are shown over it', async () => {
+    mockRunningIds = [2];
+    const { result, rerender } = renderWorkspace();
+    await waitFor(() => expect(result.current.selectedSession?.id).toBe(2));
+    rerender({ isActive: true, isChatShown: false });
+
+    mockRunningIds = [];
+    rerender({ isActive: true, isChatShown: false });
+    await waitFor(() => expect(result.current.unseenIds).toEqual([2]));
+
+    rerender({ isActive: true, isChatShown: true });
     await waitFor(() => expect(result.current.unseenIds).toEqual([]));
   });
 

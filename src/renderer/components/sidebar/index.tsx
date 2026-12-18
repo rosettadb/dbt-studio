@@ -38,6 +38,12 @@ type Props = {
   isPanelHidden?: boolean;
   panelHeaderLeft?: React.ReactNode;
   panelTitle?: string;
+  /**
+   * Opens the AI workspace, or its conversation when it shows its settings.
+   * Its item does not go to a route of its own: the screen behind the
+   * workspace stays as it is.
+   */
+  onOpenAiWorkspace?: () => void;
 };
 
 const useNoTargetPath = (): string | undefined => undefined;
@@ -46,9 +52,17 @@ type SidebarNavItemProps = {
   element: SidebarItem;
   isActive: boolean;
   isBarExpanded: boolean;
-  onClick?: () => void;
-  /** The assistant finished work there: it blinks, then keeps a dot. */
-  hasNews?: boolean;
+  /**
+   * The AI workspace is open over the screen of the route: the colour of
+   * the link follows `isActive`, not the route.
+   */
+  isAiWorkspaceOpen?: boolean;
+  onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+  /**
+   * How many answers of the assistant finished work there since its screen
+   * was shown: it blinks with each, and keeps a dot while there are any.
+   */
+  newsCount?: number;
 };
 
 // Animations are left out for those who asked for less motion.
@@ -60,11 +74,18 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
   element,
   isActive,
   isBarExpanded,
+  isAiWorkspaceOpen = false,
   onClick,
-  hasNews = false,
+  newsCount = 0,
 }) => {
   const theme = useTheme();
   const isDisabled = element.disabled;
+  const hasNews = newsCount > 0;
+  // The row lights up twice.
+  const newsBlink = {
+    '0%, 100%': { backgroundColor: 'transparent' },
+    '50%': { backgroundColor: alpha(theme.palette.primary.main, 0.3) },
+  };
   // An item can supply a hook for where it opens (the data lake reopens the
   // page that was open last); otherwise it opens its own path.
   const useTargetPath = element.useTargetPath ?? useNoTargetPath;
@@ -85,13 +106,10 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
         transition: 'all 0.2s ease',
         // New work there: the row lights up twice, then the dot stays.
         ...(hasNews && {
-          '@keyframes navItemNews': {
-            '0%, 100%': { backgroundColor: 'transparent' },
-            '50%': {
-              backgroundColor: alpha(theme.palette.primary.main, 0.3),
-            },
-          },
-          animation: 'navItemNews 0.6s ease-in-out 2',
+          '@keyframes navItemNews': newsBlink,
+          '@keyframes navItemNewsAgain': newsBlink,
+          // Another name each time, so the next answer blinks it again.
+          animation: `${newsCount % 2 ? 'navItemNews' : 'navItemNewsAgain'} 0.6s ease-in-out 2`,
           [lessMotion]: { animation: 'none' },
         }),
         pointerEvents: isDisabled ? 'none' : 'auto',
@@ -152,6 +170,13 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
     <StyledNavLink
       to={targetPath}
       onClick={onClick}
+      // Also when the bar is expanded and there is no tooltip.
+      aria-label={tooltip}
+      sx={
+        isAiWorkspaceOpen
+          ? { '&, &.active': { color: isActive ? 'primary.main' : 'grey.600' } }
+          : undefined
+      }
       data-testid={element.testId}
       style={{
         cursor: 'pointer',
@@ -178,6 +203,7 @@ export const Sidebar: React.FC<Props> = ({
   isPanelHidden = false,
   panelHeaderLeft,
   panelTitle,
+  onOpenAiWorkspace,
 }) => {
   const theme = useTheme();
   const { data: selectedProject } = useGetSelectedProject();
@@ -213,11 +239,19 @@ export const Sidebar: React.FC<Props> = ({
     isItemActive,
   )?.id;
   const withNews = useAgentWorkPlaces(shownItemId);
-  const handleItemClick = (element: SidebarItem) => () => {
-    if (isAiWorkspace && element.id !== AI_WORKSPACE_ITEM_ID) {
-      setIsAiWorkspace?.(false);
-    }
-  };
+  const handleItemClick =
+    (element: SidebarItem) => (event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (element.id === AI_WORKSPACE_ITEM_ID) {
+        // Outside the window of the screens its route opens it.
+        if (!onOpenAiWorkspace) return;
+        // The workspace opens over the screen that is shown, which stays
+        // mounted with what is open in it.
+        event.preventDefault();
+        onOpenAiWorkspace();
+        return;
+      }
+      if (isAiWorkspace) setIsAiWorkspace?.(false);
+    };
 
   // Auto-collapse sidebar panel when on Home (/app) and auto-expand when navigating to any module
   React.useEffect(() => {
@@ -295,8 +329,9 @@ export const Sidebar: React.FC<Props> = ({
                 element={el}
                 isActive={isItemActive(el)}
                 isBarExpanded={isBarExpanded}
+                isAiWorkspaceOpen={isAiWorkspace}
                 onClick={handleItemClick(el)}
-                hasNews={withNews.has(el.id)}
+                newsCount={withNews.get(el.id)}
               />
             ))}
           </List>
@@ -309,8 +344,9 @@ export const Sidebar: React.FC<Props> = ({
               element={el}
               isActive={isItemActive(el)}
               isBarExpanded={isBarExpanded}
+              isAiWorkspaceOpen={isAiWorkspace}
               onClick={handleItemClick(el)}
-              hasNews={withNews.has(el.id)}
+              newsCount={withNews.get(el.id)}
             />
           ))}
         </List>

@@ -20,6 +20,7 @@ import type {
 } from '../../../extensionApi/renderer';
 import {
   cancelRecording,
+  currentVoiceSession,
   expectAnswer,
   finishRecording,
   isMicrophoneBusy,
@@ -50,7 +51,7 @@ const MIN_HOLD_MS = 300;
  * transcribe.
  */
 export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
-  const { disabled } = props;
+  const { disabled, conversationId, isHidden } = props;
   const { phase, capabilities } = useVoiceState();
   // What the chat is like when a recording ends, not when it started.
   const latest = React.useRef(props);
@@ -58,8 +59,12 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
   const [step, setStep] = React.useState<'idle' | 'held' | 'transcribing'>(
     'idle',
   );
-  // Set at once, unlike the state: the press that is going on.
-  const hold = React.useRef<{ recordingSince?: number } | null>(null);
+  // Set at once, unlike the state: the press that is going on, and the
+  // chat it was started in.
+  const hold = React.useRef<{
+    recordingSince?: number;
+    conversationId?: number;
+  } | null>(null);
 
   // The providers may have changed since the last chat was opened.
   React.useEffect(() => {
@@ -75,6 +80,12 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
 
   // A chat that goes away takes its open microphone with it.
   React.useEffect(() => drop, [drop]);
+  // Another conversation is shown, or the chat is hidden: the press ends,
+  // what was said is not sent anywhere.
+  React.useEffect(() => {
+    if (!hold.current) return;
+    if (isHidden || hold.current.conversationId !== conversationId) drop();
+  }, [conversationId, isHidden, drop]);
 
   if (!capabilities?.transcribe) return null;
 
@@ -82,7 +93,9 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
 
   const press = async () => {
     if (hold.current || isUnavailable) return;
-    const current: { recordingSince?: number } = {};
+    const current: { recordingSince?: number; conversationId?: number } = {
+      conversationId: latest.current.conversationId,
+    };
     hold.current = current;
     setStep('held');
     try {
@@ -98,7 +111,7 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
 
   const release = async () => {
     if (!hold.current) return;
-    const { recordingSince } = hold.current;
+    const { recordingSince, conversationId: heldIn } = hold.current;
     if (
       recordingSince === undefined ||
       Date.now() - recordingSince < MIN_HOLD_MS
@@ -109,7 +122,6 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
     }
     hold.current = null;
     setStep('transcribing');
-    const { conversationId } = latest.current;
     try {
       const words = await finishRecording();
       const chat = latest.current;
@@ -119,7 +131,7 @@ export const DictateButton: React.FC<ChatInputActionProps> = (props) => {
       }
       const message = [chat.text.trim(), words].filter(Boolean).join(' ');
       // Another conversation may be shown by now: it is not sent there.
-      if (chat.disabled || chat.conversationId !== conversationId) {
+      if (chat.disabled || chat.conversationId !== heldIn) {
         chat.setText(message);
       } else {
         chat.send(message);
@@ -240,64 +252,86 @@ const CONVERSATION_STATUS: Partial<Record<VoicePhase, string>> = {
 export const VoiceConversationButton: React.FC<ChatSendActionProps> = (
   props,
 ) => {
-  const { conversationId, disabled, isEmpty, sendButton, size } = props;
+  const { conversationId, disabled, isEmpty, isHidden, sendButton, size } =
+    props;
   const { phase, capabilities } = useVoiceState();
   const isOn = isVoiceModeOnFor(conversationId);
   // What the chat is like when a recording ends, not when it started.
   const latest = React.useRef(props);
   latest.current = props;
 
+  // Ends the voice session that was going on when something started, if it
+  // still is: a late result of an old session leaves the current one alone.
+  const endSession = React.useCallback((session: number, show: () => void) => {
+    if (currentVoiceSession() !== session) return;
+    setVoiceMode(false);
+    show();
+  }, []);
+
   const sendWhatWasSaid = React.useCallback(async () => {
     const startedIn = latest.current.conversationId;
+    const session = currentVoiceSession();
     try {
       const words = await finishRecording();
       const chat = latest.current;
       if (!words) {
-        if (isVoiceModeOnFor(startedIn)) {
-          setVoiceMode(false);
-          toast.info('Nothing was heard. The voice conversation has ended.');
-        }
+        endSession(session, () =>
+          toast.info('Nothing was heard. The voice conversation has ended.'),
+        );
         return;
       }
+      // Said in another conversation: it is not sent here, nor added to
+      // what is typed here.
+      if (chat.conversationId !== startedIn) return;
       const message = [chat.text.trim(), words].filter(Boolean).join(' ');
-      // The conversation was ended, or a message is being answered already:
-      // the words are kept in the input.
-      if (chat.disabled || !isVoiceModeOnFor(chat.conversationId)) {
+      // The voice conversation it was said in has ended, or a message is
+      // being answered already: the words are kept in the input.
+      if (chat.disabled || currentVoiceSession() !== session) {
         chat.setText(message);
       } else {
         chat.send(message);
       }
     } catch (error) {
-      setVoiceMode(false);
-      toast.error(messageOf(error, 'Voice input failed.'));
+      endSession(session, () =>
+        toast.error(messageOf(error, 'Voice input failed.')),
+      );
     }
-  }, []);
+  }, [endSession]);
 
   const listen = React.useCallback(async () => {
+    const session = currentVoiceSession();
     try {
       await startRecording((verdict) => {
         if (verdict === 'silence') {
           sendWhatWasSaid();
           return;
         }
-        setVoiceMode(false);
-        toast.info('Nothing was heard. The voice conversation has ended.');
+        endSession(session, () =>
+          toast.info('Nothing was heard. The voice conversation has ended.'),
+        );
       });
     } catch (error) {
-      setVoiceMode(false);
-      toast.error(messageOf(error, 'Voice input failed.'));
+      endSession(session, () =>
+        toast.error(messageOf(error, 'Voice input failed.')),
+      );
     }
-  }, [sendWhatWasSaid]);
+  }, [sendWhatWasSaid, endSession]);
+
+  // A hidden chat does not listen: voice mode ends with it hidden (the AI
+  // workspace shows its settings or plugins).
+  React.useEffect(() => {
+    if (isOn && isHidden) setVoiceMode(false, conversationId);
+  }, [isOn, isHidden, conversationId]);
 
   // The microphone opens when voice mode goes on for this chat (by the
   // button or by /voice), and voice mode ends when the chat goes away.
   React.useEffect(() => {
-    if (!isOn) return undefined;
+    if (!isOn || isHidden) return undefined;
     listen();
     return () => {
       if (isVoiceModeOnFor(conversationId)) setVoiceMode(false);
     };
-  }, [isOn, conversationId, listen]);
+  }, [isOn, isHidden, conversationId, listen]);
 
   // The assistant starts to answer, to what was said or to what was typed
   // meanwhile: nobody is listened to until that answer was read.
@@ -316,7 +350,32 @@ export const VoiceConversationButton: React.FC<ChatSendActionProps> = (
   const status = isOn && !disabled ? CONVERSATION_STATUS[phase] : undefined;
 
   const renderButton = () => {
-    if (!capabilities?.transcribe || !isEmpty || disabled) return sendButton;
+    if (!capabilities?.transcribe) return sendButton;
+    if (!isEmpty || disabled) {
+      if (!isOn) return sendButton;
+      // Typed something, or the answer is coming, while voice mode is on:
+      // Send (or Stop) is there, and voice mode can still be ended.
+      return (
+        <>
+          <Tooltip
+            title="End the voice conversation"
+            placement="top"
+            arrow
+            disableInteractive
+          >
+            <IconButton
+              size="small"
+              aria-label="End the voice conversation"
+              onClick={() => setVoiceMode(false, conversationId)}
+              sx={{ width: 24, height: 24 }}
+            >
+              <CloseIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Tooltip>
+          {sendButton}
+        </>
+      );
+    }
 
     let title = 'Start a voice conversation';
     if (isOn) title = 'End the voice conversation';

@@ -138,6 +138,11 @@ export interface ChatWindowProps {
   newChatPlace?: { name: string; kind: 'section' | 'project' };
   /** `workspace` only: makes it a plain conversation, in Recents. */
   onLeaveNewChatPlace?: () => void;
+  /**
+   * `workspace` only: the chat is kept but not shown (the workspace shows
+   * its settings or plugins over it).
+   */
+  isHidden?: boolean;
 }
 
 const estimateTokens = (input: unknown): number => {
@@ -214,6 +219,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onSidePanelOpenChange,
   newChatPlace,
   onLeaveNewChatPlace,
+  isHidden = false,
 }) => {
   const isWorkspace = variant === 'workspace';
   const { setIsChatOpen } = useAppContext();
@@ -1579,6 +1585,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     <ChatInputBox
                       sessionId={selectedSessionId}
                       scope={scope}
+                      isHidden={isHidden}
                       contextManager={contextManager}
                       isStreaming={streamState.isStreaming}
                       disabledReason={disabledReason}

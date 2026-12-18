@@ -205,4 +205,20 @@ describe('ChatModePicker', () => {
       ),
     );
   });
+
+  it('stays in Ask when Autopilot could not be saved', async () => {
+    mockSaveError = new Error('disk full');
+    const { onToolModeChange } = renderPicker({ toolMode: 'chat' });
+    await waitFor(() => expect(mockGetAutopilot).toHaveBeenCalled());
+
+    openMenu();
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: /^Autopilot/ }),
+    );
+
+    expect(onToolModeChange).toHaveBeenNthCalledWith(1, 'agent');
+    await waitFor(() =>
+      expect(onToolModeChange).toHaveBeenLastCalledWith('chat'),
+    );
+  });
 });

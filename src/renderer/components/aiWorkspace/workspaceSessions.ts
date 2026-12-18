@@ -164,8 +164,12 @@ export const sortSessions = (
  * True for a conversation nothing was done with since it was started: a
  * new one is not needed while it is there.
  */
-export const isUntouchedSession = (session: ChatSession): boolean =>
-  Boolean(session.createdAt) && session.createdAt === session.updatedAt;
+export const isUntouchedSession = (session: ChatSession): boolean => {
+  // Known from its saved messages: a message does not always change when
+  // it was last used.
+  if (session.hasMessages !== undefined) return !session.hasMessages;
+  return Boolean(session.createdAt) && session.createdAt === session.updatedAt;
+};
 
 /**
  * Splits the conversations into groups. A pinned one is only among the

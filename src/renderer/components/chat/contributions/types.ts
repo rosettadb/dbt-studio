@@ -102,6 +102,12 @@ export interface ChatInputActionProps extends ChatContext {
   send: (text?: string) => void;
   /** True while the input cannot be used (no session, or a run in flight). */
   disabled: boolean;
+  /**
+   * True while the chat is kept but not shown (the AI workspace shows its
+   * settings or plugins over it). Nobody can see or hear back what this
+   * chat does then: a microphone should not stay open.
+   */
+  isHidden?: boolean;
 }
 
 /** What a component in the place of the Send button gets. */

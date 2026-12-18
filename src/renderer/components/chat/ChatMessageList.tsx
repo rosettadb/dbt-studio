@@ -189,6 +189,10 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     if (SCROLL_UP_KEYS.includes(event.key)) markUserScroll();
   };
 
+  // A finger moving over the messages scrolls them; whether up or down is
+  // told by the scroll itself.
+  const handleTouchMove = () => markUserScroll();
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     // On the scrollbar: the list itself, not a message in it.
     if (event.target !== event.currentTarget) return;
@@ -306,6 +310,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       ref={containerRef}
       onScroll={handleScroll}
       onWheel={handleWheel}
+      onTouchMove={handleTouchMove}
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       sx={{

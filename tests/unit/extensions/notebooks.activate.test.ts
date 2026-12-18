@@ -171,7 +171,7 @@ describe('Notebooks extension', () => {
       findToolCallRenderer(chatToolCallRenderers.list(), 'notebooks_cell_run')
         ?.id,
     ).toMatch(/^notebooks\./u);
-    // Their icon in the sidebar pulses while they work
+    // When an answer ends, their icon in the sidebar shows what they did
     expect(
       findToolCallRenderer(chatToolCallRenderers.list(), 'notebooks_cell_run')
         ?.navigationItemId,

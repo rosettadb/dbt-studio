@@ -150,7 +150,15 @@ export const startRecording = async (
     return false;
   }
   opening = undefined;
-  const active = new MediaRecorder(stream);
+  let active: MediaRecorder;
+  try {
+    active = new MediaRecorder(stream);
+  } catch (error) {
+    // The microphone is let go again, and another try can start.
+    stream.getTracks().forEach((track) => track.stop());
+    update({ phase: 'idle' });
+    throw error;
+  }
   const chunks: Blob[] = [];
   recording = new Promise<Blob>((resolve) => {
     active.ondataavailable = (event) => {
@@ -160,7 +168,14 @@ export const startRecording = async (
       resolve(new Blob(chunks, { type: active.mimeType || 'audio/webm' }));
   });
   recorder = active;
-  active.start();
+  try {
+    active.start();
+  } catch (error) {
+    releaseRecorder();
+    recording = undefined;
+    update({ phase: 'idle' });
+    throw error;
+  }
   // A forgotten microphone closes by itself; what was said is kept until
   // the user ends the recording.
   recordingTimer = setTimeout(() => {
@@ -304,6 +319,21 @@ let awaited:
   | undefined;
 let candidates: Array<{ messageId: number; content: string }> = [];
 let pickTimer: ReturnType<typeof setTimeout> | undefined;
+/** Counts the voice sessions: each time voice mode goes on or off. */
+let voiceSession = 0;
+
+/**
+ * The voice session going on now. What a session started (a recording, an
+ * error of it) is acted on only while it is still the one going on.
+ */
+export const currentVoiceSession = (): number => voiceSession;
+
+const dropAwaitedAnswer = () => {
+  if (pickTimer) clearTimeout(pickTimer);
+  pickTimer = undefined;
+  candidates = [];
+  awaited = undefined;
+};
 
 /** True while voice mode is on for this chat. */
 export const isVoiceModeOnFor = (conversationId: number | undefined): boolean =>
@@ -315,7 +345,17 @@ export const isVoiceModeOnFor = (conversationId: number | undefined): boolean =>
  */
 export const setVoiceMode = (on: boolean, conversationId?: number): void => {
   if (on ? isVoiceModeOnFor(conversationId) : !state.voiceMode) return;
-  awaited = undefined;
+  // Off for a chat: only when voice mode is on for that chat.
+  if (
+    !on &&
+    conversationId !== undefined &&
+    state.voiceModeConversationId !== conversationId
+  ) {
+    return;
+  }
+  voiceSession += 1;
+  // An answer of the session before is not read aloud any more.
+  dropAwaitedAnswer();
   const wasOn = state.voiceMode;
   update({
     voiceMode: on,
@@ -397,10 +437,7 @@ export const bindVoice = (api: ExtensionRendererApi): (() => void) => {
   return () => {
     cancelRecording();
     stopSpeaking();
-    if (pickTimer) clearTimeout(pickTimer);
-    pickTimer = undefined;
-    candidates = [];
-    awaited = undefined;
+    dropAwaitedAnswer();
     newestSeen.clear();
     speech = undefined;
     state = INITIAL;

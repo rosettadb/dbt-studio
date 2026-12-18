@@ -21,6 +21,8 @@ import {
   ne,
   asc,
   gt,
+  exists,
+  getTableColumns,
   sql as drizzleSql,
 } from 'drizzle-orm';
 import * as schema from '../schemas/mainDatabase.schema';
@@ -820,9 +822,13 @@ export default class MainDatabaseService {
     }
   }
 
+  /**
+   * The conversations, each with `hasMessages`: whether a message of it was
+   * saved (a conversation without any is a draft).
+   */
   static async getConversations(
     filter: number | GetConversationsFilter = {},
-  ): Promise<ChatConversation[]> {
+  ): Promise<Array<ChatConversation & { hasMessages: boolean }>> {
     const db = await this.getDatabase();
 
     const opts: GetConversationsFilter =
@@ -860,8 +866,19 @@ export default class MainDatabaseService {
         }
       }
 
+      const hasMessages = exists(
+        db
+          .select({ id: schema.chatMessages.id })
+          .from(schema.chatMessages)
+          .where(
+            eq(schema.chatMessages.conversationId, schema.chatConversations.id),
+          ),
+      ).mapWith(Boolean);
       const query = db
-        .select()
+        .select({
+          ...getTableColumns(schema.chatConversations),
+          hasMessages,
+        })
         .from(schema.chatConversations)
         .orderBy(desc(schema.chatConversations.updatedAt));
 

@@ -12,7 +12,7 @@ import {
 import { STUDIO_CHAT_SCOPE } from '../../../types/agentEvents';
 import { AI_WORKSPACE_ITEM_ID } from './elements';
 
-const NOTHING: ReadonlySet<string> = new Set();
+const NOTHING: ReadonlyMap<string, number> = new Map();
 
 /**
  * The sidebar items with finished work the user has not looked at, for the
@@ -20,17 +20,19 @@ const NOTHING: ReadonlySet<string> = new Set();
  * the screens its tools changed or ran something in (`navigationItemId` of
  * their tool-call renderers) have news; the AI workspace has news once one
  * of its answers ended. `shownItemId` is the item whose screen is shown:
- * what is in view is not news.
+ * what is in view is not news. Each item counts the answers that brought it
+ * news since it was last shown, so a new one blinks it again.
  */
 export const useAgentWorkPlaces = (
   shownItemId: string | undefined,
-): ReadonlySet<string> => {
+): ReadonlyMap<string, number> => {
   const renderers = useChatToolCallRenderers();
   const renderersRef = React.useRef(renderers);
   renderersRef.current = renderers;
   const shownItemIdRef = React.useRef(shownItemId);
   shownItemIdRef.current = shownItemId;
-  const [withNews, setWithNews] = React.useState<ReadonlySet<string>>(NOTHING);
+  const [withNews, setWithNews] =
+    React.useState<ReadonlyMap<string, number>>(NOTHING);
 
   React.useEffect(() => {
     // The runs going at the last look: one that is gone has ended.
@@ -62,13 +64,15 @@ export const useAgentWorkPlaces = (
         });
       followed = running;
 
-      const freshNews = news.filter((id) => id !== shownItemIdRef.current);
-      if (freshNews.length === 0) return;
-      setWithNews((previous) =>
-        freshNews.every((id) => previous.has(id))
-          ? previous
-          : new Set([...previous, ...freshNews]),
+      const freshNews = new Set(
+        news.filter((id) => id !== shownItemIdRef.current),
       );
+      if (freshNews.size === 0) return;
+      setWithNews((previous) => {
+        const next = new Map(previous);
+        freshNews.forEach((id) => next.set(id, (next.get(id) ?? 0) + 1));
+        return next;
+      });
     };
 
     lookAtEndedRuns();
@@ -80,7 +84,7 @@ export const useAgentWorkPlaces = (
     if (!shownItemId) return;
     setWithNews((previous) => {
       if (!previous.has(shownItemId)) return previous;
-      const next = new Set(previous);
+      const next = new Map(previous);
       next.delete(shownItemId);
       return next;
     });

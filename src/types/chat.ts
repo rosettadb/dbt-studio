@@ -37,7 +37,13 @@ export type {
 
 // Frontend-specific aliases for better naming consistency
 export type ChatSession =
-  import('../main/schemas/mainDatabase.schema').ChatConversation;
+  import('../main/schemas/mainDatabase.schema').ChatConversation & {
+    /**
+     * Whether a message of it was saved. Given by the list of conversations;
+     * a conversation just created does not have it yet.
+     */
+    hasMessages?: boolean;
+  };
 export type NewChatSession =
   import('../main/schemas/mainDatabase.schema').NewChatConversation;
 

@@ -252,6 +252,29 @@ describe('ChatInputBox actions next to the Send button', () => {
     registration.dispose();
   });
 
+  it('tells the action whether its chat is hidden', () => {
+    const registration = chatInputActions.add({
+      id: 'test.hello',
+      Component: Action,
+    });
+    const { rerender, unmount } = render(
+      <ChatContextProvider value={chat}>
+        <ChatInputBox sessionId={1} scope="sql" isStreaming={false} />
+      </ChatContextProvider>,
+    );
+    expect(received[received.length - 1]).toMatchObject({ isHidden: false });
+
+    rerender(
+      <ChatContextProvider value={chat}>
+        <ChatInputBox sessionId={1} scope="sql" isStreaming={false} isHidden />
+      </ChatContextProvider>,
+    );
+
+    expect(received[received.length - 1]).toMatchObject({ isHidden: true });
+    unmount();
+    registration.dispose();
+  });
+
   it('disables the action with the input and hides it where it does not apply', () => {
     const registrations = [
       chatInputActions.add({ id: 'test.hello', Component: Action }),

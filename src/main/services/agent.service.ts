@@ -1678,6 +1678,28 @@ COMBINED SUMMARY:`,
             step.toolResults?.forEach((tr: any) => {
               const toolOutput = (tr as any).output ?? (tr as any).result;
               const toolFailed = isToolResultFailure(toolOutput);
+              // Shown as they are while streaming: the chat lists the tool,
+              // and the sidebar marks the screens it worked in.
+              event.sender.send('chat:message:stream-chunk', {
+                conversationId,
+                chunk: {
+                  type: 'tool-call',
+                  toolCallId: tr.toolCallId,
+                  toolName: tr.toolName,
+                  input: (tr as any).input ?? (tr as any).args,
+                },
+                done: false,
+              });
+              event.sender.send('chat:message:stream-chunk', {
+                conversationId,
+                chunk: {
+                  type: 'tool-result',
+                  toolCallId: tr.toolCallId,
+                  toolName: tr.toolName,
+                  output: toolOutput,
+                },
+                done: false,
+              });
               collectedToolCalls.push({
                 toolName: tr.toolName,
                 toolCallId: tr.toolCallId,

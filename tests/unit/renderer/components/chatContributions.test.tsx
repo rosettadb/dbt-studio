@@ -96,6 +96,9 @@ describe('what the chat is built from', () => {
 
     expect(screenOf('readFile')).toBe('project');
     expect(screenOf('writeFile')).toBe('project');
+    // Creating or selecting a project changes what the Project screen shows
+    expect(screenOf('studio_projects_create')).toBe('project');
+    expect(screenOf('studio_projects_select')).toBe('project');
     expect(screenOf('studio_sql_query')).toBe('sql');
     expect(screenOf('studio_sql_schema_extract')).toBe('sql');
     expect(screenOf('studio_connections_test')).toBe('connections');

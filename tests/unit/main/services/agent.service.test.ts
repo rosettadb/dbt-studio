@@ -148,6 +148,8 @@ jest.mock('../../../../src/main/services/mainDatabase.service', () => ({
     setSessionMetadata: jest.fn(),
     deleteSessionMetadata: jest.fn(),
     getConversationScope: jest.fn(),
+    bindChatImageAttachments: jest.fn(),
+    getStagedChatImageAttachments: jest.fn().mockResolvedValue([]),
   },
 }));
 
@@ -647,11 +649,14 @@ describe('AgentService (Phase 1)', () => {
       new Error('stopped at the model'),
     );
     await expect(
-      AgentService.runAgent({ sender: { send: jest.fn() } } as any, {
-        conversationId: 5,
-        content: 'hello',
-        ...request,
-      } as any),
+      AgentService.runAgent(
+        { sender: { send: jest.fn() } } as any,
+        {
+          conversationId: 5,
+          content: 'hello',
+          ...request,
+        } as any,
+      ),
     ).rejects.toThrow('stopped at the model');
   };
 
@@ -696,7 +701,11 @@ describe('AgentService (Phase 1)', () => {
         enabled: true,
       });
 
-      expect(db.setSessionMetadata).toHaveBeenCalledWith(5, 'autopilot', 'true');
+      expect(db.setSessionMetadata).toHaveBeenCalledWith(
+        5,
+        'autopilot',
+        'true',
+      );
       expect(TerminalConfirmGate.isAutopilot(5)).toBe(true);
       // Of this conversation only
       expect(TerminalConfirmGate.isAutopilot(6)).toBe(false);
@@ -776,7 +785,10 @@ describe('AgentService (Phase 1)', () => {
     });
 
     it('is the project the conversation was started in', async () => {
-      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 2 });
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: 2,
+      });
 
       await expect(AgentService.resolveConversationProject(5)).resolves.toBe(
         lake,
@@ -799,14 +811,19 @@ describe('AgentService (Phase 1)', () => {
         AgentService.resolveConversationProject(5),
       ).resolves.toBeUndefined();
 
-      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 42 });
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: 42,
+      });
       await expect(
         AgentService.resolveConversationProject(5),
       ).resolves.toBeUndefined();
     });
 
     it('is none when it cannot be looked up', async () => {
-      db.getConversationScope.mockRejectedValue(new Error('database is locked'));
+      db.getConversationScope.mockRejectedValue(
+        new Error('database is locked'),
+      );
 
       await expect(
         AgentService.resolveConversationProject(5),
@@ -814,7 +831,10 @@ describe('AgentService (Phase 1)', () => {
     });
 
     it('is what a run of the AI workspace works on, whatever is selected in Studio', async () => {
-      db.getConversationScope.mockResolvedValue({ scope: 'studio', projectId: 2 });
+      db.getConversationScope.mockResolvedValue({
+        scope: 'studio',
+        projectId: 2,
+      });
 
       await runUntilTheModel({ scope: 'studio' });
 
@@ -840,6 +860,112 @@ describe('AgentService (Phase 1)', () => {
       await runUntilTheModel({});
 
       expect(db.getConversationScope).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('An answer that is not streamed', () => {
+    const db = MainDatabaseService as unknown as {
+      getSessionMetadata: jest.Mock;
+      getConversationScope: jest.Mock;
+      addMessageWithContext: jest.Mock;
+    };
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      db.getSessionMetadata.mockResolvedValue([]);
+      db.getConversationScope.mockResolvedValue(null);
+      db.addMessageWithContext.mockResolvedValue({ id: 1 });
+      (ProjectsService.getSelectedProject as jest.Mock).mockResolvedValue(
+        undefined,
+      );
+      // Streaming is switched off in Settings > AI
+      const fs = jest.requireMock('fs-extra');
+      fs.existsSync.mockReturnValue(true);
+      fs.readJson.mockResolvedValue({ chat: { streamResponses: false } });
+      (getVercelModel as jest.Mock).mockResolvedValue({
+        modelId: 'test-model',
+        provider: 'test',
+      });
+      jest
+        .spyOn(AgentService as any, 'buildFixedPromptContext')
+        .mockResolvedValue({
+          secondBrainContext: '',
+          secondBrainTools: {},
+          fixedOverheadTokens: { secondBrain: 0 },
+        });
+      jest
+        .spyOn(AgentService as any, 'buildTurnMessages')
+        .mockResolvedValue({ messages: [], breakdown: {} });
+    });
+    afterEach(() => {
+      TerminalConfirmGate.abortAll();
+      jest.restoreAllMocks();
+    });
+
+    it('sends its tools to the chat as a streamed one does, before it ends', async () => {
+      const { createProjectAgent } = jest.requireMock(
+        '../../../../src/main/services/ai/agents/projectAgent',
+      );
+      jest
+        .requireMock('../../../../src/main/services/ai/agents/baseAgentConfig')
+        .buildBaseAgentConfig.mockResolvedValue({
+          skillsPrompt: '',
+          tools: {},
+        });
+      createProjectAgent.mockResolvedValue({
+        generate: jest.fn().mockResolvedValue({
+          text: 'The query ran.',
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          steps: [
+            {
+              toolResults: [
+                {
+                  toolCallId: 't1',
+                  toolName: 'studio_sql_query',
+                  input: { sql: 'select 1' },
+                  output: { rows: [] },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      const send = jest.fn();
+
+      await AgentService.runAgent(
+        { sender: { send } } as any,
+        {
+          conversationId: 5,
+          content: 'run a query',
+        } as any,
+      );
+
+      const chunks = send.mock.calls
+        .filter(([channel]) => channel === 'chat:message:stream-chunk')
+        .map(([, payload]) => payload);
+      const toolCall = chunks.findIndex(
+        (payload) => payload.chunk?.type === 'tool-call',
+      );
+      const toolResult = chunks.findIndex(
+        (payload) => payload.chunk?.type === 'tool-result',
+      );
+      const done = chunks.findIndex((payload) => payload.done === true);
+      expect(chunks[toolCall]).toMatchObject({
+        conversationId: 5,
+        done: false,
+        chunk: {
+          toolCallId: 't1',
+          toolName: 'studio_sql_query',
+          input: { sql: 'select 1' },
+        },
+      });
+      expect(chunks[toolResult]).toMatchObject({
+        chunk: { toolCallId: 't1', output: { rows: [] } },
+      });
+      expect(toolCall).toBeGreaterThanOrEqual(0);
+      expect(toolResult).toBeGreaterThan(toolCall);
+      expect(done).toBeGreaterThan(toolResult);
     });
   });
 

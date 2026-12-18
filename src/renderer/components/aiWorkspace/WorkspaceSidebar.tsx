@@ -225,6 +225,8 @@ const DropArea: React.FC<DropAreaProps> = ({ isActive, onDrop, children }) => {
       }}
       sx={{
         borderRadius: 2,
+        // An empty place can still be dropped on while something is dragged.
+        ...(isActive ? { minHeight: 32 } : null),
         ...(isActive && isOver
           ? {
               bgcolor: 'action.hover',
@@ -625,7 +627,8 @@ interface GroupSectionProps {
   isClosed: boolean;
   /** One of its conversations has an answer that was not seen yet. */
   hasUnseen: boolean;
-  onToggle: () => void;
+  /** Not given while a search keeps every section open. */
+  onToggle?: () => void;
   isStarting: boolean;
   onStart: () => void;
   /** Given for a folder, which can be renamed and deleted. */
@@ -674,6 +677,7 @@ const GroupSection: React.FC<GroupSectionProps> = ({
             aria-expanded={!isClosed}
             title={label}
             onClick={onToggle}
+            disabled={!onToggle}
             sx={rowSx}
           >
             <Box
@@ -738,9 +742,10 @@ const GroupSection: React.FC<GroupSectionProps> = ({
         <MenuItem
           dense
           sx={{ fontSize: 13 }}
+          disabled={!onToggle}
           onClick={() => {
             setMenuPosition(undefined);
-            onToggle();
+            onToggle?.();
           }}
         >
           {isClosed ? 'Expand' : 'Collapse'}
@@ -977,13 +982,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const sectionProps = (key: string, items: ChatSession[]) => ({
     hasUnseen: items.some((session) => unseenIds.includes(session.id)),
     isClosed: !isSearching && closedGroups.has(key),
-    onToggle: () =>
-      setClosedGroups((closed) => {
-        const next = new Set(closed);
-        if (next.has(key)) next.delete(key);
-        else next.add(key);
-        return next;
-      }),
+    // A search shows every section open; what was closed stays closed for
+    // when the search is cleared.
+    onToggle: isSearching
+      ? undefined
+      : () =>
+          setClosedGroups((closed) => {
+            const next = new Set(closed);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          }),
     isStarting,
   });
 
@@ -1060,11 +1069,12 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     // them, or without grouping, Recents is the list that has the title.
     const hasMainList =
       hasGroups || (groupBy !== 'none' && folderGroups.length > 0);
+    // The pinned ones are listed too: then there is something.
     const isNothingListed =
       !hasMainList &&
       grouped.ungrouped.length === 0 &&
-      (!isSearching ||
-        (folderGroups.length === 0 && grouped.pinned.length === 0));
+      grouped.pinned.length === 0 &&
+      (!isSearching || folderGroups.length === 0);
     let title = 'Recents';
     if (hasMainList) title = groupBy === 'repo' ? 'Repos' : 'Projects';
 

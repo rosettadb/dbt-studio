@@ -27,9 +27,10 @@ import {
   useSelectProject,
 } from '../../controllers';
 import { useTabs } from '../../context/TabsProvider';
+import { useAppLayoutContext } from '../../layouts/appLayout/context';
 import { path as nodePath } from '../../lib/path';
 import { projectsServices } from '../../services';
-import { useNavigationItems } from '../sidebar/elements';
+import { AI_WORKSPACE_ITEM_ID, useNavigationItems } from '../sidebar/elements';
 import { LetterAvatar } from '../letterAvatar';
 import { HighlightedLine, toRelativePath } from '../searchInFiles';
 import { FileNode, FileSearchResult, Project } from '../../../types/backend';
@@ -139,6 +140,20 @@ export const CommandPalette: React.FC = () => {
   const { openFile, openFileAt, revealFolderInTree } = useTabs();
   const { isSidebarOpen, setIsSidebarOpen, isChatOpen, setIsChatOpen } =
     useAppContext();
+  const openAiWorkspace = useAppLayoutContext()?.openAiWorkspace;
+  // Going to a screen; the AI workspace opens over the screen that is shown,
+  // which stays as it is (its route would take that screen away). Outside
+  // the window of the screens, its route opens it.
+  const goTo = React.useCallback(
+    (element: { id: string; path: string }) => {
+      if (element.id === AI_WORKSPACE_ITEM_ID && openAiWorkspace) {
+        openAiWorkspace();
+        return;
+      }
+      navigate(element.path);
+    },
+    [openAiWorkspace, navigate],
+  );
   const registeredCommands = React.useSyncExternalStore(
     subscribeCommands,
     getCommands,
@@ -327,7 +342,7 @@ export const CommandPalette: React.FC = () => {
             label: `Go to ${element.label}`,
             description: element.description,
             icon: <ArrowForward sx={{ fontSize: 16 }} />,
-            run: () => navigate(element.path),
+            run: () => goTo(element),
           })),
         {
           id: 'command-sidebar',
@@ -366,7 +381,7 @@ export const CommandPalette: React.FC = () => {
         label: element.label,
         description: element.description,
         icon: <ArrowForward sx={{ fontSize: 16 }} />,
-        run: () => navigate(element.path),
+        run: () => goTo(element),
       }));
 
     const projectItems: PaletteItem[] = projects
@@ -513,6 +528,7 @@ export const CommandPalette: React.FC = () => {
     lowerQuery,
     selectedProject?.id,
     navigationElements,
+    goTo,
     projects,
     projectEntries,
     projectPath,

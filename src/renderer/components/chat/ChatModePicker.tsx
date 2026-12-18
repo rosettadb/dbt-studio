@@ -84,8 +84,14 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
   const pick = (next: ChatMode) => {
     setMenuAnchor(null);
     if (next === mode) return;
+    const previousToolMode = toolMode;
     onToolModeChange(next === 'ask' ? 'chat' : 'agent');
-    if (conversationId != null) setAutopilot(next === 'autopilot');
+    if (conversationId != null) {
+      // Not saved: the mode it was in stays (Ask does not become Code).
+      setAutopilot(next === 'autopilot', {
+        onError: () => onToolModeChange(previousToolMode),
+      });
+    }
   };
 
   return (

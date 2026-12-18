@@ -129,8 +129,13 @@ export interface AiWorkspace {
  * The conversations of the AI workspace: which there are, which one is
  * shown, and starting, renaming and deleting them. `active` is false while
  * the workspace is not on screen; nothing is loaded or created then.
+ * `isChatShown` is false while the workspace shows its settings or plugins
+ * over the chat: the answer of the chosen conversation is not seen then.
  */
-export const useAiWorkspace = (active: boolean): AiWorkspace => {
+export const useAiWorkspace = (
+  active: boolean,
+  isChatShown: boolean = active,
+): AiWorkspace => {
   const queryClient = useQueryClient();
   const { data: loadedSessions, isLoading: isLoadingSessions } =
     useGetChatSessions({ scope: STUDIO_CHAT_SCOPE }, { enabled: active });
@@ -169,16 +174,16 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
   }, [runningIds]);
   React.useEffect(() => {
     if (!active || !loadedSessions) return;
-    // The one that is shown is seen; a deleted one is forgotten.
+    // A deleted one is forgotten; the one that is shown is seen.
     setUnseenIds((ids) => {
       const left = ids.filter(
         (id) =>
-          id !== selectedId &&
+          (id !== selectedId || !isChatShown) &&
           loadedSessions.some((session) => session.id === id),
       );
       return left.length === ids.length ? ids : left;
     });
-  }, [active, loadedSessions, selectedId, unseenIds]);
+  }, [active, isChatShown, loadedSessions, selectedId, unseenIds]);
   React.useEffect(() => store(UNSEEN_KEY, unseenIds), [unseenIds]);
 
   const [groupBy, setGroupByState] =
@@ -310,7 +315,9 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
           !runningIds.includes(session.id) &&
           (session.projectId ?? undefined) === projectId &&
           (session.folderId ?? undefined) === folderId &&
-          session.inRecents === inRecents,
+          // A draft without a project from before Recents existed is not
+          // marked as in Recents, and is reused all the same.
+          (session.inRecents === inRecents || projectId === undefined),
       );
       if (untouched) {
         selectSession(untouched.id);
