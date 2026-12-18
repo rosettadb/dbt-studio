@@ -180,8 +180,14 @@ export const startRecording = async (
   // the user ends the recording.
   recordingTimer = setTimeout(() => {
     if (active.state !== 'recording') return;
-    if (onStoppedTalking) onStoppedTalking('silence');
-    else active.stop();
+    if (onStoppedTalking) {
+      onStoppedTalking('silence');
+      return;
+    }
+    // Held too long: the microphone closes now (stopping the recorder does
+    // not close it), and what was said waits to be sent on the release.
+    active.stop();
+    active.stream.getTracks().forEach((track) => track.stop());
   }, MAX_RECORDING_MS);
   if (onStoppedTalking) {
     stopSilenceWatch = watchForSilence(stream, (verdict) => {

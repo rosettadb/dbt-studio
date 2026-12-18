@@ -61,6 +61,9 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
   isRunning = false,
 }) => {
   const isWorkspaceLook = useChatLook() === 'workspace';
+  // Whether the assistant works when a save fails, not when it was asked.
+  const isRunningRef = React.useRef(isRunning);
+  isRunningRef.current = isRunning;
   const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
   const {
     enabled: isAutopilot,
@@ -88,8 +91,13 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
     onToolModeChange(next === 'ask' ? 'chat' : 'agent');
     if (conversationId != null) {
       // Not saved: the mode it was in stays (Ask does not become Code).
+      // A run started meanwhile has all the tools: it stays Code then, as
+      // Ask cannot be picked while the assistant works.
       setAutopilot(next === 'autopilot', {
-        onError: () => onToolModeChange(previousToolMode),
+        onError: () => {
+          if (previousToolMode === 'chat' && isRunningRef.current) return;
+          onToolModeChange(previousToolMode);
+        },
       });
     }
   };

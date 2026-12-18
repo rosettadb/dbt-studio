@@ -31,9 +31,13 @@ const mockUseGetSelectedProject = jest.fn();
 const mockUseGetProjectFiles = jest.fn();
 const mockToastError = jest.fn();
 const mockRevealFolderInTree = jest.fn();
+const mockSetIsAiWorkspace = jest.fn();
+let mockIsAiWorkspace = false;
+let mockPathname = '/app';
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
+  useLocation: () => ({ pathname: mockPathname }),
 }));
 
 jest.mock('../../../../src/renderer/hooks', () => ({
@@ -42,8 +46,8 @@ jest.mock('../../../../src/renderer/hooks', () => ({
     setIsSidebarOpen: jest.fn(),
     isChatOpen: false,
     setIsChatOpen: jest.fn(),
-    isAiWorkspace: false,
-    setIsAiWorkspace: jest.fn(),
+    isAiWorkspace: mockIsAiWorkspace,
+    setIsAiWorkspace: mockSetIsAiWorkspace,
   }),
 }));
 
@@ -160,6 +164,8 @@ const searchFinishesWith = (...fileNames: string[]) => {
 describe('CommandPalette', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsAiWorkspace = false;
+    mockPathname = '/app';
     Element.prototype.scrollIntoView = jest.fn();
     mockUseGetSelectedProject.mockReturnValue({
       data: { id: 'p1', name: 'Shop', path: PROJECT_PATH },
@@ -229,6 +235,50 @@ describe('CommandPalette', () => {
       fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
       // Outside the window of the screens: by its route
       expect(mockNavigate).toHaveBeenCalledWith('/app/ai-workspace');
+    });
+
+    it('leaves the AI workspace for the screen behind it, whose route does not change', () => {
+      mockIsAiWorkspace = true;
+      mockPathname = '/app/sql';
+      render(<CommandPalette />);
+      fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
+      fireEvent.change(screen.getByRole('combobox', { name: 'Command' }), {
+        target: { value: '>sql editor' },
+      });
+
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+
+      expect(mockSetIsAiWorkspace).toHaveBeenCalledWith(false);
+      expect(mockNavigate).toHaveBeenCalledWith('/app/sql');
+    });
+
+    it('leaves the workspace to its window for another screen, which keeps the settings in it', () => {
+      mockIsAiWorkspace = true;
+      mockPathname = '/app/flows';
+      render(<CommandPalette />);
+      fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
+      fireEvent.change(screen.getByRole('combobox', { name: 'Command' }), {
+        target: { value: '>settings' },
+      });
+
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+
+      expect(mockSetIsAiWorkspace).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith('/app/settings');
+    });
+
+    it('leaves the IDE alone for a screen when the workspace is not open', () => {
+      mockPathname = '/app/sql';
+      render(<CommandPalette />);
+      fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
+      fireEvent.change(screen.getByRole('combobox', { name: 'Command' }), {
+        target: { value: '>sql editor' },
+      });
+
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+
+      expect(mockSetIsAiWorkspace).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith('/app/sql');
     });
 
     it('opens the AI workspace over the screen that is shown, without its route', () => {

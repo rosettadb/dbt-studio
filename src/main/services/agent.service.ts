@@ -1669,10 +1669,6 @@ COMBINED SUMMARY:`,
             result.reasoning?.map((p: any) => p.text).join('') ??
             '';
 
-          if (fullContent) {
-            collectedParts.push({ type: 'text', text: fullContent });
-          }
-
           // Collect tool calls from steps for persistence
           result.steps?.forEach((step: any, idx: number) => {
             step.toolResults?.forEach((tr: any) => {
@@ -1719,6 +1715,10 @@ COMBINED SUMMARY:`,
               });
             });
           });
+          // The answer comes after its tools, as it is shown.
+          if (fullContent) {
+            collectedParts.push({ type: 'text', text: fullContent });
+          }
 
           sendChunk({ conversationId, chunk: fullContent, done: false });
           sendChunk({

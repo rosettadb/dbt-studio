@@ -60,7 +60,7 @@ const renderPicker = (props: Partial<Props> = {}) => {
       />
     </QueryClientProvider>,
   );
-  return { ...view, onToolModeChange };
+  return { ...view, onToolModeChange, queryClient };
 };
 
 const pickerButton = () => screen.getByRole('button', { name: /^Mode: / });
@@ -204,6 +204,45 @@ describe('ChatModePicker', () => {
         'Autopilot could not be switched: disk full',
       ),
     );
+  });
+
+  it('stays in Code when the save fails after a run was started in Autopilot', async () => {
+    let failSave: (error: Error) => void = () => undefined;
+    mockSetAutopilot.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((_resolve, reject) => {
+          failSave = reject;
+        }),
+    );
+    const { onToolModeChange, rerender, queryClient } = renderPicker({
+      toolMode: 'chat',
+    });
+    await waitFor(() => expect(mockGetAutopilot).toHaveBeenCalled());
+    openMenu();
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: /^Autopilot/ }),
+    );
+    await waitFor(() => expect(mockSetAutopilot).toHaveBeenCalled());
+
+    // Sent before the save settled: the run has all the tools
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ChatModePicker
+          conversationId={5}
+          toolMode="agent"
+          onToolModeChange={onToolModeChange}
+          isRunning
+        />
+      </QueryClientProvider>,
+    );
+    failSave(new Error('disk full'));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Autopilot could not be switched: disk full',
+      ),
+    );
+    expect(onToolModeChange).not.toHaveBeenCalledWith('chat');
   });
 
   it('stays in Ask when Autopilot could not be saved', async () => {

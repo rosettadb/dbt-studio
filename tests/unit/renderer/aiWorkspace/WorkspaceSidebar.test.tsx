@@ -332,8 +332,13 @@ describe('searching the conversations by name', () => {
     fireEvent.change(search(), { target: { value: 'churn' } });
 
     const shopGroup = screen.getByRole('button', { name: 'Shop' });
-    expect(shopGroup).toBeDisabled();
+    // Still reachable with the keyboard, so its buttons can be shown
+    expect(shopGroup).toBeEnabled();
+    expect(shopGroup).toHaveAttribute('aria-disabled', 'true');
+    shopGroup.focus();
+    expect(shopGroup).toHaveFocus();
     fireEvent.click(shopGroup);
+    expect(shopGroup).toHaveAttribute('aria-expanded', 'true');
     expect(rowTitles()).toEqual(['Churn model']);
     fireEvent.click(rowAction('More for Shop'));
     expect(

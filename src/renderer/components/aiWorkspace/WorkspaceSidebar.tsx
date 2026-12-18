@@ -677,7 +677,9 @@ const GroupSection: React.FC<GroupSectionProps> = ({
             aria-expanded={!isClosed}
             title={label}
             onClick={onToggle}
-            disabled={!onToggle}
+            // Still reachable with Tab while a search keeps it open: its
+            // buttons show when it has the focus.
+            aria-disabled={onToggle ? undefined : true}
             sx={rowSx}
           >
             <Box

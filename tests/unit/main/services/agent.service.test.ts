@@ -966,6 +966,16 @@ describe('AgentService (Phase 1)', () => {
       expect(toolCall).toBeGreaterThanOrEqual(0);
       expect(toolResult).toBeGreaterThan(toolCall);
       expect(done).toBeGreaterThan(toolResult);
+
+      // Saved in the order it was shown: the tool, then the answer
+      const saved = db.addMessageWithContext.mock.calls.find(
+        ([, message]) => message.role === 'assistant',
+      );
+      expect(
+        saved?.[1].metadata.orderedParts.map(
+          (part: { type: string }) => part.type,
+        ),
+      ).toEqual(['tool-call', 'text']);
     });
   });
 

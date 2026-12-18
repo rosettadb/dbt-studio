@@ -24,6 +24,7 @@ import {
 } from '../../../../src/extensions/voice/renderer/VoiceButtons';
 import {
   bindVoice,
+  MAX_RECORDING_MS,
   getVoiceState,
   isVoiceModeOnFor,
   refreshCapabilities,
@@ -443,6 +444,29 @@ describe('Voice extension', () => {
         expect(props.setText).toHaveBeenCalledWith('show me the orders'),
       );
       expect(props.send).not.toHaveBeenCalled();
+    });
+
+    it('closes the microphone when held too long, and still sends what was said on the release', async () => {
+      const timers = jest.spyOn(global, 'setTimeout');
+      const props = inputProps();
+      render(<DictateButton {...props} />);
+      await holdDown();
+      const limit = timers.mock.calls.find(
+        ([, delay]) => delay === MAX_RECORDING_MS,
+      );
+      timers.mockRestore();
+      expect(limit).toBeDefined();
+      track.stop.mockClear();
+
+      act(() => (limit![0] as () => void)());
+
+      expect(track.stop).toHaveBeenCalled();
+      expect(FakeRecorder.last?.state).toBe('inactive');
+      await talk();
+      await letGo();
+      await waitFor(() =>
+        expect(props.send).toHaveBeenCalledWith('show me the orders'),
+      );
     });
 
     it('drops the recording when another conversation is shown while it is held', async () => {

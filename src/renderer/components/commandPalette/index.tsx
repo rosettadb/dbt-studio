@@ -18,7 +18,7 @@ import {
   InsertDriveFileOutlined,
   Search as SearchIcon,
 } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
   useGetProjectFiles,
@@ -137,9 +137,16 @@ const getFolderInsideProject = (
 export const CommandPalette: React.FC = () => {
   const theme = useTheme();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { openFile, openFileAt, revealFolderInTree } = useTabs();
-  const { isSidebarOpen, setIsSidebarOpen, isChatOpen, setIsChatOpen } =
-    useAppContext();
+  const {
+    isSidebarOpen,
+    setIsSidebarOpen,
+    isChatOpen,
+    setIsChatOpen,
+    isAiWorkspace,
+    setIsAiWorkspace,
+  } = useAppContext();
   const openAiWorkspace = useAppLayoutContext()?.openAiWorkspace;
   // Going to a screen; the AI workspace opens over the screen that is shown,
   // which stays as it is (its route would take that screen away). Outside
@@ -150,9 +157,15 @@ export const CommandPalette: React.FC = () => {
         openAiWorkspace();
         return;
       }
+      // The screen behind the workspace: its route does not change, so the
+      // window of the screens does not see it and the workspace is left
+      // here (another route leaves it there, the settings stay in it).
+      if (isAiWorkspace && element.path === pathname) {
+        setIsAiWorkspace?.(false);
+      }
       navigate(element.path);
     },
-    [openAiWorkspace, navigate],
+    [openAiWorkspace, isAiWorkspace, setIsAiWorkspace, pathname, navigate],
   );
   const registeredCommands = React.useSyncExternalStore(
     subscribeCommands,
