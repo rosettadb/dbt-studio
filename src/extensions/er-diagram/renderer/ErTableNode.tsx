@@ -60,12 +60,14 @@ const hiddenHandleStyle: React.CSSProperties = {
  * `isFocus` marks the table whose page the diagram is on.
  * `selfLoopColumns` are the columns that point at this same table.
  * `isSelected` is the clicked table; `isDimmed` a table not linked to it.
+ * `isLinkEnd` is a table at either end of the clicked line.
  * `onHide` hides the table; the clicked table shows a button for it.
  */
 export type ErTableNodeData = ErTable & {
   isFocus?: boolean;
   selfLoopColumns?: Set<string>;
   isSelected?: boolean;
+  isLinkEnd?: boolean;
   isDimmed?: boolean;
   onHide?: (tableId: string) => void;
 };
@@ -121,8 +123,11 @@ export const ErTableNode = memo(({ id, data }: NodeProps<ErTableNodeData>) => {
           width: ER_NODE_WIDTH,
           borderRadius: 1.5,
           borderColor:
-            data.isFocus || data.isSelected ? 'primary.main' : undefined,
-          borderWidth: data.isFocus || data.isSelected ? 2 : undefined,
+            data.isFocus || data.isSelected || data.isLinkEnd
+              ? 'primary.main'
+              : undefined,
+          borderWidth:
+            data.isFocus || data.isSelected || data.isLinkEnd ? 2 : undefined,
           opacity: data.isDimmed ? 0.25 : 1,
           transition: 'opacity 150ms',
           overflow: 'hidden',
