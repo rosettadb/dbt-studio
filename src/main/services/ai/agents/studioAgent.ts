@@ -18,6 +18,7 @@ import {
   USE_TOOLS,
   createToolDiscovery,
   deferAiToolsets,
+  guidesOfActive,
   withToolDiscovery,
   type DeferredToolset,
 } from '../discovery/toolDiscovery';
@@ -253,6 +254,7 @@ export async function createStudioAgent(
           projectPath: project.path,
           conversationId,
           mainWindow: base.mainWindow,
+          studioAgent: true,
         })
       : {};
   const projectToolsets = project ? projectToolsetsFor(project.type) : [];
@@ -325,12 +327,34 @@ export async function createStudioAgent(
           },
         ]
       : []),
+    // A project toolset (pipelines, ...) brings its guidance and its
+    // project context, as the project agent has them in its instructions;
+    // the Studio agent gets them when it switches the set on.
     ...projectToolsets.map((toolset) => ({
       id: toolset.id,
       description: summaryOf(toolset.tools),
       tools: toolset.createTools(project!.path),
+      // The toolset's own text and context, the ones the project agent
+      // gets: one source for the pipeline rules (the YAML format, the
+      // plugins), kept by the extension that owns them.
+      guide: async () => {
+        const context = toolset.context
+          ? await toolset.context.build(project!.path, {
+              hasDbt: !project!.type || project!.type === 'dbt',
+            })
+          : undefined;
+        return [
+          toolset.promptSection ?? '',
+          context && toolset.context
+            ? `<${toolset.context.tag}>\n${context}\n</${toolset.context.tag}>`
+            : '',
+        ]
+          .filter((part) => part.trim())
+          .join('\n\n');
+      },
     })),
     ...(await deferAiToolsets(listAiToolsets(), {
+      studioAgent: true,
       conversationId,
       connectionId: options.connection?.id,
       notebookId: options.notebookId,
@@ -378,6 +402,7 @@ export async function createStudioAgent(
     deferred,
     initiallyActive: await switchedOnToolsets(conversationId),
   });
+  const activeGuides = await guidesOfActive(deferred, discovery);
 
   return new ToolLoopAgent({
     model: base.model as any,
@@ -385,6 +410,7 @@ export async function createStudioAgent(
     // (the memory).
     instructions: [
       instructionsOf(options, discovery.instructions),
+      activeGuides,
       runtime.instructions,
     ]
       .filter(Boolean)
