@@ -540,6 +540,7 @@ const MarkdownCodeBlock = ({
             </IconButton>
           </Tooltip>
           {editingFilePath &&
+            !isWorkspaceLook &&
             !window.location.hash.includes('/sql') &&
             !window.location.hash.includes('/notebooks') && (
               <Tooltip title={applied ? 'Applied!' : 'Apply to current file'}>
