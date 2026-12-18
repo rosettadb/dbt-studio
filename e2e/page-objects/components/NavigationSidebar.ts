@@ -202,6 +202,27 @@ export class NavigationSidebarComponent extends BasePage {
   }
 
   /**
+   * Expect a navigation item's row to be highlighted as the shown one. The AI
+   * workspace opens over the screen without a route of its own, so while
+   * it is open the route's `active` class says nothing; the highlight does.
+   * The mouse moves away first, since hovering a row also tints it.
+   */
+  async expectHighlightedItem(item: NavItem): Promise<void> {
+    await this.page.mouse.move(0, 0);
+    const row = this.getByTestId(`nav-item-${item}`).locator('li').first();
+    await expect(row).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+
+  /**
+   * Expect a navigation item's row not to be highlighted
+   */
+  async expectNotHighlightedItem(item: NavItem): Promise<void> {
+    await this.page.mouse.move(0, 0);
+    const row = this.getByTestId(`nav-item-${item}`).locator('li').first();
+    await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+
+  /**
    * Expect a navigation item to be visible
    */
   async expectNavItemVisible(item: NavItem): Promise<void> {
