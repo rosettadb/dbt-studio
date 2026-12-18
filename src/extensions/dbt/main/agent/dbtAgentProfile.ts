@@ -47,9 +47,15 @@ export const dbtAgentProfile: ProjectAgentProfile = {
     conversationId,
     mainWindow,
     onFileWritten,
+    studioAgent,
   }) => ({
-    ...createDbtTools(projectPath, onFileWritten, mainWindow),
-    ...createStudioCliTools({ projectPath, conversationId, mainWindow }),
+    ...createDbtTools(projectPath, onFileWritten, mainWindow, { studioAgent }),
+    ...createStudioCliTools({
+      projectPath,
+      conversationId,
+      mainWindow,
+      studioAgent,
+    }),
   }),
   createUnboundTools: () => dbtTools,
   // The user switches "run dbt commands" on as `runDbtCommand`; in a project

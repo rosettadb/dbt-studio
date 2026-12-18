@@ -9,7 +9,11 @@ import {
   getStoredPageRun,
   runStoredPage,
 } from '../../../src/extensions/analytics/main/analyticsPageRun';
-import { createStudioAnalyticsPagesTools } from '../../../src/extensions/analytics/main/analyticsPages.tools';
+import {
+  createStudioAnalyticsPageCreateTool,
+  createStudioAnalyticsPagesTools,
+} from '../../../src/extensions/analytics/main/analyticsPages.tools';
+import { evidenceComponentRef } from '../../../src/extensions/analytics/main/analyticsAgent.prompts';
 import { analyticsPagesToolset } from '../../../src/extensions/analytics/main/analyticsToolset';
 import { TerminalConfirmGate } from '../../../src/main/services/ai/tools/terminalConfirmGate';
 
@@ -29,6 +33,7 @@ jest.mock(
       list: jest.fn(),
       get: jest.fn(),
       update: jest.fn(),
+      create: jest.fn(),
     },
   }),
 );
@@ -605,5 +610,87 @@ describe('the Analytics page tools', () => {
         run(tools().analytics_page_db_read, { pageId: 'p2' }),
       ).resolves.toMatchObject({ id: 'p2' });
     });
+  });
+});
+
+describe('the Analytics toolset for the AI workspace (Studio agent)', () => {
+  const screenTools = [
+    'analytics_active_page_read',
+    'analytics_active_page_write',
+    'analytics_active_page_run',
+    'analytics_active_page_get_results',
+    'analytics_pages_list',
+    'analytics_page_db_read',
+  ];
+
+  it('gives the Analytics screen agent the same tools as before', async () => {
+    const tools = await analyticsPagesToolset.createTools({
+      conversationId: 1,
+      connectionId: 'c1',
+      pageId: 'p1',
+    });
+    expect(Object.keys(tools).sort()).toEqual([...screenTools].sort());
+  });
+
+  it('adds the create tool for the Studio agent', async () => {
+    const tools = await analyticsPagesToolset.createTools({
+      conversationId: 1,
+      studioAgent: true,
+    });
+    expect(Object.keys(tools).sort()).toEqual(
+      [...screenTools, 'analytics_page_create'].sort(),
+    );
+  });
+
+  it('has a guide with the page format and the component reference', async () => {
+    const guide = await analyticsPagesToolset.guide!({ conversationId: 1 });
+    expect(guide).toContain('analytics_page_create');
+    expect(guide).toContain('## Analytics Page Format');
+    expect(guide).toContain('<Row>');
+    expect(guide).toContain(evidenceComponentRef.trim().slice(0, 200));
+  });
+
+  it('creates a page with a route no page of the connection has', async () => {
+    getAgentContext.mockReturnValue(undefined);
+    pages.list.mockResolvedValue([
+      { routePath: '/university-overview' },
+    ] as any);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+
+    const result = await (create as any).execute(
+      { title: 'University Overview', connectionId: 'c1' },
+      { toolCallId: 't', messages: [] },
+    );
+
+    expect(pages.create).toHaveBeenCalledWith('c1', {
+      title: 'University Overview',
+      routePath: '/university-overview-2',
+      markdownContent: '---\ntitle: "University Overview"\n---\n',
+    });
+    expect(send).toHaveBeenCalledWith('analyticsPages:changed', {
+      connectionId: 'c1',
+      pageId: 'new-page',
+    });
+    expect(result).toMatchObject({ success: true, pageId: 'new-page' });
+  });
+
+  it('asks for a connection when the chat has none', async () => {
+    getAgentContext.mockReturnValue(undefined);
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+    await expect(
+      (create as any).execute(
+        { title: 'X' },
+        { toolCallId: 't', messages: [] },
+      ),
+    ).resolves.toMatchObject({ ok: false });
   });
 });

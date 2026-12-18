@@ -1,5 +1,6 @@
 import type { AiToolset } from '../../../extensionApi/main';
 import { createStudioNotebooksTools } from './notebooks.tools';
+import { studioNotebooksGuide } from './notebooksAgent.prompts';
 import { createPythonNotebookTools } from './pythonNotebook.tools';
 import { createNotebookLibraryTools } from './notebookLibrary.tools';
 import {
@@ -239,4 +240,6 @@ export const notebookToolset: AiToolset = {
         (await notebookKindOf({ connectionId, notebookId })) === 'python',
       { connectionId, notebookId },
     ),
+  // For the Studio agent, which has no Notebooks prompt of its own.
+  guide: () => studioNotebooksGuide,
 };

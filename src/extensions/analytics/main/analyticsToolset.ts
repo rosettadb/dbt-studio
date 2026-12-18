@@ -1,5 +1,9 @@
 import type { AiToolset } from '../../../extensionApi/main';
-import { createStudioAnalyticsPagesTools } from './analyticsPages.tools';
+import { studioAnalyticsGuide } from './analyticsAgent.prompts';
+import {
+  createStudioAnalyticsPageCreateTool,
+  createStudioAnalyticsPagesTools,
+} from './analyticsPages.tools';
 
 /** The tools that work on the Analytics pages of a connection. */
 export const analyticsPagesToolset: AiToolset = {
@@ -39,9 +43,25 @@ export const analyticsPagesToolset: AiToolset = {
       description: 'Read a stored Analytics page of a connection',
       readOnly: true,
     },
+    {
+      name: 'analytics_page_create',
+      description:
+        'Create an Analytics page on a connection (AI workspace only)',
+      readOnly: false,
+    },
   ],
   // A chat that was opened on a page works on that page unless a tool is
-  // called with other ids.
-  createTools: ({ conversationId, connectionId, pageId }) =>
-    createStudioAnalyticsPagesTools(conversationId, { connectionId, pageId }),
+  // called with other ids. The Studio agent (AI workspace) can also create
+  // pages; the Analytics screen agent works on the open one.
+  createTools: ({ conversationId, connectionId, pageId, studioAgent }) => ({
+    ...createStudioAnalyticsPagesTools(conversationId, {
+      connectionId,
+      pageId,
+    }),
+    ...(studioAgent
+      ? createStudioAnalyticsPageCreateTool(conversationId, { connectionId })
+      : {}),
+  }),
+  // For the Studio agent, which has no Analytics prompt of its own.
+  guide: () => studioAnalyticsGuide,
 };

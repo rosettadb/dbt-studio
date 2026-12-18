@@ -540,6 +540,7 @@ const MarkdownCodeBlock = ({
             </IconButton>
           </Tooltip>
           {editingFilePath &&
+            !isWorkspaceLook &&
             !window.location.hash.includes('/sql') &&
             !window.location.hash.includes('/notebooks') && (
               <Tooltip title={applied ? 'Applied!' : 'Apply to current file'}>
@@ -912,15 +913,33 @@ export const MessageRenderer: React.FC<MessageRendererProps> = ({
             </ToggleSection>
           </Box>
         )}
-        <div className="markdown-content">
-          <Markdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[rehypeHighlight]}
-            components={markdownComponents}
+        {isWorkspaceLook ? (
+          // AI workspace: what the user typed or pasted, as written. No
+          // markdown, so code blocks get no code cards (Copy, Apply to
+          // current file) and SQL gets no widget; those belong to answers.
+          <Typography
+            component="div"
+            className="user-message-text"
+            sx={{
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              fontSize: 'inherit',
+              lineHeight: 1.55,
+            }}
           >
             {displayContent}
-          </Markdown>
-        </div>
+          </Typography>
+        ) : (
+          <div className="markdown-content">
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeHighlight]}
+              components={markdownComponents}
+            >
+              {displayContent}
+            </Markdown>
+          </div>
+        )}
       </Container>
     </Box>
   ) : (
