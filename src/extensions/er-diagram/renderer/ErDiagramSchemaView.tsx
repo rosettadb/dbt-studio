@@ -1,18 +1,16 @@
 import React from 'react';
-import { Box, Button, Typography } from '@mui/material';
-import { AccountTree, ArrowBack } from '@mui/icons-material';
+import { Box, Typography } from '@mui/material';
+import { AccountTree } from '@mui/icons-material';
 import type {
   SchemaView,
   SchemaViewProps,
 } from '../../../extensionApi/renderer';
-import { STUDIO_WORKSPACES } from '../../../extensionApi/renderer';
-import { schemaViewRegistry } from '../../../extensionHost/renderer/contributions.renderer';
-import { duckLakeInstanceIdOf } from '../../../shared/duckLakeInstanceIds';
+import { duckLakeInstanceIdOf } from '../../../extensionApi/studio/ducklakeShared';
 import { ErDiagramPanel } from './ErDiagramPanel';
 
 /**
- * The ER diagram as a schema view of the SQL Editor: opened from the
- * right-click menu of a schema, shown in place of the editor.
+ * The ER diagram as a schema view of the SQL Editor: opened from a schema in
+ * the Data tree, shown in a tab of its own.
  */
 export const ErDiagramSchemaView: React.FC<SchemaViewProps> = ({
   connectionId,
@@ -22,7 +20,7 @@ export const ErDiagramSchemaView: React.FC<SchemaViewProps> = ({
   schemaNames,
   isLoading,
   error,
-  onClose,
+  onSchemaChange,
 }) => {
   const duckLakeInstanceId = duckLakeInstanceIdOf(connectionId);
   return (
@@ -42,14 +40,9 @@ export const ErDiagramSchemaView: React.FC<SchemaViewProps> = ({
         isLoading={isLoading}
         error={error}
         headerSx={{ px: 2, py: 1.5 }}
-        headerStart={
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Button size="small" startIcon={<ArrowBack />} onClick={onClose}>
-              Back to editor
-            </Button>
-            <Typography variant="subtitle1">ER Diagram</Typography>
-          </Box>
-        }
+        headerStart={<Typography variant="subtitle1">ER Diagram</Typography>}
+        // The tab is named after the schema shown.
+        onSchemaChange={onSchemaChange}
       />
     </Box>
   );
@@ -62,6 +55,3 @@ export const erDiagramSchemaView: SchemaView = {
   icon: AccountTree,
   Component: ErDiagramSchemaView,
 };
-
-// Studio's own schema view, added the way an extension adds one.
-schemaViewRegistry(STUDIO_WORKSPACES.sql).add(erDiagramSchemaView);

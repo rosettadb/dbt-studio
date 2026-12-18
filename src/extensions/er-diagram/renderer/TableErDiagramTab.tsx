@@ -3,15 +3,11 @@ import { Alert, Box, CircularProgress, Typography } from '@mui/material';
 import {
   useDuckLakeInstance,
   useDuckLakeSchema,
-} from '../../../controllers/duckLake.controller';
-import {
-  ErDiagram,
-  buildErGraph,
-  duckLakeErTables,
-  erTableId,
-  relatedTablesGraph,
-} from '../../erDiagram';
-import { erLayoutKey } from '../../erDiagram/erDiagramStorage';
+} from '../../../extensionApi/studio/controllers';
+import { ErDiagram } from './ErDiagram';
+import { buildErGraph, erTableId, relatedTablesGraph } from './buildErGraph';
+import { duckLakeErTables } from './duckLakeErTables';
+import { erLayoutKey } from './erDiagramStorage';
 
 interface TableErDiagramTabProps {
   instanceId: string;

@@ -1,4 +1,4 @@
-import type { DuckLakeSchemaInfo } from '../../../types/duckLake';
+import type { DuckLakeSchemaInfo } from '../../../extensionApi/studio/types';
 import type { ErTableInput } from './buildErGraph';
 
 /** Every schema in DuckLake's schema dump, also the ones without tables. */

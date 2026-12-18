@@ -1,23 +1,23 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { ErDiagram } from '../../../../../src/renderer/components/erDiagram/ErDiagram';
+import { ErDiagram } from '../../../../src/extensions/er-diagram/renderer/ErDiagram';
 import {
   buildErGraph,
   type ErColumnInput,
   type ErGraph,
   type ErTableInput,
-} from '../../../../../src/renderer/components/erDiagram/buildErGraph';
+} from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
 import {
   ER_HEADER_HEIGHT,
   ER_NODE_WIDTH,
   ER_ROW_HEIGHT,
-} from '../../../../../src/renderer/components/erDiagram/ErTableNode';
+} from '../../../../src/extensions/er-diagram/renderer/ErTableNode';
 import {
   erLayoutKey,
   loadErLayout,
   saveErLayout,
-} from '../../../../../src/renderer/components/erDiagram/erDiagramStorage';
+} from '../../../../src/extensions/er-diagram/renderer/erDiagramStorage';
 
 // React Flow can't measure or draw in jsdom. The stub keeps the props the
 // diagram gives it, so the tests can read the tables and lines and call

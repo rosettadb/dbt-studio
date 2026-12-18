@@ -23,6 +23,7 @@ export type {
   CloudPipelineData,
   CloudStepStatus,
 } from '../../types/cloudAction';
+export type { DuckLakeSchemaInfo } from '../../types/duckLake';
 export type { TaskRecord } from '../../types/ipc';
 export type {
   CompletionItem,

@@ -4,14 +4,14 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   ErDiagramPanel,
   LARGE_SCHEMA_TABLES,
-} from '../../../../../src/renderer/components/erDiagram/ErDiagramPanel';
+} from '../../../../src/extensions/er-diagram/renderer/ErDiagramPanel';
 import type {
   ErGraph,
   ErTableInput,
-} from '../../../../../src/renderer/components/erDiagram/buildErGraph';
+} from '../../../../src/extensions/er-diagram/renderer/buildErGraph';
 
 // React Flow can't lay out in jsdom; the stub shows what it was given.
-jest.mock('../../../../../src/renderer/components/erDiagram/ErDiagram', () => ({
+jest.mock('../../../../src/extensions/er-diagram/renderer/ErDiagram', () => ({
   ErDiagram: ({
     graph,
     layoutKey,
@@ -103,6 +103,22 @@ describe('ErDiagramPanel', () => {
     fireEvent.click(screen.getByRole('option', { name: 'audit' }));
 
     expect(screen.getByTestId('diagram')).toHaveTextContent('events');
+  });
+
+  it('tells its host the schema picked in the dropdown', () => {
+    const onSchemaChange = jest.fn();
+    wrap(
+      <ErDiagramPanel
+        tables={tables}
+        initialSchema="sales"
+        onSchemaChange={onSchemaChange}
+      />,
+    );
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Schema/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'audit' }));
+
+    expect(onSchemaChange).toHaveBeenCalledWith('audit');
   });
 
   it('shows only the kinds of line the diagram has in the legend', () => {
@@ -331,6 +347,49 @@ describe('ErDiagramPanel', () => {
         JSON.stringify(['conn-1', 'sales']),
       );
       expect(diagram).toHaveAttribute('data-export-name', 'sales');
+    });
+
+    it('remembers the layout and schema of an unnamed schema too', () => {
+      const unnamed = [{ ...tables[0], schema: '' }];
+      wrap(
+        <ErDiagramPanel
+          tables={unnamed}
+          storageKey="conn-1"
+          initialSchema=""
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveAttribute(
+        'data-layout-key',
+        JSON.stringify(['conn-1', '']),
+      );
+      expect(
+        window.localStorage.getItem('dbt-studio:er-diagram:last-schema:conn-1'),
+      ).toBe(JSON.stringify(''));
+    });
+
+    it('brings back a remembered unnamed schema next to named ones', () => {
+      window.localStorage.setItem(
+        'dbt-studio:er-diagram:last-schema:conn-1',
+        JSON.stringify(''),
+      );
+      const withUnnamed = [
+        { ...tables[0], schema: '' },
+        { ...tables[2], schema: 'main' },
+      ];
+
+      wrap(
+        <ErDiagramPanel
+          tables={withUnnamed}
+          storageKey="conn-1"
+          defaultSchema="main"
+        />,
+      );
+
+      expect(screen.getByTestId('diagram')).toHaveTextContent('customers');
+      expect(
+        window.localStorage.getItem('dbt-studio:er-diagram:last-schema:conn-1'),
+      ).toBe(JSON.stringify(''));
     });
 
     it('remembers nothing without a storage key', () => {

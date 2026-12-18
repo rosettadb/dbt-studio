@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { SqlTabManager } from '../../../../src/extensions/sql/renderer/sqlTabs';
 import { SqlTabState } from '../../../../src/extensions/sql/renderer/types';
+import type { SchemaView } from '../../../../src/extensionApi/renderer';
 
 const tab: SqlTabState = {
   id: 't1',
@@ -54,5 +55,61 @@ describe('SqlTabManager context menu copy', () => {
     fireEvent.click(screen.getByText(label));
 
     expect(setData).toHaveBeenCalledWith('text/plain', expected);
+  });
+});
+
+describe('SqlTabManager schema view tabs', () => {
+  const erView: SchemaView = {
+    id: 'er-diagram',
+    label: 'Show ER diagram',
+    icon: () => <svg data-testid="er-view-icon" />,
+    Component: () => null,
+  };
+  const erTab: SqlTabState = {
+    ...tab,
+    id: 't2',
+    query: '',
+    schemaView: { viewId: 'er-diagram', schema: 'sales' },
+  };
+  const renderTabs = (tabs: SqlTabState[], onClose = jest.fn()) =>
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <SqlTabManager
+          tabs={tabs}
+          activeTabId="t2"
+          onSelect={jest.fn()}
+          onClose={onClose}
+          onReorder={jest.fn()}
+          schemaViews={[erView]}
+        />
+      </ThemeProvider>,
+    );
+
+  it("is named after its schema, with its view's icon", () => {
+    renderTabs([tab, erTab]);
+    expect(screen.getByText('sales')).toBeInTheDocument();
+    expect(screen.getByTestId('er-view-icon')).toBeInTheDocument();
+    expect(screen.getByText('my_postgres')).toBeInTheDocument();
+  });
+
+  it('names an unnamed default schema "default"', () => {
+    renderTabs([
+      { ...erTab, schemaView: { viewId: 'er-diagram', schema: '' } },
+    ]);
+    expect(screen.getByText('default')).toBeInTheDocument();
+  });
+
+  it('closes with its close button', () => {
+    const onClose = jest.fn();
+    renderTabs([erTab], onClose);
+    fireEvent.click(screen.getByRole('button', { name: 'Close sales tab' }));
+    expect(onClose).toHaveBeenCalledWith('t2');
+  });
+
+  it('has no Copy Query entry: it has no query', () => {
+    renderTabs([erTab]);
+    fireEvent.contextMenu(screen.getByText('sales'));
+    expect(screen.queryByText('Copy Query')).not.toBeInTheDocument();
+    expect(screen.getByText('Copy Connection Name')).toBeInTheDocument();
   });
 });

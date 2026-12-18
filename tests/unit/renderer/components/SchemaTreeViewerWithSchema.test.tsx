@@ -217,4 +217,66 @@ describe('SchemaTreeViewerWithSchema', () => {
       columns: ['id'],
     });
   });
+
+  describe('schema row buttons', () => {
+    const DiagramIcon = () => <svg data-testid="diagram-icon" />;
+    const action = (onSelect = jest.fn()) => ({
+      id: 'er-diagram',
+      label: 'Show ER diagram',
+      icon: DiagramIcon,
+      onSelect,
+    });
+
+    it('shows none without schema actions', () => {
+      renderTree();
+      expect(
+        screen.queryByTestId('schema-tree-row-action-er-diagram'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('puts a button on schema rows only', () => {
+      renderTree({ schemaActions: [action()] });
+      const button = screen.getByTestId('schema-tree-row-action-er-diagram');
+      expect(screen.getByTestId('schema-tree-schema')).toContainElement(button);
+      expect(button).toHaveAccessibleName('Show ER diagram: sales');
+
+      expandSchema();
+      expect(screen.getAllByTestId('schema-tree-table')).toHaveLength(1);
+      expect(
+        screen.getAllByTestId('schema-tree-row-action-er-diagram'),
+      ).toHaveLength(1);
+    });
+
+    it('runs the action for its schema without expanding it', () => {
+      const onSelect = jest.fn();
+      renderTree({ schemaActions: [action(onSelect)] });
+
+      fireEvent.click(screen.getByTestId('schema-tree-row-action-er-diagram'));
+
+      expect(onSelect).toHaveBeenCalledWith('sales');
+      expect(screen.queryByTestId('schema-tree-table')).not.toBeInTheDocument();
+    });
+
+    it('keeps Enter on the button from expanding the schema', () => {
+      renderTree({ schemaActions: [action()] });
+      fireEvent.keyDown(
+        screen.getByTestId('schema-tree-row-action-er-diagram'),
+        { key: 'Enter' },
+      );
+      expect(screen.queryByTestId('schema-tree-table')).not.toBeInTheDocument();
+    });
+
+    it('names the button of the unnamed default schema "default"', () => {
+      const onSelect = jest.fn();
+      renderTree({
+        schema: [{ ...tables[0], schema: '' }],
+        schemaActions: [action(onSelect)],
+      });
+      const button = screen.getByTestId('schema-tree-row-action-er-diagram');
+      expect(button).toHaveAccessibleName('Show ER diagram: default');
+
+      fireEvent.click(button);
+      expect(onSelect).toHaveBeenCalledWith('');
+    });
+  });
 });

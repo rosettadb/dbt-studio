@@ -1,11 +1,8 @@
 import React, { useMemo } from 'react';
 import { Box } from '@mui/material';
-import { useDuckLakeSchema } from '../../controllers/duckLake.controller';
-import {
-  ErDiagramPanel,
-  duckLakeErTables,
-  duckLakeSchemaNames,
-} from '../erDiagram';
+import { useDuckLakeSchema } from '../../../extensionApi/studio/controllers';
+import { ErDiagramPanel } from './ErDiagramPanel';
+import { duckLakeErTables, duckLakeSchemaNames } from './duckLakeErTables';
 
 /**
  * The instance's ER Diagram tab: every schema, one at a time. The schema is
