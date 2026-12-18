@@ -675,6 +675,10 @@ describe('the Analytics toolset for the AI workspace (Studio agent)', () => {
       routePath: '/university-overview-2',
       markdownContent: '---\ntitle: "University Overview"\n---\n',
     });
+    expect(send).toHaveBeenCalledWith('analyticsPages:changed', {
+      connectionId: 'c1',
+      pageId: 'new-page',
+    });
     expect(result).toMatchObject({ success: true, pageId: 'new-page' });
   });
 

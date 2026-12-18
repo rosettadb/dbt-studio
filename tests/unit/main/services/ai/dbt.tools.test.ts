@@ -119,10 +119,20 @@ describe('executeDbtCommand: project agent and Studio agent', () => {
     });
 
     it('runs dbt with its usual environment', async () => {
-      succeed();
-      await run('run');
-      const options = spawnMock.mock.calls[0][2] as any;
-      expect(options.env.DBT_USE_COLORS).toBeUndefined();
+      const previous = process.env.DBT_USE_COLORS;
+      process.env.DBT_USE_COLORS = 'true';
+      try {
+        succeed();
+        await run('run');
+        const options = spawnMock.mock.calls[0][2] as any;
+        expect(options.env.DBT_USE_COLORS).toBe('true');
+      } finally {
+        if (previous === undefined) {
+          delete process.env.DBT_USE_COLORS;
+        } else {
+          process.env.DBT_USE_COLORS = previous;
+        }
+      }
     });
   });
 
@@ -183,6 +193,26 @@ describe('executeDbtCommand: project agent and Studio agent', () => {
         }),
       );
       expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses docs serve when serve is passed in extraArgs', async () => {
+      await expect(
+        run('docs', { ...studio, extraArgs: 'serve --port 8081' }),
+      ).resolves.toEqual(
+        expect.objectContaining({
+          ok: false,
+          error: expect.stringContaining('docs serve'),
+        }),
+      );
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    it('permits docs generate', async () => {
+      succeed();
+      await expect(
+        run('docs', { ...studio, extraArgs: 'generate' }),
+      ).resolves.toEqual(expect.objectContaining({ ok: true }));
+      expect(spawnMock.mock.calls[0][1]).toEqual(['docs', 'generate']);
     });
 
     it('still refuses commands that are not dbt subcommands', async () => {

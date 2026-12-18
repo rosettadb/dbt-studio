@@ -40,8 +40,8 @@ const LONG_RUNNING_DBT_COMMANDS = ['docs serve'];
 const STUDIO_AGENT_COMMANDS_DESCRIPTION =
   'build, run, test, compile, seed, snapshot, source freshness, deps, debug, docs generate or clean. Pass only the subcommand ("build", not "dbt build"). Not docs serve: it starts a server that never ends.';
 
-function longRunningError(command: string): string | undefined {
-  const normalized = command.toLowerCase();
+function longRunningError(args: ReadonlyArray<string>): string | undefined {
+  const normalized = args.join(' ').toLowerCase();
   const match = LONG_RUNNING_DBT_COMMANDS.find(
     (blocked) => normalized === blocked || normalized.startsWith(`${blocked} `),
   );
@@ -175,8 +175,12 @@ export async function executeDbtCommand(opts: {
     return { ok: false, error: DBT_RUNTIME_CHANGING_MESSAGE };
   }
 
+  const args = normalizedCommand.split(' ').filter(Boolean);
+  if (select) args.push('--select', select);
+  args.push(...parseExtraArgs(extraArgs));
+
   if (studioAgent) {
-    const longRunning = longRunningError(normalizedCommand);
+    const longRunning = longRunningError(args);
     if (longRunning) return { ok: false, error: longRunning };
   }
 
@@ -209,9 +213,6 @@ export async function executeDbtCommand(opts: {
     }
 
     const dbtExe = await getDbtExecutablePath();
-    const args = normalizedCommand.split(' ').filter(Boolean);
-    if (select) args.push('--select', select);
-    args.push(...parseExtraArgs(extraArgs));
 
     const displayCmd = `"${dbtExe}" ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`;
 

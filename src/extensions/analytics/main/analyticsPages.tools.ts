@@ -145,6 +145,7 @@ export function createStudioAnalyticsPageCreateTool(
           ),
           markdownContent: `---\ntitle: "${trimmed.replace(/"/g, '\\"').replace(/\n/g, ' ')}"\n---\n`,
         });
+        notifyAnalyticsPagesChanged(connectionId, page.id);
         return {
           success: true,
           pageId: page.id,

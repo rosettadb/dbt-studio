@@ -325,8 +325,9 @@ describe('tools of a set that is not switched on', () => {
 
   beforeEach(() => run.mockClear());
 
-  it('does not run a call to a set that is off: switches it on and gives the guide', async () => {
+  it('does not run a call to a set that is off: switches it on and gives the guide, waiting for the next step', async () => {
     const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    const prepareStep = withToolDiscovery(discovery, () => ({}));
     const result = await call(discovery, 'notebooks_cell_add', { x: 1 });
     expect(run).not.toHaveBeenCalled();
     expect(result).toMatchObject({
@@ -335,15 +336,34 @@ describe('tools of a set that is not switched on', () => {
       guide: 'Cells take cellType and source.',
     });
     expect(discovery.activeToolsets()).toEqual(['notebooks.cells']);
-    // Called again, it runs.
+
+    // A second call in the same step (before prepareStep) is still blocked.
+    const sameStep = await call(discovery, 'notebooks_cell_add', { x: 1.5 });
+    expect(run).not.toHaveBeenCalled();
+    expect(sameStep).toMatchObject({
+      ok: false,
+      guide: 'Cells take cellType and source.',
+    });
+
+    // After the next prepareStep, the tool runs.
+    await prepareStep({});
     await expect(
       call(discovery, 'notebooks_cell_add', { x: 2 }),
     ).resolves.toEqual({ ok: true, input: { x: 2 } });
   });
 
-  it('runs the tools of a set switched on with useTools', async () => {
+  it('runs the tools of a set switched on with useTools only after the next prepareStep', async () => {
     const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    const prepareStep = withToolDiscovery(discovery, () => ({}));
     await useTools(discovery, ['notebooks.cells']);
+
+    // Same-step call after useTools is blocked until prepareStep runs.
+    await expect(
+      call(discovery, 'notebooks_cell_add', { x: 3 }),
+    ).resolves.toMatchObject({ ok: false });
+    expect(run).not.toHaveBeenCalled();
+
+    await prepareStep({});
     await call(discovery, 'notebooks_cell_add', { x: 3 });
     expect(run).toHaveBeenCalledTimes(1);
   });
@@ -379,12 +399,20 @@ describe('tools of a set that is not switched on', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('gives the guide once to a set switched on by a failed call', async () => {
+  it('gives the guide once to a set switched on by a failed call, then permits execution on the next step', async () => {
     const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+    const prepareStep = withToolDiscovery(discovery, () => ({}));
     discovery.noteCalledTools!(['notebooks_cell_add']);
     await expect(
       call(discovery, 'notebooks_cell_add', {}),
     ).resolves.toMatchObject({ ok: false, guide: expect.any(String) });
+    // Still blocked in the same step.
+    await expect(
+      call(discovery, 'notebooks_cell_add', {}),
+    ).resolves.toMatchObject({ ok: false, guide: expect.any(String) });
+    expect(run).not.toHaveBeenCalled();
+
+    await prepareStep({});
     await call(discovery, 'notebooks_cell_add', {});
     expect(run).toHaveBeenCalledTimes(1);
   });

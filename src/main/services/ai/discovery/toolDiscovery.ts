@@ -51,6 +51,11 @@ export interface ToolDiscovery {
   /** The ids of the toolsets that are switched on. */
   activeToolsets: () => string[];
   /**
+   * Makes toolsets switched on during the previous step executable in the
+   * next step. For `prepareStep`.
+   */
+  activatePending?: () => void;
+  /**
    * Switches on the sets of tools the model called anyway (a call that
    * failed validation never reaches the tool), so their definitions are
    * offered from the next step on. For `prepareStep`.
@@ -124,6 +129,11 @@ export function createToolDiscovery(options: {
   // Sets whose guide the model has: given by useTools, or in the
   // instructions for a set that is on from the start (guidesOfActive).
   const guided = new Set(active);
+  // Sets switched on or guided during the current step; promoted to active
+  // and guided only on the next prepareStep so same-step tool calls cannot
+  // bypass the guide or tool definitions.
+  const pendingActive = new Set<string>();
+  const pendingGuided = new Set<string>();
   // The set of each deferred tool. The tools that are always there win
   // over a deferred one of the same name.
   const setOfTool = new Map<string, DeferredToolset>();
@@ -148,8 +158,8 @@ export function createToolDiscovery(options: {
       const known = toolsets.filter((id) => byId.has(id));
       const unknown = toolsets.filter((id) => !byId.has(id));
       known.forEach((id) => {
-        active.add(id);
-        guided.add(id);
+        pendingActive.add(id);
+        pendingGuided.add(id);
       });
       const switchedOn = await Promise.all(
         known.map(async (id) => {
@@ -194,8 +204,8 @@ export function createToolDiscovery(options: {
               return original.execute(input, callOptions);
             }
             const wasOn = active.has(toolset.id);
-            active.add(toolset.id);
-            guided.add(toolset.id);
+            pendingActive.add(toolset.id);
+            pendingGuided.add(toolset.id);
             const guide = await guideOf(toolset);
             return {
               ok: false,
@@ -236,10 +246,18 @@ ${index}`,
       ...Object.keys(alwaysOn),
       USE_TOOLS,
       ...deferred
-        .filter((toolset) => active.has(toolset.id))
+        .filter(
+          (toolset) => active.has(toolset.id) || pendingActive.has(toolset.id),
+        )
         .flatMap((toolset) => Object.keys(toolset.tools)),
     ],
-    activeToolsets: () => Array.from(active),
+    activeToolsets: () => Array.from(new Set([...active, ...pendingActive])),
+    activatePending: () => {
+      pendingActive.forEach((id) => active.add(id));
+      pendingActive.clear();
+      pendingGuided.forEach((id) => guided.add(id));
+      pendingGuided.clear();
+    },
     noteCalledTools: (toolNames) =>
       toolNames.forEach((name) => {
         const toolset = setOfTool.get(name);
@@ -276,6 +294,7 @@ export const withToolDiscovery =
   ) =>
   async (args: ARGS): Promise<RESULT & { activeTools?: string[] }> => {
     const prepared = await prepareStep(args);
+    discovery.activatePending?.();
     discovery.noteCalledTools?.(calledToolNames(args));
     const activeTools = discovery.activeTools();
     return activeTools ? { ...prepared, activeTools } : prepared;
