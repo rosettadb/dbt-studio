@@ -1,6 +1,9 @@
+import { shell } from 'electron';
 import type { ExtensionMainApi } from '../../../extensionApi/main';
 import { StaticSiteService } from './staticSite.service';
 import type { StaticSiteBuildOptions } from './staticSite.service';
+import { StaticSitePublishService } from './staticSitePublish.service';
+import type { StaticSitePublishOptions } from '../shared/staticSite';
 
 export const registerStaticSiteHandlers = (api: ExtensionMainApi) => {
   api.ipc.handle(
@@ -54,5 +57,23 @@ export const registerStaticSiteHandlers = (api: ExtensionMainApi) => {
         outputPath,
       }: { connectionId: string; outputPath: string },
     ) => StaticSiteService.deleteBuild(connectionId, outputPath),
+  );
+
+  // The site on Rosetta Cloud
+  api.ipc.handle(
+    'analytics:static-site:get-published',
+    (_e, { connectionId }: { connectionId: string }) =>
+      StaticSitePublishService.getPublished(connectionId),
+  );
+  api.ipc.handle(
+    'analytics:static-site:publish',
+    (_e, opts: StaticSitePublishOptions) =>
+      StaticSitePublishService.publish(opts),
+  );
+  api.ipc.handle(
+    'analytics:static-site:open-published',
+    async (_e, { url }: { url: string }) => {
+      if (/^https?:\/\//.test(url)) await shell.openExternal(url);
+    },
   );
 };

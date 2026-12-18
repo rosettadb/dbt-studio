@@ -583,7 +583,10 @@ export type StaticSiteChannels =
   | 'analytics:static-site:pick-folder'
   | 'analytics:static-site:get-default-path'
   | 'analytics:static-site:folder-exists'
-  | 'analytics:static-site:delete-build';
+  | 'analytics:static-site:delete-build'
+  | 'analytics:static-site:get-published'
+  | 'analytics:static-site:publish'
+  | 'analytics:static-site:open-published';
 
 export type FlowfileChannels =
   | 'flowfile:install'

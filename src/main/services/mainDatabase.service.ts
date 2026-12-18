@@ -383,6 +383,11 @@ export default class MainDatabaseService {
         last_build_page_count INTEGER NOT NULL DEFAULT 0,
         last_build_query_count INTEGER NOT NULL DEFAULT 0
       );
+
+      CREATE TABLE IF NOT EXISTS analytics_published_sites (
+        connection_id TEXT PRIMARY KEY,
+        site_id TEXT NOT NULL
+      );
     `;
 
     this.sqlite.exec(createTablesSQL);
@@ -620,6 +625,16 @@ export default class MainDatabaseService {
             last_build_at TEXT NOT NULL,
             last_build_page_count INTEGER NOT NULL DEFAULT 0,
             last_build_query_count INTEGER NOT NULL DEFAULT 0
+          );
+        `);
+      }
+
+      // analytics_published_sites table might be missing
+      if (!tableNames.has('analytics_published_sites')) {
+        this.sqlite.exec(`
+          CREATE TABLE IF NOT EXISTS analytics_published_sites (
+            connection_id TEXT PRIMARY KEY,
+            site_id TEXT NOT NULL
           );
         `);
       }
@@ -2633,6 +2648,32 @@ export default class MainDatabaseService {
       console.error('[MAIN DATABASE] deleteStaticSiteState error:', error);
       throw error;
     }
+  }
+
+  /**
+   * The Rosetta Cloud site a connection's analytics site was published to.
+   * Kept apart from the build state, which goes with the local build.
+   */
+  static async getPublishedSiteId(
+    connectionId: string,
+  ): Promise<string | null> {
+    if (!this.sqlite) await this.initializeDatabase();
+    const row = this.sqlite!.prepare(
+      'SELECT site_id FROM analytics_published_sites WHERE connection_id = ?',
+    ).get(connectionId) as { site_id: string } | undefined;
+    return row?.site_id ?? null;
+  }
+
+  static async setPublishedSiteId(
+    connectionId: string,
+    siteId: string,
+  ): Promise<void> {
+    if (!this.sqlite) await this.initializeDatabase();
+    this.sqlite!.prepare(
+      `INSERT INTO analytics_published_sites (connection_id, site_id)
+       VALUES (?, ?)
+       ON CONFLICT(connection_id) DO UPDATE SET site_id = excluded.site_id`,
+    ).run(connectionId, siteId);
   }
 
   private static formatFileSize(bytes: number): string {

@@ -44,6 +44,8 @@ export * from './dbtConnectors';
 export { default as DuckLakeService } from './duckLakeService';
 export * from './ducklakeShared';
 export { default as MainDatabaseService } from './mainDatabaseService';
+export { default as CloudSitesService } from './cloudSitesService';
+export type { CloudSite } from './cloudSitesService';
 // Settings, installs, processes, windows
 export * from './adapters';
 export * from './fileEvents';

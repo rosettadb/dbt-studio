@@ -1,7 +1,9 @@
 import type {
+  PublishedSite,
   StaticSiteBuildOptions,
   StaticSiteBuildResult,
   StaticSiteDeleteResult,
+  StaticSitePublishOptions,
   StaticSiteState,
   StaticSiteBuildProgress,
 } from '../shared/staticSite';
@@ -76,5 +78,20 @@ export class StaticSiteService {
       connectionId,
       outputPath,
     });
+  }
+
+  /** The connection's site on Rosetta Cloud, or null. */
+  static async getPublished(
+    connectionId: string,
+  ): Promise<PublishedSite | null> {
+    return ipc.invoke('analytics:static-site:get-published', { connectionId });
+  }
+
+  static async publish(opts: StaticSitePublishOptions): Promise<PublishedSite> {
+    return ipc.invoke('analytics:static-site:publish', opts);
+  }
+
+  static async openPublished(url: string): Promise<void> {
+    return ipc.invoke('analytics:static-site:open-published', { url });
   }
 }
