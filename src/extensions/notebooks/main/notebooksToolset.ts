@@ -1,4 +1,4 @@
-import type { AiToolset } from '../../../extensionApi/main';
+import type { AiToolset, ExtensionMainApi } from '../../../extensionApi/main';
 import { createStudioNotebooksTools } from './notebooks.tools';
 import { studioNotebooksGuide } from './notebooksAgent.prompts';
 import { createPythonNotebookTools } from './pythonNotebook.tools';
@@ -34,6 +34,63 @@ const withNotebook = (result: unknown, ids: NotebookIds): unknown => {
       notebookId: ids.notebookId,
     },
   };
+};
+
+// Sends an event to every window: `api.ipc.send`, bound in `activate`.
+let sendToWindows: ExtensionMainApi['ipc']['send'] | undefined;
+
+/** Lets the tools tell the windows which notebook the assistant worked on. */
+export const bindNotebookWorkEvents = (api: Pick<ExtensionMainApi, 'ipc'>) => {
+  sendToWindows = api.ipc.send;
+};
+
+/** The event the UI half gets after the assistant changed or ran a notebook. */
+export const NOTEBOOK_AGENT_WORK_CHANNEL = 'notebooks:agent:worked';
+
+// The tools that create a notebook, change its cells or run one.
+const TOOLS_THAT_CHANGE_A_NOTEBOOK = new Set([
+  'notebooks_create',
+  'notebooks_cell_add',
+  'notebooks_cell_update',
+  'notebooks_cell_run',
+]);
+
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value ? value : undefined;
+
+/**
+ * Tells the windows the notebook and cell a call that worked created,
+ * changed or ran, so the Notebooks entry of the sidebar opens it there.
+ * Returns the answer as it is.
+ */
+const reportNotebookWork = (
+  toolName: string,
+  input: ToolInput,
+  answer: unknown,
+  ids: NotebookIds,
+): unknown => {
+  if (!TOOLS_THAT_CHANGE_A_NOTEBOOK.has(toolName)) return answer;
+  const result = answer as {
+    ok?: unknown;
+    data?: Record<string, unknown>;
+  } | null;
+  if (!result || result.ok !== true) return answer;
+  // A new notebook is the one in the answer, not the one of the chat.
+  const work =
+    toolName === 'notebooks_create'
+      ? {
+          connectionId: textOf(result.data?.connectionId),
+          notebookId: textOf(result.data?.notebookId),
+        }
+      : {
+          connectionId: ids.connectionId,
+          notebookId: ids.notebookId,
+          cellId: textOf(input?.cellId) ?? textOf(result.data?.cellId),
+        };
+  if (work.connectionId && work.notebookId) {
+    sendToWindows?.(NOTEBOOK_AGENT_WORK_CHANNEL, work);
+  }
+  return answer;
 };
 
 const SQL_NOTEBOOK = 'This is a SQL notebook';
@@ -140,13 +197,23 @@ export const createNotebookTools = (
         execute: async (input: ToolInput, options: unknown) => {
           const ids = resolveNotebookIds(conversationId, defaults, input ?? {});
           if ((await kindOf(input)) === shown) {
-            return withNotebook(await shownTool.execute(input, options), ids);
+            return reportNotebookWork(
+              name,
+              input,
+              withNotebook(await shownTool.execute(input, options), ids),
+              ids,
+            );
           }
           const translate = forOtherKind[shown][name];
           const otherInput = translate ? translate(input) : input;
           if (typeof otherInput === 'string') return refuse(otherInput);
-          return withNotebook(
-            await byKind[other][name].execute(otherInput, options),
+          return reportNotebookWork(
+            name,
+            input,
+            withNotebook(
+              await byKind[other][name].execute(otherInput, options),
+              ids,
+            ),
             ids,
           );
         },
@@ -154,9 +221,25 @@ export const createNotebookTools = (
     ]),
   );
 
+  // Listing and creating notebooks is the same for both kinds.
+  const libraryTools: Tools = createNotebookLibraryTools(
+    conversationId,
+    defaults,
+  );
+  const createTool = libraryTools.notebooks_create;
+
   return {
-    // Listing and creating notebooks is the same for both kinds.
-    ...createNotebookLibraryTools(conversationId, defaults),
+    ...libraryTools,
+    notebooks_create: {
+      ...createTool,
+      execute: async (input: ToolInput, options: unknown) =>
+        reportNotebookWork(
+          'notebooks_create',
+          input,
+          await createTool.execute(input, options),
+          {},
+        ),
+    },
     ...cellTools,
   };
 };

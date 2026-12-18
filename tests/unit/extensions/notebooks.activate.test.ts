@@ -37,6 +37,11 @@ jest.mock('remark-gfm', () => () => undefined);
 jest.mock('rehype-raw', () => () => undefined);
 jest.mock('rehype-highlight', () => () => undefined);
 jest.mock('rehype-sanitize', () => () => undefined);
+// The notebooks guide reads hints from the connection registry, which pulls
+// in the AWS SDK that jest cannot load; not under test here.
+jest.mock('../../../src/extensionApi/studioMain/connectionsRegistry', () => ({
+  agentHintFor: jest.fn(() => ''),
+}));
 // The assistant pane has its own tests and does not load under jest as is.
 jest.mock('../../../src/renderer/components/chat', () => ({
   ChatWindow: () => null,

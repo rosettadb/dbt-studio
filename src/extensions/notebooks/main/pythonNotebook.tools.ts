@@ -42,6 +42,7 @@ import type {
   PythonNotebookAgentOp,
   PythonNotebookAgentResult,
 } from '../../../extensionApi/studioMain/pythonNotebooksTypes';
+import { ENV_CREATING_REASON } from '../shared/pythonCells';
 
 /** "Allow for this chat" scope for plain Python runs. */
 export const PYTHON_RUN_ALLOW_SCOPE = 'notebook-python';
@@ -57,6 +58,8 @@ const RESULT_MAX_OUTPUT_TOKENS = 5000;
 const INSTALL_LOG_TAIL_CHARS = 1_500;
 /** How often a run waiting for the kernel queue checks it again. */
 const QUEUE_POLL_MS = 250;
+/** How often a run waiting for a new environment checks it again. */
+const ENV_POLL_MS = 1_000;
 const QUEUE_TIMEOUT_MESSAGE =
   "Other cells are still running, so this cell wasn't started. Try again later.";
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -553,7 +556,7 @@ export function createPythonNotebookTools(
 
     notebooks_cell_run: tool({
       description:
-        "Run a cell in the notebook's kernel and wait up to waitSeconds (default 120) for it to finish. Returns the status and outputs like notebooks_cell_result, with finished: false when the cell is still running. Waits for other running cells to finish before starting. Read-only SQL runs right away; SQL that changes data, shell commands and the first Python run in this chat ask the user first, unless the user allowed them for this chat or switched Autopilot on.",
+        "Run a cell in the notebook's kernel and wait up to waitSeconds (default 120) for it to finish. Returns the status and outputs like notebooks_cell_result, with finished: false when the cell is still running. Waits for other running cells to finish before starting. In a new notebook it also waits for the Python environment to be built (that wait counts toward waitSeconds), so don't check and retry yourself. Read-only SQL runs right away; SQL that changes data, shell commands and the first Python run in this chat ask the user first, unless the user allowed them for this chat or switched Autopilot on.",
       inputSchema: z.object({
         cellId: z.string().describe('Cell id from notebooks_get_state'),
         waitSeconds: z
@@ -574,7 +577,48 @@ export function createPythonNotebookTools(
         const { notebookId } = deps.ids(ids);
         try {
           const target = targetOf(ids);
-          const cell = await deps.request(target, 'cell-read', { cellId });
+          const totalWaitMs = (waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
+          let cell = await deps.request(target, 'cell-read', { cellId });
+          // A new notebook builds its environment first: wait for it, out of
+          // the same waitSeconds, and run the cell once it is ready.
+          const envWaitStartedAt = Date.now();
+          let envWaitedMs = 0;
+          while (
+            cell.blocked === ENV_CREATING_REASON &&
+            Date.now() - envWaitStartedAt < totalWaitMs
+          ) {
+            // eslint-disable-next-line no-await-in-loop
+            const paused = await raceAbort(
+              new Promise((resolve) => {
+                setTimeout(resolve, ENV_POLL_MS);
+              }),
+              options?.abortSignal,
+            );
+            if (paused.aborted) {
+              return fail(
+                "Stopped. The cell didn't start.",
+                startedAt,
+                'Stopped.',
+              );
+            }
+            // The time is up: the cell stays blocked, said below.
+            if (Date.now() - envWaitStartedAt >= totalWaitMs) break;
+            // Stop while the cell is read again must not start it either.
+            // eslint-disable-next-line no-await-in-loop
+            const reread = await raceAbort(
+              deps.request(target, 'cell-read', { cellId }),
+              options?.abortSignal,
+            );
+            if (reread.aborted) {
+              return fail(
+                "Stopped. The cell didn't start.",
+                startedAt,
+                'Stopped.',
+              );
+            }
+            cell = reread.value;
+            envWaitedMs = Date.now() - envWaitStartedAt;
+          }
           const approval = classifyAgentRun(cell);
           if (approval.reason === 'markdown') {
             return ok(
@@ -616,7 +660,8 @@ export function createPythonNotebookTools(
             }
           }
 
-          const waitMs = (waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
+          // What is left of waitSeconds after waiting for the environment.
+          const waitMs = Math.max(1000, totalWaitMs - envWaitedMs);
           // Start only when the kernel has nothing queued: a queued request
           // can't be cancelled, so a cell started behind others would still
           // run after Stop. Started on an empty queue, it runs first and the
@@ -651,6 +696,14 @@ export function createPythonNotebookTools(
               }
               runWaitMs = Math.max(1000, waitMs - (Date.now() - waitStartedAt));
             }
+          }
+          // Stopped on the way here: the cell is not started at all.
+          if (options?.abortSignal?.aborted) {
+            return fail(
+              "Stopped. The cell didn't start.",
+              startedAt,
+              'Stopped.',
+            );
           }
 
           const run = deps.request(

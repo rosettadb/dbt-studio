@@ -10,6 +10,7 @@ import {
   useChatToolCallRenderers,
 } from '../chat/contributions/registry';
 import { STUDIO_CHAT_SCOPE } from '../../../types/agentEvents';
+import { toolsetSwitchedOnBy } from '../../../shared/toolResult';
 import { AI_WORKSPACE_ITEM_ID } from './elements';
 
 const NOTHING: ReadonlyMap<string, number> = new Map();
@@ -46,6 +47,8 @@ export const useAgentWorkPlaces = (
         .forEach((conversationId) => {
           getAgentRunState(conversationId).contentParts.forEach((part) => {
             if (part.type !== 'tool-call' || part.status !== 'done') return;
+            // It only switched its tool set on: nothing changed or ran.
+            if (toolsetSwitchedOnBy(part.result)) return;
             const renderer = findToolCallRenderer(
               renderersRef.current,
               part.toolName,
