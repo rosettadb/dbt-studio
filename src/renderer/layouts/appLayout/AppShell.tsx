@@ -23,7 +23,7 @@ import { AppLayoutContext, AppLayoutSlots } from './context';
 
 const SETTINGS_PATH = '/app/settings';
 /** The settings page the workspace opens when the IDE is not on one. */
-const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/general`;
+const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/ai-providers`;
 const SIDEBAR_OPEN_KEY = 'aiWorkspace:sidebarOpen';
 
 /** The path of a route, without its query. */
