@@ -32,9 +32,11 @@ jest.mock('../../../../src/renderer/services/agent.service', () => ({
 }));
 
 const mockClearAgentConfirms = jest.fn();
+let mockRunningIds: number[] = [];
 jest.mock('../../../../src/renderer/services/agentRuns.store', () => ({
   clearAgentConfirms: (conversationId: number) =>
     mockClearAgentConfirms(conversationId),
+  getRunningConversationIds: () => mockRunningIds,
 }));
 
 setLogger({
@@ -71,6 +73,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSaved = {};
   mockSaveError = null;
+  mockRunningIds = [];
 });
 
 describe('ChatModePicker', () => {
@@ -206,7 +209,11 @@ describe('ChatModePicker', () => {
     );
   });
 
-  it('stays in Code when the save fails after a run was started in Autopilot', async () => {
+  /**
+   * Picks Autopilot from Ask in conversation 5, then shows the picker for
+   * `shownId` (running) before the save fails.
+   */
+  const failAutopilotWhileRunning = async (shownId: number) => {
     let failSave: (error: Error) => void = () => undefined;
     mockSetAutopilot.mockImplementationOnce(
       () =>
@@ -222,13 +229,12 @@ describe('ChatModePicker', () => {
     fireEvent.click(
       await screen.findByRole('menuitem', { name: /^Autopilot/ }),
     );
-    await waitFor(() => expect(mockSetAutopilot).toHaveBeenCalled());
+    await waitFor(() => expect(mockSetAutopilot).toHaveBeenCalledWith(5, true));
 
-    // Sent before the save settled: the run has all the tools
     rerender(
       <QueryClientProvider client={queryClient}>
         <ChatModePicker
-          conversationId={5}
+          conversationId={shownId}
           toolMode="agent"
           onToolModeChange={onToolModeChange}
           isRunning
@@ -242,7 +248,24 @@ describe('ChatModePicker', () => {
         'Autopilot could not be switched: disk full',
       ),
     );
+    return onToolModeChange;
+  };
+
+  it('stays in Code when the save fails after a run was started in Autopilot', async () => {
+    // Sent before the save settled: the run has all the tools
+    mockRunningIds = [5];
+
+    const onToolModeChange = await failAutopilotWhileRunning(5);
+
     expect(onToolModeChange).not.toHaveBeenCalledWith('chat');
+  });
+
+  it('goes back to Ask when the conversation running is another one than the save was for', async () => {
+    mockRunningIds = [9];
+
+    const onToolModeChange = await failAutopilotWhileRunning(9);
+
+    expect(onToolModeChange).toHaveBeenLastCalledWith('chat');
   });
 
   it('stays in Ask when Autopilot could not be saved', async () => {

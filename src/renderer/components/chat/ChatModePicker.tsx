@@ -5,6 +5,7 @@ import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import QuestionAnswerOutlinedIcon from '@mui/icons-material/QuestionAnswerOutlined';
 import { toast } from 'react-toastify';
 import { useAutopilot } from '../../controllers/agent.controller';
+import { getRunningConversationIds } from '../../services/agentRuns.store';
 import { useChatLook } from './chatLook';
 
 type ChatMode = 'ask' | 'code' | 'autopilot';
@@ -61,9 +62,6 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
   isRunning = false,
 }) => {
   const isWorkspaceLook = useChatLook() === 'workspace';
-  // Whether the assistant works when a save fails, not when it was asked.
-  const isRunningRef = React.useRef(isRunning);
-  isRunningRef.current = isRunning;
   const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
   const {
     enabled: isAutopilot,
@@ -90,12 +88,15 @@ export const ChatModePicker: React.FC<ChatModePickerProps> = ({
     const previousToolMode = toolMode;
     onToolModeChange(next === 'ask' ? 'chat' : 'agent');
     if (conversationId != null) {
+      const savedFor = conversationId;
       // Not saved: the mode it was in stays (Ask does not become Code).
-      // A run started meanwhile has all the tools: it stays Code then, as
-      // Ask cannot be picked while the assistant works.
+      // A run started meanwhile in this conversation (not the one shown by
+      // then) has all the tools: it stays Code then, as Ask cannot be picked
+      // while the assistant works.
       setAutopilot(next === 'autopilot', {
         onError: () => {
-          if (previousToolMode === 'chat' && isRunningRef.current) return;
+          const isRunningThere = getRunningConversationIds().includes(savedFor);
+          if (previousToolMode === 'chat' && isRunningThere) return;
           onToolModeChange(previousToolMode);
         },
       });
