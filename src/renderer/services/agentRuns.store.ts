@@ -329,7 +329,10 @@ const applyStreamChunk = (data: ChatStreamChunkPayload) => {
 
     case 'tool-error': {
       const errorToolCallId = (chunk as any).toolCallId as string;
-      const errorDetail = (chunk as any).error || (chunk as any).message;
+      const rawError = (chunk as any).error || (chunk as any).message;
+      // The row shows it as text: an error object would crash the chat.
+      const errorDetail =
+        rawError instanceof Error ? rawError.message : String(rawError ?? '');
       setState(id, (prev) =>
         withParts(prev, (parts) =>
           parts.map((p) =>

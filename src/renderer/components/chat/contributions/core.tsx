@@ -238,6 +238,7 @@ const toolCallRenderers: ChatToolCallRenderer[] = [
   {
     id: 'studio.sql-query',
     tools: ['studio_ducklake_query', 'studio_sql_query'],
+    kind: 'run',
     summary: (call) => ({
       icon: <ChatToolIcon kind="sql" />,
       label: toolCallLabel(call, {

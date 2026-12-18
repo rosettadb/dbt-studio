@@ -15,6 +15,13 @@ import { AI_WORKSPACE_ITEM_ID } from './elements';
 /** While a run goes, how often its tools are looked at. */
 const RUN_LOOK_INTERVAL_MS = 500;
 
+/**
+ * How long a screen pulses at least once a tool there was seen: one ring of
+ * the sidebar's pulse (1.6s). A quick tool (a query) may start and finish
+ * between two looks, and would not pulse at all.
+ */
+const MIN_PULSE_MS = 1600;
+
 const NOTHING: ReadonlySet<string> = new Set();
 
 const isSameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
@@ -49,11 +56,16 @@ export const useAgentWorkPlaces = (
   React.useEffect(() => {
     // The tool calls that made news already: each counts once.
     const countedToolCallIds = new Set<string>();
+    // The tool calls seen by a look, and until when the screen of one that
+    // was just seen keeps pulsing.
+    const seenToolCallIds = new Set<string>();
+    const pulseUntil = new Map<string, number>();
     // The runs of the last look: one that is gone has ended.
     let followed: ReadonlyArray<number> = [];
     let timer: number | undefined;
 
     const look = () => {
+      const now = Date.now();
       const running = getRunningConversationIds();
       const nowWorking = new Set<string>();
       const news: string[] = [];
@@ -68,6 +80,10 @@ export const useAgentWorkPlaces = (
           );
           const itemId = renderer?.navigationItemId;
           if (!itemId) return;
+          if (!seenToolCallIds.has(part.toolCallId)) {
+            seenToolCallIds.add(part.toolCallId);
+            pulseUntil.set(itemId, now + MIN_PULSE_MS);
+          }
           if (part.status === 'running') {
             nowWorking.add(itemId);
           } else if (
@@ -84,6 +100,10 @@ export const useAgentWorkPlaces = (
       const isWorkspaceRun = (conversationId: number) =>
         getAgentRunScope(conversationId) === STUDIO_CHAT_SCOPE;
       if (running.some(isWorkspaceRun)) nowWorking.add(AI_WORKSPACE_ITEM_ID);
+      pulseUntil.forEach((until, itemId) => {
+        if (until > now) nowWorking.add(itemId);
+        else pulseUntil.delete(itemId);
+      });
       if (followed.some((id) => !running.includes(id) && isWorkspaceRun(id))) {
         news.push(AI_WORKSPACE_ITEM_ID);
       }
@@ -102,10 +122,11 @@ export const useAgentWorkPlaces = (
       }
 
       // The tools a run starts are only seen by looking: twice a second
-      // while one goes, not at all otherwise.
-      if (running.length > 0 && timer === undefined) {
+      // while one goes or a screen still pulses, not at all otherwise.
+      const keepLooking = running.length > 0 || pulseUntil.size > 0;
+      if (keepLooking && timer === undefined) {
         timer = window.setInterval(look, RUN_LOOK_INTERVAL_MS);
-      } else if (running.length === 0 && timer !== undefined) {
+      } else if (!keepLooking && timer !== undefined) {
         window.clearInterval(timer);
         timer = undefined;
       }
