@@ -441,7 +441,21 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     const shownTables = new Map(
       shownGraph.tables.map((table) => [table.id, table]),
     );
-    return autoLayout.map((node) => ({
+    // The list starts at the clicked table and goes on round: lines come
+    // before tables in the page, so Shift+Tab from it lands on its lines,
+    // and Tab still goes on to the next table. React Flow raises the
+    // clicked table anyway, so the order changes nothing that is drawn.
+    const clickedIndex = autoLayout.findIndex(
+      (node) => node.id === shownSelectedId,
+    );
+    const tablesInTabOrder =
+      clickedIndex > 0
+        ? [
+            ...autoLayout.slice(clickedIndex),
+            ...autoLayout.slice(0, clickedIndex),
+          ]
+        : autoLayout;
+    return tablesInTabOrder.map((node) => ({
       ...node,
       position: movedPositions[node.id] ?? node.position,
       hidden: hidden.tableIds.has(node.id),
@@ -486,6 +500,9 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     );
     const isShown = (tableId: string, column: string) =>
       !!shownColumns.get(tableId)?.has(column);
+    const tableNames = new Map(
+      graph.tables.map((table) => [table.id, table.name]),
+    );
     return graph.relationships.map((r) => {
       const color = r.inferred ? guessedColor : realColor;
       const isRelated = !!related?.relationshipIds.has(r.id);
@@ -513,6 +530,11 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         // React Flow's own selection matches the clicked line, so clicking
         // a table after it reports the line as no longer clicked.
         selected: r.id === shownSelectedRelationshipId,
+        // Only the clicked table's lines, or the clicked line, take
+        // keyboard focus, so Tab still goes table to table. Shift+Tab from
+        // the clicked table reaches them (see flowNodes).
+        focusable: isRelated,
+        ariaLabel: `${tableNames.get(r.childTableId)}.${r.childColumn} → ${tableNames.get(r.parentTableId)}.${r.parentColumn}`,
         type: 'smoothstep',
         // The arrow points at the table that holds the key.
         markerStart: { type: MarkerType.ArrowClosed, color },
@@ -741,6 +763,10 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
           outlineOffset: 2,
           borderRadius: 1,
         },
+        // A focused line glows; its own colour hides React Flow's focus look.
+        '& .react-flow__edge:focus-visible .react-flow__edge-path': {
+          filter: `drop-shadow(0 0 3px ${theme.palette.primary.main})`,
+        },
       }}
     >
       <ReactFlow
@@ -768,7 +794,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         selectNodesOnDrag={false}
         nodeTypes={nodeTypes}
         nodesConnectable={false}
-        // Tab goes from table to table, not through the lines first.
+        // Tab goes from table to table, not through every line first.
         edgesFocusable={false}
         // Backspace would remove the clicked table from the diagram.
         deleteKeyCode={null}

@@ -631,6 +631,56 @@ describe('ErDiagram', () => {
       expect(mockFlow.props.edgesFocusable).toBe(false);
     });
 
+    it('lets only the clicked table reach its lines by keyboard', () => {
+      wrap(<ErDiagram graph={graph} />);
+      expect(
+        mockFlow.props.edges.filter((edge: any) => edge.focusable),
+      ).toEqual([]);
+
+      clickTable('orders');
+
+      expect(edgeFrom('orders').focusable).toBe(true);
+      expect(edgeFrom('payments').focusable).toBe(true);
+      expect(edgeFrom('employees').focusable).toBe(false);
+    });
+
+    it('puts the clicked table first, so Shift+Tab from it reaches its lines', () => {
+      wrap(<ErDiagram graph={graph} />);
+      const before = mockFlow.props.nodes.map((node: any) => node.id);
+      const clicked = before.indexOf(id('payments'));
+      expect(clicked).toBeGreaterThan(0);
+
+      clickTable('payments');
+
+      // Round from the clicked table, so Tab still goes on to the next one.
+      expect(mockFlow.props.nodes.map((node: any) => node.id)).toEqual([
+        ...before.slice(clicked),
+        ...before.slice(0, clicked),
+      ]);
+      act(() => mockFlow.props.onPaneClick());
+      expect(mockFlow.props.nodes.map((node: any) => node.id)).toEqual(before);
+    });
+
+    it('keeps a clicked line reachable by keyboard', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      clickLineTo('orders');
+
+      expect(edgeFrom('orders').focusable).toBe(true);
+      expect(edgeFrom('payments').focusable).toBe(false);
+    });
+
+    it('names each line by the columns it joins for screen readers', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      expect(edgeFrom('orders').ariaLabel).toBe(
+        'orders.customer_id → customers.id',
+      );
+      expect(edgeFrom('employees').ariaLabel).toBe(
+        'employees.manager_id → employees.id',
+      );
+    });
+
     it('puts keyboard focus in the diagram on a click on empty space', () => {
       wrap(<ErDiagram graph={graph} />);
 
