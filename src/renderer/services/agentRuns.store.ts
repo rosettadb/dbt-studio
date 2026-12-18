@@ -226,8 +226,6 @@ const listeners = new Map<number, Set<Listener>>();
 /** Told when any conversation starts or stops running. */
 const runningListeners = new Set<Listener>();
 let runningIds: ReadonlyArray<number> = [];
-// The scope of the chat each conversation's last run was started in.
-const runScopes = new Map<number, string | undefined>();
 
 const refreshRunningIds = () => {
   const next = Array.from(states.entries())
@@ -535,7 +533,6 @@ export const startAgentRun = async (
   const prevMessages = queryClient.getQueryData<any[]>(msgKey) ?? [];
   queryClient.setQueryData(msgKey, [...prevMessages, tempUserMsg]);
 
-  runScopes.set(conversationId, run.scope);
   setState(conversationId, () => ({
     ...EMPTY_AGENT_STREAM_STATE,
     isStreaming: true,
@@ -661,6 +658,5 @@ export const resetAgentRunStore = (): void => {
   runScopes.clear();
   listeners.clear();
   runningListeners.clear();
-  runScopes.clear();
   runningIds = [];
 };
