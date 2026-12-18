@@ -563,6 +563,85 @@ describe('the tools of a Python notebook', () => {
       );
     });
 
+    it('not run the cell when the chat is stopped while the cell is read again', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      let answerRead: (cell: unknown) => void = () => undefined;
+      deps.request.mockResolvedValueOnce(building).mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerRead = resolve;
+        }),
+      );
+      const stop = new AbortController();
+
+      const answer = tools.notebooks_cell_run.execute(
+        { cellId: 'a' },
+        { toolCallId: 't1', messages: [], abortSignal: stop.signal },
+      );
+      await jest.advanceTimersByTimeAsync(1_000);
+      // Stop while the second read is on its way; it then says the cell
+      // can run.
+      stop.abort();
+      answerRead(codeCell);
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: "Stopped. The cell didn't start.",
+      });
+      expect(deps.request).not.toHaveBeenCalledWith(
+        target,
+        'cell-run',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('not start the cell when the chat was stopped while the user was asked', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request.mockResolvedValueOnce(codeCell);
+      const stop = new AbortController();
+      deps.confirm.mockImplementation(async () => {
+        stop.abort();
+        return true;
+      });
+
+      const answer = tools.notebooks_cell_run.execute(
+        { cellId: 'a' },
+        { toolCallId: 't1', messages: [], abortSignal: stop.signal },
+      );
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: "Stopped. The cell didn't start.",
+      });
+      expect(deps.confirm).toHaveBeenCalled();
+      expect(deps.request).not.toHaveBeenCalledWith(
+        target,
+        'cell-run',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('not read the cell again once waitSeconds is used up', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request.mockResolvedValue(building);
+
+      const answer = run(tools, 'notebooks_cell_run', {
+        cellId: 'a',
+        waitSeconds: 1,
+      });
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: ENV_CREATING_REASON,
+      });
+      expect(deps.request).toHaveBeenCalledTimes(1);
+    });
+
     it('say the environment is not ready when waitSeconds runs out', async () => {
       const deps = makeDeps(target);
       const tools = toolsWith(deps);

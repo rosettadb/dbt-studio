@@ -29,8 +29,14 @@ export const listenToAnalyticsAgentWork = (): (() => void) =>
   );
 
 /** The page is open: the sidebar opens the Analytics screen as usual. */
-export const forgetAnalyticsAgentWork = (pageId: string): void => {
-  if (lastWork?.pageId !== pageId) return;
+export const forgetAnalyticsAgentWork = (open: AnalyticsOpenRequest): void => {
+  // Example pages have the same id on every connection.
+  if (
+    lastWork?.pageId !== open.pageId ||
+    lastWork.connectionId !== open.connectionId
+  ) {
+    return;
+  }
   lastWork = null;
   tellListeners();
 };

@@ -159,10 +159,14 @@ const AnalyticsScreen: React.FC = () => {
   // the sidebar entry opens this screen as usual again.
   const agentWork = useAnalyticsAgentWork();
   useEffect(() => {
-    if (agentWork && agentWork.pageId === activePageId) {
-      forgetAnalyticsAgentWork(agentWork.pageId);
+    if (
+      agentWork &&
+      agentWork.pageId === activePageId &&
+      agentWork.connectionId === connectionId
+    ) {
+      forgetAnalyticsAgentWork(agentWork);
     }
-  }, [agentWork, activePageId]);
+  }, [agentWork, activePageId, connectionId]);
 
   const [verticalSizes, setVerticalSizes] = useState<(number | string)[]>(
     () => {

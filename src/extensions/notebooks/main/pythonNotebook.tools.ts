@@ -601,8 +601,22 @@ export function createPythonNotebookTools(
                 'Stopped.',
               );
             }
+            // The time is up: the cell stays blocked, said below.
+            if (Date.now() - envWaitStartedAt >= totalWaitMs) break;
+            // Stop while the cell is read again must not start it either.
             // eslint-disable-next-line no-await-in-loop
-            cell = await deps.request(target, 'cell-read', { cellId });
+            const reread = await raceAbort(
+              deps.request(target, 'cell-read', { cellId }),
+              options?.abortSignal,
+            );
+            if (reread.aborted) {
+              return fail(
+                "Stopped. The cell didn't start.",
+                startedAt,
+                'Stopped.',
+              );
+            }
+            cell = reread.value;
             envWaitedMs = Date.now() - envWaitStartedAt;
           }
           const approval = classifyAgentRun(cell);
@@ -682,6 +696,14 @@ export function createPythonNotebookTools(
               }
               runWaitMs = Math.max(1000, waitMs - (Date.now() - waitStartedAt));
             }
+          }
+          // Stopped on the way here: the cell is not started at all.
+          if (options?.abortSignal?.aborted) {
+            return fail(
+              "Stopped. The cell didn't start.",
+              startedAt,
+              'Stopped.',
+            );
           }
 
           const run = deps.request(

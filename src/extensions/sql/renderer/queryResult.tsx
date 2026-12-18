@@ -409,7 +409,8 @@ export const QueryResult: React.FC<Props> = ({
       const escapedPath = result.filePath.replace(/'/g, "''");
       // A statement's own `;` would end it inside the COPY.
       const baseSql = resolvedOriginalSql.trim().replace(/;+\s*$/, '');
-      const exportQuery = `COPY (${baseSql}) TO '${escapedPath}' (FORMAT PARQUET)`;
+      // On its own line, the `)` is not part of a `--` comment at the end.
+      const exportQuery = `COPY (${baseSql}\n) TO '${escapedPath}' (FORMAT PARQUET)`;
 
       if (
         isDuckLakeType(exportContext.connectionType) &&

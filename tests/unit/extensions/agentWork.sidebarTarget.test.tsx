@@ -97,10 +97,14 @@ describe('the Analytics entry of the sidebar', () => {
     send('analytics:agent:worked', { connectionId: 'c2', pageId: 'p8' });
     expect(result.current).toBe('/app/analytics?connection=c2&page=p8');
 
-    act(() => forgetAnalyticsAgentWork('p7'));
+    act(() => forgetAnalyticsAgentWork({ connectionId: 'c2', pageId: 'p7' }));
     expect(result.current).toContain('page=p8');
 
-    act(() => forgetAnalyticsAgentWork('p8'));
+    // An example page has the same id on another connection
+    act(() => forgetAnalyticsAgentWork({ connectionId: 'c1', pageId: 'p8' }));
+    expect(result.current).toContain('page=p8');
+
+    act(() => forgetAnalyticsAgentWork({ connectionId: 'c2', pageId: 'p8' }));
     expect(result.current).toBe('/app/analytics');
   });
 

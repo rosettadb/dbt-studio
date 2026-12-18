@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ToolCallRow } from '../../../../src/renderer/components/chat/ToolCallRow';
+import { ChatToolCallGroup } from '../../../../src/renderer/components/chat/ChatToolCallGroup';
 import { chatToolCallRenderers } from '../../../../src/renderer/components/chat/contributions';
 
 jest.mock('react-markdown', () => ({
@@ -121,5 +122,45 @@ describe('ToolCallRow', () => {
 
     expect(screen.getByText('Used acme_lookup')).toBeTruthy();
     expect(screen.getByText(/never-shown/u)).toBeTruthy();
+  });
+});
+
+describe('ChatToolCallGroup', () => {
+  const switchedOn = (id: string) => ({
+    id,
+    toolName: 'writeFile',
+    status: 'done' as const,
+    args: { path: `models/${id}.sql` },
+    result: {
+      ok: false,
+      error: 'writeFile was not run: the Project tools were not switched on.',
+      switchedOnToolset: 'Project',
+    },
+  });
+
+  it('shows no check on folded calls that only switched their tool set on', () => {
+    const { rerender } = render(
+      <ChatToolCallGroup calls={[switchedOn('a'), switchedOn('b')]} />,
+    );
+
+    expect(screen.getByText('Used 2 tools')).toBeTruthy();
+    expect(screen.queryByTestId('CheckCircleOutlineIcon')).toBeNull();
+
+    // One of them ran and worked: the check is back
+    rerender(
+      <ChatToolCallGroup
+        calls={[
+          switchedOn('a'),
+          {
+            id: 'c',
+            toolName: 'pathExists',
+            status: 'done',
+            args: { path: 'models/c.sql' },
+            result: { exists: true },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByTestId('CheckCircleOutlineIcon')).toBeTruthy();
   });
 });

@@ -521,6 +521,8 @@ const Notebooks = () => {
           return;
         }
         toast.info('The connection of this notebook is no longer there.');
+        // The sidebar entry does not lead here again.
+        forgetNotebookAgentWork(notebookId);
         done();
         return;
       }
@@ -539,6 +541,7 @@ const Notebooks = () => {
         refetchPythonNotebooks();
         return;
       }
+      forgetNotebookAgentWork(notebookId);
       done();
       toast.info('This notebook is no longer there.');
       return;

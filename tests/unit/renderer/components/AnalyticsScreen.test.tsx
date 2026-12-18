@@ -9,6 +9,7 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import AnalyticsScreen from '../../../../src/extensions/analytics/renderer/AnalyticsScreen';
 import {
+  forgetAnalyticsAgentWork,
   listenToAnalyticsAgentWork,
   useAnalyticsAgentWork,
 } from '../../../../src/extensions/analytics/renderer/agentAnalyticsWork';
@@ -309,5 +310,18 @@ describe('The Analytics screen', () => {
     // Opened any way, here from the side panel
     fireEvent.click(screen.getByText('open p2'));
     expect(work.result.current).toBeNull();
+  });
+
+  it('keeps the assistant’s page when the same page id is open on another connection', () => {
+    listenToAnalyticsAgentWork();
+    const work = renderHook(() => useAnalyticsAgentWork());
+    act(() => mockSendWork({ connectionId: 'c2', pageId: 'p2' }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen();
+
+    fireEvent.click(screen.getByText('open p2'));
+    expect(work.result.current).toEqual({ connectionId: 'c2', pageId: 'p2' });
+
+    act(() => forgetAnalyticsAgentWork({ connectionId: 'c2', pageId: 'p2' }));
   });
 });
