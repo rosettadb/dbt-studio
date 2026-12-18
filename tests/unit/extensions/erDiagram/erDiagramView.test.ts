@@ -7,6 +7,7 @@ import {
   DEFAULT_ER_VIEW_OPTIONS,
   columnsForDetailLevel,
   hiddenErElements,
+  linkedErElements,
   relatedErElements,
 } from '../../../../src/extensions/er-diagram/renderer/erDiagramView';
 
@@ -178,5 +179,31 @@ describe('relatedErElements', () => {
 
     expect(related.tableIds).toEqual(new Set([id('lonely')]));
     expect(related.relationshipIds.size).toBe(0);
+  });
+});
+
+describe('linkedErElements', () => {
+  const lineTo = (child: string) =>
+    graph.relationships.find((r) => r.childTableId === id(child))!.id;
+
+  it('keeps the line and the two tables it joins, nothing else', () => {
+    const linked = linkedErElements(graph, lineTo('orders'));
+
+    expect(linked.tableIds).toEqual(new Set([id('customers'), id('orders')]));
+    expect(linked.relationshipIds).toEqual(new Set([lineTo('orders')]));
+  });
+
+  it('handles a table pointing at itself', () => {
+    const linked = linkedErElements(graph, lineTo('employees'));
+
+    expect(linked.tableIds).toEqual(new Set([id('employees')]));
+    expect(linked.relationshipIds).toEqual(new Set([lineTo('employees')]));
+  });
+
+  it('is empty for a line the graph does not have', () => {
+    const linked = linkedErElements(graph, 'gone');
+
+    expect(linked.tableIds.size).toBe(0);
+    expect(linked.relationshipIds.size).toBe(0);
   });
 });
