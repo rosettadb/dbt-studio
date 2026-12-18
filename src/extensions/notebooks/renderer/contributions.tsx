@@ -4,10 +4,7 @@ import type {
   NavigationItem,
 } from '../../../extensionApi/renderer';
 import { NotebooksIcon } from '../../../extensionApi/studio/sidebarIcons';
-import {
-  openRequestToSearch,
-  useNotebookAgentWork,
-} from './agentNotebookWork';
+import { openRequestToSearch, useNotebookAgentWork } from './agentNotebookWork';
 
 /** Route of the Notebooks screen. */
 export const NOTEBOOKS_SCREEN_PATH = '/app/notebooks';

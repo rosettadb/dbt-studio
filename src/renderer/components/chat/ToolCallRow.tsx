@@ -70,6 +70,10 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
   const hasError = isFailedToolCall(toolCall);
   const ranAndWorked =
     toolCall.status === 'done' && !hasError && !switchedOnToolset;
+  // Red for a failure, grey for a call that only switched its tool set on.
+  let lineColor = 'text.primary';
+  if (switchedOnToolset) lineColor = 'text.secondary';
+  if (hasError) lineColor = 'error.main';
   const resultError = toolCall.error ?? getToolResultError(toolCall.result);
   const safeStringify = (obj: any) => {
     try {
@@ -164,11 +168,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
-            color: hasError
-              ? 'error.main'
-              : switchedOnToolset
-                ? 'text.secondary'
-                : 'text.primary',
+            color: lineColor,
             display: 'flex',
             alignItems: 'center',
             gap: 0.5,

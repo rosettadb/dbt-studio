@@ -17,9 +17,7 @@ const TOOLS_THAT_CHANGE_A_PAGE = new Set([
  * The tools as they are, except that one that changed a page tells the
  * windows which page, once it worked.
  */
-const reportingPageWork = (
-  tools: Record<string, any>,
-): Record<string, any> =>
+const reportingPageWork = (tools: Record<string, any>): Record<string, any> =>
   Object.fromEntries(
     Object.entries(tools).map(([name, pageTool]) => [
       name,
