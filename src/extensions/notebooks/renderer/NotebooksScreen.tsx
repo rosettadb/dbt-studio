@@ -1570,6 +1570,7 @@ const Notebooks = () => {
                           notebookTabManager.updateTabName(id, name)
                         }
                         onDeleted={(id) => notebookTabManager.closeTab(id)}
+                        onSchemaChange={handleRefreshSchema}
                         revealCellId={revealCellId}
                         onCellRevealed={handleCellRevealed}
                       />
