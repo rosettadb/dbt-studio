@@ -102,3 +102,19 @@ export const relatedErElements = (
   });
   return { tableIds, relationshipIds };
 };
+
+/**
+ * A line and the two tables it joins: what stays bright when the line is
+ * clicked.
+ */
+export const linkedErElements = (graph: ErGraph, relationshipId: string) => {
+  const relationship = graph.relationships.find((r) => r.id === relationshipId);
+  return {
+    tableIds: new Set(
+      relationship
+        ? [relationship.parentTableId, relationship.childTableId]
+        : [],
+    ),
+    relationshipIds: new Set(relationship ? [relationshipId] : []),
+  };
+};

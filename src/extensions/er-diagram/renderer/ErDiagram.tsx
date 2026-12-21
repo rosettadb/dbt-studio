@@ -53,6 +53,7 @@ import {
   type ErViewOptions,
   columnsForDetailLevel,
   hiddenErElements,
+  linkedErElements,
   relatedErElements,
 } from './erDiagramView';
 import {
@@ -381,6 +382,11 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
   }, [layoutKey, viewport, movedPositions, hiddenTableIds]);
   // The clicked table: it and its links stay bright, the rest fades.
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  // The clicked line: it and its two tables stay bright, the rest fades.
+  // Only a table or a line is clicked, never both.
+  const [selectedRelationshipId, setSelectedRelationshipId] = useState<
+    string | null
+  >(null);
 
   // The tables with only the rows the detail level shows.
   const shownGraph = useMemo(
@@ -402,13 +408,21 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     selectedTableId && !hidden.tableIds.has(selectedTableId)
       ? selectedTableId
       : null;
-  const related = useMemo(
-    () =>
-      shownSelectedId
-        ? relatedErElements(graph, shownSelectedId, hidden.relationshipIds)
-        : null,
-    [graph, shownSelectedId, hidden],
-  );
+  // Nor can a hidden line.
+  const shownSelectedRelationshipId =
+    selectedRelationshipId &&
+    !hidden.relationshipIds.has(selectedRelationshipId)
+      ? selectedRelationshipId
+      : null;
+  const related = useMemo(() => {
+    if (shownSelectedId) {
+      return relatedErElements(graph, shownSelectedId, hidden.relationshipIds);
+    }
+    if (shownSelectedRelationshipId) {
+      return linkedErElements(graph, shownSelectedRelationshipId);
+    }
+    return null;
+  }, [graph, shownSelectedId, shownSelectedRelationshipId, hidden]);
 
   const hideTable = useCallback((tableId: string) => {
     setHiddenTableIds((ids) => new Set(ids).add(tableId));
@@ -427,7 +441,21 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     const shownTables = new Map(
       shownGraph.tables.map((table) => [table.id, table]),
     );
-    return autoLayout.map((node) => ({
+    // The list starts at the clicked table and goes on round: lines come
+    // before tables in the page, so Shift+Tab from it lands on its lines,
+    // and Tab still goes on to the next table. React Flow raises the
+    // clicked table anyway, so the order changes nothing that is drawn.
+    const clickedIndex = autoLayout.findIndex(
+      (node) => node.id === shownSelectedId,
+    );
+    const tablesInTabOrder =
+      clickedIndex > 0
+        ? [
+            ...autoLayout.slice(clickedIndex),
+            ...autoLayout.slice(0, clickedIndex),
+          ]
+        : autoLayout;
+    return tablesInTabOrder.map((node) => ({
       ...node,
       position: movedPositions[node.id] ?? node.position,
       hidden: hidden.tableIds.has(node.id),
@@ -440,6 +468,8 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         isFocus: node.id === focusTableId,
         selfLoopColumns: selfLoopColumns.get(node.id),
         isSelected: node.id === shownSelectedId,
+        isLinkEnd:
+          !!shownSelectedRelationshipId && !!related?.tableIds.has(node.id),
         isDimmed: !!related && !related.tableIds.has(node.id),
         onHide: hideTable,
       },
@@ -452,6 +482,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     hidden,
     focusTableId,
     shownSelectedId,
+    shownSelectedRelationshipId,
     related,
     hideTable,
   ]);
@@ -469,6 +500,9 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     );
     const isShown = (tableId: string, column: string) =>
       !!shownColumns.get(tableId)?.has(column);
+    const tableNames = new Map(
+      graph.tables.map((table) => [table.id, table.name]),
+    );
     return graph.relationships.map((r) => {
       const color = r.inferred ? guessedColor : realColor;
       const isRelated = !!related?.relationshipIds.has(r.id);
@@ -493,6 +527,14 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         target: r.childTableId,
         targetHandle,
         hidden: hidden.relationshipIds.has(r.id),
+        // React Flow's own selection matches the clicked line, so clicking
+        // a table after it reports the line as no longer clicked.
+        selected: r.id === shownSelectedRelationshipId,
+        // Only the clicked table's lines, or the clicked line, take
+        // keyboard focus, so Tab still goes table to table. Shift+Tab from
+        // the clicked table reaches them (see flowNodes).
+        focusable: isRelated,
+        ariaLabel: `${tableNames.get(r.childTableId)}.${r.childColumn} → ${tableNames.get(r.parentTableId)}.${r.parentColumn}`,
         type: 'smoothstep',
         // The arrow points at the table that holds the key.
         markerStart: { type: MarkerType.ArrowClosed, color },
@@ -502,7 +544,8 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
           strokeDasharray: r.inferred ? '6 4' : undefined,
           opacity: related && !isRelated ? 0.15 : 1,
         },
-        // The clicked table's lines say which columns they join.
+        // The clicked table's lines, or the clicked line, say which columns
+        // they join.
         label: isRelated ? `${r.childColumn} → ${r.parentColumn}` : undefined,
         labelStyle: { fontSize: 11, fill: theme.palette.text.primary },
         labelBgStyle: { fill: theme.palette.background.paper },
@@ -514,6 +557,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     graph,
     shownGraph,
     hidden,
+    shownSelectedRelationshipId,
     related,
     theme.palette.primary.main,
     theme.palette.text.secondary,
@@ -534,6 +578,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
     setMovedPositions({});
     setHiddenTableIds(new Set());
     setSelectedTableId(null);
+    setSelectedRelationshipId(null);
     setViewport(undefined);
     setFitRequested(true);
   }, []);
@@ -602,8 +647,17 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
 
   // Keyboard selection and Escape go through React Flow's selection.
   const handleSelectionChange = useCallback(
-    ({ nodes: selectedNodes }: OnSelectionChangeParams) =>
-      setSelectedTableId(selectedNodes[0]?.id ?? null),
+    ({
+      nodes: selectedNodes,
+      edges: selectedEdges,
+    }: OnSelectionChangeParams) => {
+      setSelectedTableId(selectedNodes[0]?.id ?? null);
+      // A box around tables also selects their lines; the table wins, so
+      // a table and a line are never clicked together.
+      setSelectedRelationshipId(
+        selectedNodes.length > 0 ? null : (selectedEdges[0]?.id ?? null),
+      );
+    },
     [],
   );
 
@@ -623,6 +677,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         onOptionsChange({ ...options, showViews: true });
       }
       setSelectedTableId(tableId);
+      setSelectedRelationshipId(null);
       setCenter(
         node.position.x + ER_NODE_WIDTH / 2,
         node.position.y + tableHeight(node.data) / 2,
@@ -708,6 +763,10 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
           outlineOffset: 2,
           borderRadius: 1,
         },
+        // A focused line glows; its own colour hides React Flow's focus look.
+        '& .react-flow__edge:focus-visible .react-flow__edge-path': {
+          filter: `drop-shadow(0 0 3px ${theme.palette.primary.main})`,
+        },
       }}
     >
       <ReactFlow
@@ -716,9 +775,17 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDragStop={handleNodeDragStop}
-        onNodeClick={(_, node) => setSelectedTableId(node.id)}
+        onNodeClick={(_, node) => {
+          setSelectedTableId(node.id);
+          setSelectedRelationshipId(null);
+        }}
+        onEdgeClick={(_, edge) => {
+          setSelectedRelationshipId(edge.id);
+          setSelectedTableId(null);
+        }}
         onPaneClick={() => {
           setSelectedTableId(null);
+          setSelectedRelationshipId(null);
           // Dragging the view keeps the click from moving keyboard focus.
           containerRef.current?.focus({ preventScroll: true });
         }}
@@ -727,7 +794,7 @@ const ErDiagramCanvas: React.FC<CanvasProps> = ({
         selectNodesOnDrag={false}
         nodeTypes={nodeTypes}
         nodesConnectable={false}
-        // Tab goes from table to table, not through the lines first.
+        // Tab goes from table to table, not through every line first.
         edgesFocusable={false}
         // Backspace would remove the clicked table from the diagram.
         deleteKeyCode={null}

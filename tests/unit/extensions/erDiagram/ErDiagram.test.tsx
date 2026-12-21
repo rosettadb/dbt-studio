@@ -163,6 +163,8 @@ const edgeFrom = (child: string) =>
   mockFlow.props.edges.find((edge: any) => edge.target === id(child));
 const clickTable = (name: string) =>
   act(() => mockFlow.props.onNodeClick({}, { id: id(name) }));
+const clickLineTo = (child: string) =>
+  act(() => mockFlow.props.onEdgeClick({}, edgeFrom(child)));
 
 describe('ErDiagram', () => {
   beforeEach(() => {
@@ -463,6 +465,128 @@ describe('ErDiagram', () => {
     });
   });
 
+  describe('clicking a line', () => {
+    it('borders its two tables, labels it and fades the rest', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      clickLineTo('orders');
+
+      expect(nodeOf('customers').data.isLinkEnd).toBe(true);
+      expect(nodeOf('orders').data.isLinkEnd).toBe(true);
+      expect(nodeOf('customers').data.isSelected).toBe(false);
+      expect(nodeOf('customers').data.isDimmed).toBe(false);
+      expect(nodeOf('payments').data.isDimmed).toBe(true);
+      expect(nodeOf('payments').data.isLinkEnd).toBe(false);
+      expect(edgeFrom('orders')).toMatchObject({
+        label: 'customer_id → id',
+        selected: true,
+        style: expect.objectContaining({ strokeWidth: 2.5, opacity: 1 }),
+      });
+      expect(edgeFrom('payments').label).toBeUndefined();
+      expect(edgeFrom('payments').style.opacity).toBe(0.15);
+    });
+
+    it('handles a table pointing at itself', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      clickLineTo('employees');
+
+      expect(nodeOf('employees').data.isLinkEnd).toBe(true);
+      expect(nodeOf('employees').data.isDimmed).toBe(false);
+      expect(nodeOf('customers').data.isDimmed).toBe(true);
+      expect(edgeFrom('employees').label).toBe('manager_id → id');
+    });
+
+    it('is un-clicked by clicking a table', () => {
+      wrap(<ErDiagram graph={graph} />);
+      clickLineTo('payments');
+
+      clickTable('customers');
+
+      expect(edgeFrom('payments').selected).toBe(false);
+      expect(nodeOf('payments').data.isLinkEnd).toBe(false);
+      expect(nodeOf('customers').data.isSelected).toBe(true);
+    });
+
+    it('un-clicks a clicked table', () => {
+      wrap(<ErDiagram graph={graph} />);
+      clickTable('customers');
+
+      clickLineTo('payments');
+
+      expect(nodeOf('customers').data.isSelected).toBe(false);
+      expect(nodeOf('customers').data.isDimmed).toBe(true);
+      expect(edgeFrom('payments').selected).toBe(true);
+    });
+
+    it('goes back to normal on a click on empty space', () => {
+      wrap(<ErDiagram graph={graph} />);
+      clickLineTo('orders');
+
+      act(() => mockFlow.props.onPaneClick());
+
+      expect(nodeOf('orders').data.isLinkEnd).toBe(false);
+      expect(nodeOf('notes').data.isDimmed).toBe(false);
+      expect(edgeFrom('orders').label).toBeUndefined();
+    });
+
+    it('follows React Flow selecting and clearing a line', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      act(() =>
+        mockFlow.props.onSelectionChange({
+          nodes: [],
+          edges: [edgeFrom('orders')],
+        }),
+      );
+      expect(nodeOf('orders').data.isLinkEnd).toBe(true);
+
+      act(() => mockFlow.props.onSelectionChange({ nodes: [], edges: [] }));
+      expect(nodeOf('orders').data.isLinkEnd).toBe(false);
+      expect(nodeOf('notes').data.isDimmed).toBe(false);
+    });
+
+    it('lets the table win when a box selects tables and their lines', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      act(() =>
+        mockFlow.props.onSelectionChange({
+          nodes: [nodeOf('customers'), nodeOf('orders')],
+          edges: [edgeFrom('orders')],
+        }),
+      );
+
+      expect(nodeOf('customers').data.isSelected).toBe(true);
+      expect(edgeFrom('orders').selected).toBe(false);
+      expect(nodeOf('customers').data.isLinkEnd).toBe(false);
+      expect(nodeOf('orders').data.isLinkEnd).toBe(false);
+    });
+
+    it("doesn't stay clicked once hidden", () => {
+      wrap(<ErDiagram graph={graph} />);
+      clickLineTo('payments');
+
+      fireEvent.click(screen.getByRole('button', { name: 'View options' }));
+      fireEvent.click(
+        screen.getByRole('menuitem', { name: 'Lines matched by column name' }),
+      );
+
+      expect(edgeFrom('payments').hidden).toBe(true);
+      expect(nodeOf('payments').data.isLinkEnd).toBe(false);
+      expect(nodeOf('notes').data.isDimmed).toBe(false);
+    });
+
+    it('is un-clicked by Reset layout', () => {
+      wrap(<ErDiagram graph={graph} />);
+      clickLineTo('orders');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reset layout' }));
+
+      expect(nodeOf('orders').data.isLinkEnd).toBe(false);
+      expect(nodeOf('notes').data.isDimmed).toBe(false);
+    });
+  });
+
   describe('selection by keyboard', () => {
     const reactFlowSelects = (names: string[]) =>
       act(() =>
@@ -505,6 +629,56 @@ describe('ErDiagram', () => {
 
       expect(mockFlow.props.selectNodesOnDrag).toBe(false);
       expect(mockFlow.props.edgesFocusable).toBe(false);
+    });
+
+    it('lets only the clicked table reach its lines by keyboard', () => {
+      wrap(<ErDiagram graph={graph} />);
+      expect(
+        mockFlow.props.edges.filter((edge: any) => edge.focusable),
+      ).toEqual([]);
+
+      clickTable('orders');
+
+      expect(edgeFrom('orders').focusable).toBe(true);
+      expect(edgeFrom('payments').focusable).toBe(true);
+      expect(edgeFrom('employees').focusable).toBe(false);
+    });
+
+    it('puts the clicked table first, so Shift+Tab from it reaches its lines', () => {
+      wrap(<ErDiagram graph={graph} />);
+      const before = mockFlow.props.nodes.map((node: any) => node.id);
+      const clicked = before.indexOf(id('payments'));
+      expect(clicked).toBeGreaterThan(0);
+
+      clickTable('payments');
+
+      // Round from the clicked table, so Tab still goes on to the next one.
+      expect(mockFlow.props.nodes.map((node: any) => node.id)).toEqual([
+        ...before.slice(clicked),
+        ...before.slice(0, clicked),
+      ]);
+      act(() => mockFlow.props.onPaneClick());
+      expect(mockFlow.props.nodes.map((node: any) => node.id)).toEqual(before);
+    });
+
+    it('keeps a clicked line reachable by keyboard', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      clickLineTo('orders');
+
+      expect(edgeFrom('orders').focusable).toBe(true);
+      expect(edgeFrom('payments').focusable).toBe(false);
+    });
+
+    it('names each line by the columns it joins for screen readers', () => {
+      wrap(<ErDiagram graph={graph} />);
+
+      expect(edgeFrom('orders').ariaLabel).toBe(
+        'orders.customer_id → customers.id',
+      );
+      expect(edgeFrom('employees').ariaLabel).toBe(
+        'employees.manager_id → employees.id',
+      );
     });
 
     it('puts keyboard focus in the diagram on a click on empty space', () => {

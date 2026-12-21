@@ -85,4 +85,23 @@ describe('ErTableNode', () => {
     expect(onHide).toHaveBeenCalledWith(orders.id);
     expect(tableClick).not.toHaveBeenCalled();
   });
+
+  it('borders a table at the end of the clicked line, without Hide table', () => {
+    const { container } = renderNode({ onHide: jest.fn(), isLinkEnd: true });
+
+    expect(container.querySelector('.MuiPaper-root')).toHaveStyle({
+      borderWidth: '2px',
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Hide table' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the thin border on a table nothing clicked', () => {
+    const { container } = renderNode({});
+
+    expect(container.querySelector('.MuiPaper-root')).not.toHaveStyle({
+      borderWidth: '2px',
+    });
+  });
 });
