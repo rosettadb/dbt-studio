@@ -47,6 +47,8 @@ export const databricksDescriptor: ConnectionDescriptor<
   secrets: DEFAULT_SECRETS,
   sql: {
     rules: { quote: 'backtick', folding: 'none', limit: 'limit' },
+    // An unqualified new name would move the view to the session's schema.
+    renameView: (from, to) => `ALTER VIEW ${from} RENAME TO ${to};`,
   },
   lineageDialect: 'databricks',
 };

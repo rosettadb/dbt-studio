@@ -544,7 +544,7 @@ api.connections.register({
 
 The form saves with Studio's own hooks from `@rosetta/studio-api`: `useConfigureConnection` (new), `useUpdateConnection` (edit), `useTestConnection`, `useGetConnections` and `useConnectionNameValidation` for the name, and `ConnectionHeader` for the title bar with Save and Close. The saved object must have `type` (your descriptor's type) and `name`.
 
-In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `capabilities.nativeExport`, `capabilities.dbt` (below).
+In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `sql.renameView` (a function that writes the view rename when `ALTER TABLE` doesn't work on views, or `null` when views can't be renamed), `sql.renameColumns` (`false` when columns can't be renamed), `sql.renameViewColumns` (`true` when `ALTER TABLE` can rename a view's columns), `capabilities.nativeExport`, `capabilities.dbt` (below).
 
 From then on the database has a tile on the add-connection screen, can be saved, tested and edited, is listed with its icon, runs statements in the SQL Editor and Notebooks, and shows its tables in the Data tree. Studio's own twelve databases are registered through the same call.
 

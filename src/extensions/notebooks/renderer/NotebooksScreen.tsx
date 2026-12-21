@@ -82,6 +82,7 @@ import type { SchemaTreeNodeRef } from '../../../extensionApi/studio/schemaTreeC
 import {
   buildRenameColumnStatement,
   buildRenameTableStatement,
+  isViewType,
 } from '../../../extensionApi/studio/schemaObjectSql';
 import {
   usePythonNotebooks,
@@ -612,12 +613,13 @@ const Notebooks = () => {
     notebookEditorRef.current.addSqlCell(sql, true);
   }, []);
 
-  // DuckLake tables in the default schema can be renamed through the existing
-  // IPC. Everything else gets an ALTER statement added for the user to review
-  // and run — the tree never executes DDL on external databases.
+  // DuckLake tables (not views) in the default schema can be renamed through
+  // the existing IPC. Everything else gets an ALTER statement added for the
+  // user to review and run — the tree never executes DDL on external databases.
   const canRenameNatively = useCallback(
     (node: SchemaTreeNodeRef) =>
       activeConnectionId.startsWith('ducklake-') &&
+      !isViewType(node.tableType) &&
       (!node.schema || node.schema === 'main'),
     [activeConnectionId],
   );
@@ -655,7 +657,11 @@ const Notebooks = () => {
         return;
       }
 
-      const ref = { schema: node.schema ?? '', name: node.table };
+      const ref = {
+        schema: node.schema ?? '',
+        name: node.table,
+        type: node.tableType,
+      };
       const sql =
         node.kind === 'column' && node.column
           ? buildRenameColumnStatement(
