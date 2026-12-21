@@ -16,8 +16,9 @@ interface WorkspaceControlsProps {
 }
 
 /**
- * The top right corner of the AI workspace: the controls of the chat, and the
- * button that maximizes and minimizes the workspace. It is in the top bar, or
+ * The top right corner of the AI workspace: the button that maximizes and
+ * minimizes the workspace, then the controls of the chat, so the button of its
+ * side panel is the last one, next to that panel. It is in the top bar, or
  * at the top of the side panel while that is open. The way back to the
  * screens is the Studio sidebar, which is next to the minimized workspace.
  */
@@ -40,14 +41,6 @@ export const WorkspaceControls: React.FC<WorkspaceControlsProps> = ({
         flexShrink: 0,
       }}
     >
-      <Box
-        ref={onHeaderSlot}
-        sx={{
-          display: isChatShown ? 'flex' : 'none',
-          alignItems: 'center',
-          gap: 0.5,
-        }}
-      />
       <Tooltip title={title}>
         <IconButton
           size="small"
@@ -62,6 +55,14 @@ export const WorkspaceControls: React.FC<WorkspaceControlsProps> = ({
           )}
         </IconButton>
       </Tooltip>
+      <Box
+        ref={onHeaderSlot}
+        sx={{
+          display: isChatShown ? 'flex' : 'none',
+          alignItems: 'center',
+          gap: 0.5,
+        }}
+      />
     </Box>
   );
 };
