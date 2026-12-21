@@ -64,10 +64,16 @@ describe('WorkspaceTopBar', () => {
 });
 
 describe('WorkspaceControls', () => {
+  const maximizing = { isMaximized: false, onToggleMaximized: jest.fn() };
+
   it('gives the chat a place for the controls of its header, shown only with the chat', () => {
     const onHeaderSlot = jest.fn();
     const { rerender } = render(
-      <WorkspaceControls onHeaderSlot={onHeaderSlot} isChatShown />,
+      <WorkspaceControls
+        onHeaderSlot={onHeaderSlot}
+        isChatShown
+        {...maximizing}
+      />,
     );
 
     const slot = onHeaderSlot.mock.calls
@@ -77,13 +83,51 @@ describe('WorkspaceControls', () => {
     expect(slot).toBeVisible();
 
     rerender(
-      <WorkspaceControls onHeaderSlot={onHeaderSlot} isChatShown={false} />,
+      <WorkspaceControls
+        onHeaderSlot={onHeaderSlot}
+        isChatShown={false}
+        {...maximizing}
+      />,
     );
     expect(slot).not.toBeVisible();
+    // The workspace can be minimized from its other pages too
+    expect(
+      screen.getByRole('button', { name: 'Maximize the AI workspace' }),
+    ).toBeVisible();
+  });
+
+  it('maximizes and minimizes the workspace, whichever it is not', () => {
+    const onToggleMaximized = jest.fn();
+    const controls = (isMaximized: boolean) => (
+      <WorkspaceControls
+        onHeaderSlot={jest.fn()}
+        isChatShown
+        isMaximized={isMaximized}
+        onToggleMaximized={onToggleMaximized}
+      />
+    );
+    const { rerender } = render(controls(false));
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Maximize the AI workspace' }),
+    );
+    expect(onToggleMaximized).toHaveBeenCalledTimes(1);
+
+    rerender(controls(true));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+    );
+    expect(onToggleMaximized).toHaveBeenCalledTimes(2);
   });
 
   it('has no way to the IDE of its own: the sidebar next to it is', () => {
-    render(<WorkspaceControls onHeaderSlot={jest.fn()} isChatShown />);
+    render(
+      <WorkspaceControls
+        onHeaderSlot={jest.fn()}
+        isChatShown
+        {...maximizing}
+      />,
+    );
 
     expect(screen.queryByRole('button', { name: 'Open IDE' })).toBeNull();
   });

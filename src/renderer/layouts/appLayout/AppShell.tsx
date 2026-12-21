@@ -22,9 +22,10 @@ import { Content, Main, Root, ContentColumn } from './styles';
 import { AppLayoutContext, AppLayoutSlots } from './context';
 
 const SETTINGS_PATH = '/app/settings';
-/** The settings page the workspace opens when the IDE is not on one. */
-const FIRST_SETTINGS_ROUTE = `${SETTINGS_PATH}/ai-providers`;
+/** The settings page the workspace opens. */
+const AI_SETTINGS_ROUTE = `${SETTINGS_PATH}/ai-providers`;
 const SIDEBAR_OPEN_KEY = 'aiWorkspace:sidebarOpen';
+const MAXIMIZED_KEY = 'aiWorkspace:maximized';
 
 /** The path of a route, without its query. */
 const pathOf = (route: string) => route.split('?')[0];
@@ -37,6 +38,14 @@ const readSidebarOpen = (): boolean => {
     return localStorage.getItem(SIDEBAR_OPEN_KEY) !== 'false';
   } catch {
     return true;
+  }
+};
+
+const readMaximized = (): boolean => {
+  try {
+    return localStorage.getItem(MAXIMIZED_KEY) === 'true';
+  } catch {
+    return false;
   }
 };
 
@@ -76,6 +85,19 @@ export const AppShell: React.FC = () => {
         // Still holds until the window is closed.
       }
       return !open;
+    });
+  // Maximized, the workspace fills the window: the sidebar of the IDE, with
+  // its settings, is hidden, and the workspace has a button for its own.
+  const [isWorkspaceMaximized, setIsWorkspaceMaximized] =
+    React.useState(readMaximized);
+  const toggleWorkspaceMaximized = () =>
+    setIsWorkspaceMaximized((maximized) => {
+      try {
+        localStorage.setItem(MAXIMIZED_KEY, String(!maximized));
+      } catch {
+        // Still holds until the window is closed.
+      }
+      return !maximized;
     });
   // The list of settings pages and the way back are in the sidebar: the
   // settings bring it back when it was hidden (something in the chat can
@@ -195,8 +217,7 @@ export const AppShell: React.FC = () => {
   const openSettings = () => {
     returnRouteRef.current = route;
     setView('settings');
-    // On a settings page already (the IDE was left there): that page.
-    if (!isSettingsPath(location.pathname)) navigate(FIRST_SETTINGS_ROUTE);
+    if (location.pathname !== AI_SETTINGS_ROUTE) navigate(AI_SETTINGS_ROUTE);
   };
 
   const closeSettings = () => {
@@ -257,6 +278,8 @@ export const AppShell: React.FC = () => {
     <WorkspaceControls
       onHeaderSlot={setHeaderSlot}
       isChatShown={view === 'chat'}
+      isMaximized={isWorkspaceMaximized}
+      onToggleMaximized={toggleWorkspaceMaximized}
     />
   );
 
@@ -265,14 +288,22 @@ export const AppShell: React.FC = () => {
       <Root>
         <CssBaseline />
         <Box sx={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-          {/* Also next to the AI workspace, so the screens are a click away. */}
-          <Sidebar
-            content={slots.sidebarContent}
-            isPanelHidden={isAiWorkspace}
-            onOpenAiWorkspace={openAiWorkspace}
-            panelHeaderLeft={slots.panelHeaderLeft}
-            panelTitle={slots.panelTitle}
-          />
+          {/* Also next to the AI workspace, so the screens are a click away.
+              Only hidden while that is maximized: its news dots are kept. */}
+          <Box
+            sx={{
+              display:
+                isAiWorkspace && isWorkspaceMaximized ? 'none' : 'contents',
+            }}
+          >
+            <Sidebar
+              content={slots.sidebarContent}
+              isPanelHidden={isAiWorkspace}
+              onOpenAiWorkspace={openAiWorkspace}
+              panelHeaderLeft={slots.panelHeaderLeft}
+              panelTitle={slots.panelTitle}
+            />
+          </Box>
           {isAiWorkspace && isWorkspaceSidebarOpen && (
             <ResizablePane
               storageKey="aiWorkspace:sidebarWidth"
@@ -297,7 +328,7 @@ export const AppShell: React.FC = () => {
                   else setView('chat');
                 }}
                 onOpenPlugins={() => setView('plugins')}
-                onOpenSettings={openSettings}
+                onOpenSettings={isWorkspaceMaximized ? openSettings : undefined}
                 onCloseSettings={closeSettings}
                 settingsContent={slots.sidebarContent}
               />

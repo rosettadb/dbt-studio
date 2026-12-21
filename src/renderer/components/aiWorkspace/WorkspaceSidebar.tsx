@@ -66,7 +66,8 @@ interface WorkspaceSidebarProps {
   /** Shows a conversation (from the list, or a new one). */
   onShowChat: () => void;
   onOpenPlugins: () => void;
-  onOpenSettings: () => void;
+  /** Without it there is no Settings button: the Studio sidebar has one. */
+  onOpenSettings?: () => void;
   onCloseSettings: () => void;
   /** The list of settings pages, while the settings are shown. */
   settingsContent?: React.ReactNode;
@@ -1452,17 +1453,19 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         {renderHistory()}
       </Box>
 
-      <Box sx={{ p: 1, borderTop: '1px solid', borderColor: 'divider' }}>
-        <Box
-          component="button"
-          type="button"
-          onClick={onOpenSettings}
-          sx={rowSx}
-        >
-          <SettingsOutlined sx={iconSx} />
-          <Box component="span">Settings</Box>
+      {onOpenSettings && (
+        <Box sx={{ p: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Box
+            component="button"
+            type="button"
+            onClick={onOpenSettings}
+            sx={rowSx}
+          >
+            <SettingsOutlined sx={iconSx} />
+            <Box component="span">Settings</Box>
+          </Box>
         </Box>
-      </Box>
+      )}
 
       <DeleteDialog
         isOpen={Boolean(pendingDelete)}

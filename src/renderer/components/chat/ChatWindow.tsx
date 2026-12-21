@@ -1157,7 +1157,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   // What the header holds in both looks: the buttons Studio and extensions
-  // add, the buttons of the side panels, and the menu.
+  // add, and the buttons of the side panels.
   const headerButtons = (
     <>
       {visibleIn(headerActions, chatContext).map((action) => (
@@ -1175,6 +1175,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     </>
   );
 
+  // Next to a screen only: the AI workspace has its own way to the settings.
   const moreOptions = (
     <>
       <Tooltip title="More options">
@@ -1448,18 +1449,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               </Box>
             )}
 
-            {/* In the AI workspace the same controls sit in its top bar, so
-            the window has one bar. Starting and switching conversations is
-            the sidebar's. */}
+            {/* In the AI workspace these buttons sit in its top bar, so the
+            window has one bar. Starting and switching conversations is the
+            sidebar's. */}
             {isWorkspace &&
               headerPortal &&
-              createPortal(
-                <>
-                  {headerButtons}
-                  {moreOptions}
-                </>,
-                headerPortal,
-              )}
+              createPortal(headerButtons, headerPortal)}
 
             <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
               <Box

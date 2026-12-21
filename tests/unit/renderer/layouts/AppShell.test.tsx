@@ -424,6 +424,56 @@ describe('AppShell and the AI workspace', () => {
       });
     });
 
+    describe('maximized and minimized', () => {
+      const maximize = () =>
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Maximize the AI workspace' }),
+        );
+      const ideSidebarElement = () =>
+        document.querySelector('nav[aria-label="IDE sidebar"]');
+
+      it('starts minimized: the sidebar of the IDE has the settings', () => {
+        renderShell();
+
+        expect(ideSidebar()).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
+      });
+
+      it('fills the window with a button for the AI settings, and remembers it', () => {
+        const first = renderShell();
+
+        maximize();
+
+        // Hidden and not taken out: what it shows is kept
+        expect(ideSidebarElement()).toBeInTheDocument();
+        expect(ideSidebarElement()).not.toBeVisible();
+        expect(chatArea()).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Settings' })).toBeVisible();
+
+        // Still maximized the next time Studio is opened
+        first.unmount();
+        renderShell();
+        expect(ideSidebarElement()).not.toBeVisible();
+
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+        );
+        expect(ideSidebar()).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
+      });
+
+      it('gives the IDE its sidebar back when the workspace is left', () => {
+        const view = renderShell();
+        maximize();
+
+        mockAppContext.isAiWorkspace = false;
+        view.refresh();
+
+        expect(ideSidebar()).toBeVisible();
+        expect(screen.getByText('Editor screen')).toBeVisible();
+      });
+    });
+
     describe('the plugins', () => {
       it('shows them in place of the conversation, which keeps what was typed', () => {
         renderShell();
@@ -478,6 +528,9 @@ describe('AppShell and the AI workspace', () => {
     });
 
     describe('the settings', () => {
+      // The workspace has its own button for them while it is maximized
+      beforeEach(() => localStorage.setItem('aiWorkspace:maximized', 'true'));
+
       const openSettings = () =>
         fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
 
@@ -563,7 +616,23 @@ describe('AppShell and the AI workspace', () => {
         expect(localStorage.getItem('aiWorkspace:sidebarOpen')).toBe('false');
       });
 
-      it('shows the page the IDE was left on, and leaves the IDE there', () => {
+      it('shows the AI settings when the IDE was left on another page of the settings, and leaves the IDE there', () => {
+        renderShell('/app/settings/general');
+
+        openSettings();
+
+        expect(route()).toBe('/app/settings/ai-providers');
+        expect(screen.getByText('Settings page: AI Providers')).toBeVisible();
+
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Back to conversations' }),
+        );
+        expect(route()).toBe('/app/settings/general');
+        expect(chatArea()).toBeVisible();
+        expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
+      });
+
+      it('leaves the IDE on the AI settings when it was there already', () => {
         renderShell('/app/settings/ai-providers');
         // The workspace starts on the conversation, wherever the IDE is
         expect(chatArea()).toBeVisible();
@@ -589,6 +658,10 @@ describe('AppShell and the AI workspace', () => {
           expect.objectContaining({ isHidden: true }),
         );
 
+        // Its sidebar is there while the workspace is minimized
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+        );
         fireEvent.click(
           within(ideSidebar()).getByRole('button', {
             name: 'Open AI Workspace',
@@ -609,6 +682,10 @@ describe('AppShell and the AI workspace', () => {
         renderShell();
         openSettings();
 
+        // Its sidebar is there while the workspace is minimized
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+        );
         fireEvent.click(
           within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
         );
