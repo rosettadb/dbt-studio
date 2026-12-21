@@ -216,6 +216,11 @@ test.describe('Sidebar Navigation', () => {
     const sqlScreenMarker = mainWindow.locator(
       '[data-testid="sql-connection-select"]',
     );
+    // The screens stay mounted under the workspace, hidden with their area;
+    // the picker above sits in the side panel, which is only shrunk to 0.
+    const screensArea = mainWindow.locator(
+      'main:not([aria-label="AI workspace"])',
+    );
 
     await nav.goToSqlEditor();
     await expect(sqlScreenMarker).toBeVisible();
@@ -224,9 +229,9 @@ test.describe('Sidebar Navigation', () => {
     await expect(workspace).toBeVisible();
     // The sidebar stays, with the workspace as its active item.
     await nav.expectToBeVisible();
-    await nav.expectActiveItem('ai-workspace');
-    await nav.expectNotActiveItem('sql');
-    await expect(sqlScreenMarker).toBeHidden();
+    await nav.expectHighlightedItem('ai-workspace');
+    await nav.expectNotHighlightedItem('sql');
+    await expect(screensArea).toBeHidden();
     // The way back is the sidebar: no Open IDE button.
     await expect(
       mainWindow.getByRole('button', { name: 'Open IDE' }),
@@ -235,9 +240,10 @@ test.describe('Sidebar Navigation', () => {
     // Another item leaves the workspace for its screen.
     await nav.goToSqlEditor();
     await expect(workspace).toBeHidden();
+    await expect(screensArea).toBeVisible();
     await expect(sqlScreenMarker).toBeVisible();
-    await nav.expectActiveItem('sql');
-    await nav.expectNotActiveItem('ai-workspace');
+    await nav.expectHighlightedItem('sql');
+    await nav.expectNotHighlightedItem('ai-workspace');
   });
 
   test('should not offer the AI workspace in the top bar', async ({

@@ -57,14 +57,25 @@ test.describe('Project Lifecycle', () => {
     const sidebar = stableWindow.locator('[data-testid="sidebar"]');
     await expect(sidebar).toBeVisible();
     await expect(stableWindow.getByText('Analytics Project')).toBeVisible();
-    // The top bar's Run button has no dbt command to run, only the way in
-    // to adding a command; and there is no Run History panel
+    // Analytics projects have pipelines, so the top bar's Run button runs a
+    // pipeline; its menu has no dbt commands, and there is no Run History
+    // panel
     await expect(stableWindow.getByTestId('run-action-button')).toHaveText(
-      'Add Run Command',
+      'Run Pipeline (Local Runner)',
     );
+    await stableWindow.getByTestId('run-action-menu-button').click();
     await expect(
-      stableWindow.getByTestId('run-action-menu-button'),
+      stableWindow.getByRole('menuitem', {
+        name: 'Run Pipeline (Local Runner)',
+      }),
+    ).toBeVisible();
+    await expect(
+      stableWindow.getByRole('menuitem', { name: 'Build', exact: true }),
     ).toHaveCount(0);
+    await expect(
+      stableWindow.getByRole('menuitem', { name: 'Test', exact: true }),
+    ).toHaveCount(0);
+    await stableWindow.keyboard.press('Escape');
     await expect(stableWindow.getByText('RUN HISTORY')).toHaveCount(0);
   });
 
