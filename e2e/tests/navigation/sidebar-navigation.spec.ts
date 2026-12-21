@@ -272,6 +272,14 @@ test.describe('Sidebar Navigation', () => {
     await expect(
       mainWindow.getByRole('button', { name: 'More options' }),
     ).toHaveCount(0);
+    // The button of the side panel is the last one at the top right.
+    const maximizeBox = await maximize.boundingBox();
+    const sidePanelBox = await mainWindow
+      .getByRole('button', { name: 'Preview', exact: true })
+      .boundingBox();
+    expect(maximizeBox!.x + maximizeBox!.width).toBeLessThanOrEqual(
+      sidePanelBox!.x,
+    );
 
     // Maximized: no sidebar, and a Settings button that opens the AI settings
     // inside the workspace.

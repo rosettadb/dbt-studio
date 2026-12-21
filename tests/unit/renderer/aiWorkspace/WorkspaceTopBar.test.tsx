@@ -120,6 +120,27 @@ describe('WorkspaceControls', () => {
     expect(onToggleMaximized).toHaveBeenCalledTimes(2);
   });
 
+  it('has the controls of the chat last, right of the maximize button', () => {
+    const onHeaderSlot = jest.fn();
+    render(
+      <WorkspaceControls
+        onHeaderSlot={onHeaderSlot}
+        isChatShown
+        {...maximizing}
+      />,
+    );
+
+    const slot = onHeaderSlot.mock.calls
+      .map(([element]) => element)
+      .find(Boolean) as HTMLElement;
+    const maximize = screen.getByRole('button', {
+      name: 'Maximize the AI workspace',
+    });
+    expect(maximize.compareDocumentPosition(slot)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it('has no way to the IDE of its own: the sidebar next to it is', () => {
     render(
       <WorkspaceControls
