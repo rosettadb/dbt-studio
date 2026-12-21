@@ -971,6 +971,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     <FilesChangedBlock
       files={changedFiles}
       onOpenFile={handleOpenFile}
+      opensFilesOnKeep={!isWorkspace}
       onDismiss={() => {
         const mutationIds = changedFiles.flatMap((file) =>
           file.discard.action === 'rollback' ? [file.discard.mutationId] : [],

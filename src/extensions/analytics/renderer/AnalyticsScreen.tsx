@@ -24,6 +24,11 @@ import {
 import type { SupportedConnectionTypes } from '../../../extensionApi/studio/types';
 import { AnalyticsSidebar } from './AnalyticsSidebar';
 import type { AnalyticsOpenRequest } from './analyticsChatWidget';
+import {
+  forgetAnalyticsAgentWork,
+  openRequestFromSearch,
+  useAnalyticsAgentWork,
+} from './agentAnalyticsWork';
 import { AnalyticsEditor } from './AnalyticsEditor';
 import { AnalyticsPagesGallery } from './bi/gallery/AnalyticsPagesGallery';
 
@@ -126,9 +131,16 @@ const AnalyticsScreen: React.FC = () => {
   // Opened from a chat ("Open in Analytics") with `state.open`: the page on
   // its connection. The connection is switched to first, as picking it
   // does; the page opens once it is the connection of the screen.
+  // The sidebar entry asks the same with `?connection=…&page=…` when the
+  // assistant worked on a page the user has not opened yet.
   const location = useLocation();
-  const openRequest = (location.state as { open?: AnalyticsOpenRequest } | null)
-    ?.open;
+  const openFromAddress = useMemo(
+    () => openRequestFromSearch(location.search),
+    [location.search],
+  );
+  const openRequest =
+    (location.state as { open?: AnalyticsOpenRequest } | null)?.open ??
+    openFromAddress;
   useEffect(() => {
     if (!openRequest?.connectionId || !openRequest.pageId) return;
     if (openRequest.connectionId === connectionId) {
@@ -142,6 +154,19 @@ const AnalyticsScreen: React.FC = () => {
     // The request is what asks; the connection changing is its outcome.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
+
+  // The page the assistant worked on is open now, however it was opened:
+  // the sidebar entry opens this screen as usual again.
+  const agentWork = useAnalyticsAgentWork();
+  useEffect(() => {
+    if (
+      agentWork &&
+      agentWork.pageId === activePageId &&
+      agentWork.connectionId === connectionId
+    ) {
+      forgetAnalyticsAgentWork(agentWork);
+    }
+  }, [agentWork, activePageId, connectionId]);
 
   const [verticalSizes, setVerticalSizes] = useState<(number | string)[]>(
     () => {

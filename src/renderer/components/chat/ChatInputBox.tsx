@@ -1234,6 +1234,9 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             display: 'flex',
             alignItems: 'center',
             gap: 0.5,
+            // In a narrow panel the model name shortens, so the context
+            // ring and Send after it stay in view.
+            minWidth: 0,
             position: 'relative',
             borderRadius: 0.5,
             px: 0.5,

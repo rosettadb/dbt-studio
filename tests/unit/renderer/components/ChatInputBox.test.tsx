@@ -433,3 +433,28 @@ describe('ChatInputBox actions next to the Send button', () => {
     expect(screen.queryByRole('button', { name: 'Say hello' })).toBeNull();
   });
 });
+
+describe('ChatInputBox in a narrow side panel', () => {
+  it('shortens the model name before the context ring and Send leave the row', () => {
+    mockActiveProvider = null;
+    render(
+      <ChatInputBox
+        sessionId={1}
+        scope="sql"
+        isStreaming={false}
+        onStartStream={jest.fn()}
+      />,
+    );
+
+    const name = screen.getByText('No AI Provider');
+    // The name is cut with "…" inside its chip, and the chip may get
+    // narrower than the name: what comes after it keeps its room.
+    expect(name).toHaveStyle({
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    });
+    expect(getComputedStyle(name.parentElement!).minWidth).toMatch(/^0(px)?$/);
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
+  });
+});

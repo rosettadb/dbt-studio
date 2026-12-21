@@ -213,6 +213,9 @@ export function createToolDiscovery(options: {
                 ? `Read the guide of the ${toolset.title ?? toolset.id} tools first, then call ${name} again.`
                 : `${name} was not run: the ${toolset.title ?? toolset.id} tools ("${toolset.id}") were not switched on, so their parameters were not known. They are switched on now: call ${name} again with the parameters of its definition.`,
               ...(guide ? { guide } : {}),
+              // The chat shows this call as a grey "Loaded the … tools"
+              // step, not as a failure.
+              switchedOnToolset: toolset.title ?? toolset.id,
             };
           },
         };

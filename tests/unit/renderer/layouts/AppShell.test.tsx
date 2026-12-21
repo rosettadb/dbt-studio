@@ -489,8 +489,8 @@ describe('AppShell and the AI workspace', () => {
 
         openSettings();
 
-        expect(route()).toBe('/app/settings/general');
-        expect(screen.getByText('Settings page: General')).toBeVisible();
+        expect(route()).toBe('/app/settings/ai-providers');
+        expect(screen.getByText('Settings page: AI Providers')).toBeVisible();
         expect(chatArea()).not.toBeVisible();
         expect(mockAppContext.setIsAiWorkspace).not.toHaveBeenCalled();
         expect(within(workspaceBar()).getByText('Settings')).toBeVisible();

@@ -352,6 +352,18 @@ describe('tools of a set that is not switched on', () => {
     ).resolves.toEqual({ ok: true, input: { x: 2 } });
   });
 
+  it('names the set it switched on, by its title or else its id, for the chat', async () => {
+    const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
+
+    await expect(
+      call(discovery, 'notebooks_cell_add', {}),
+    ).resolves.toMatchObject({ ok: false, switchedOnToolset: 'Notebooks' });
+    await expect(call(discovery, 'editor_read', {})).resolves.toMatchObject({
+      ok: false,
+      switchedOnToolset: 'sql.editor',
+    });
+  });
+
   it('runs the tools of a set switched on with useTools only after the next prepareStep', async () => {
     const discovery = createToolDiscovery({ alwaysOn, deferred: sets });
     const prepareStep = withToolDiscovery(discovery, () => ({}));

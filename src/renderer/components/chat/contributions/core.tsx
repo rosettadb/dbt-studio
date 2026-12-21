@@ -754,7 +754,6 @@ const NAVIGATION_ITEM_OF_RENDERER: Record<string, string> = {
   'studio.path-exists': 'project',
   'studio.projects-change': 'project',
   'studio.schema-extract': 'sql',
-  'studio.sql-query': 'sql',
   'studio.sql-results': 'sql',
   'studio.connections-list': 'connections',
   'studio.connection-test': 'connections',

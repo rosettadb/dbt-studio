@@ -8,6 +8,7 @@ import type {
   ToolCallContentPart,
   ToolCallState,
 } from '../../hooks/useAgentStream';
+import { toolsetSwitchedOnBy } from '../../../shared/toolResult';
 import {
   ToolCallRow,
   isFailedToolCall,
@@ -67,6 +68,8 @@ const FoldedToolCalls: React.FC<FoldedToolCallsProps> = ({
 
   const isRunning = isActive || calls.some((call) => call.status === 'running');
   const failedCount = calls.filter(isFailedToolCall).length;
+  // A call that only switched its tool set on did not run: no check for it.
+  const someCallRan = calls.some((call) => !toolsetSwitchedOnBy(call.result));
   const latest = toolCallSummaryOf(renderers, calls[calls.length - 1]);
 
   return (
@@ -133,7 +136,7 @@ const FoldedToolCalls: React.FC<FoldedToolCallsProps> = ({
         {isRunning && (
           <CircularProgress size={12} color="inherit" sx={{ opacity: 0.7 }} />
         )}
-        {!isRunning && failedCount === 0 && (
+        {!isRunning && failedCount === 0 && someCallRan && (
           <CheckCircleOutlineIcon
             sx={{ width: 14, height: 14, color: 'success.main' }}
           />

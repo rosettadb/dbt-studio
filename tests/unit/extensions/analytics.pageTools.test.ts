@@ -694,3 +694,60 @@ describe('the Analytics toolset for the AI workspace (Studio agent)', () => {
     ).resolves.toMatchObject({ ok: false });
   });
 });
+
+describe('telling the windows which page the assistant worked on', () => {
+  const studioTools = () =>
+    analyticsPagesToolset.createTools({
+      conversationId: 7,
+      studioAgent: true,
+    }) as Promise<Record<string, any>>;
+  const workSent = () =>
+    send.mock.calls.filter(([channel]) => channel === 'analytics:agent:worked');
+
+  it('names the page after it was written or run', async () => {
+    request.mockResolvedValue({ open: true, data: { applied: true } });
+    const tools = await studioTools();
+
+    await run(tools.analytics_active_page_write, { markdownContent: '# New' });
+    await run(tools.analytics_active_page_run, { pageId: 'p2' });
+
+    expect(workSent()).toEqual([
+      ['analytics:agent:worked', { connectionId: 'c1', pageId: 'p1' }],
+      ['analytics:agent:worked', { connectionId: 'c1', pageId: 'p2' }],
+    ]);
+  });
+
+  it('names the new page after a create, on the connection it was made on', async () => {
+    pages.list.mockResolvedValue([] as any);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const tools = await studioTools();
+
+    await run(tools.analytics_page_create, {
+      title: 'Icon page',
+      connectionId: 'c3',
+    });
+
+    expect(workSent()).toEqual([
+      ['analytics:agent:worked', { connectionId: 'c3', pageId: 'new-page' }],
+    ]);
+  });
+
+  it('says nothing after a read or a call that failed', async () => {
+    pages.get.mockResolvedValue(storedPage('p1', '# Stored') as never);
+    const tools = await studioTools();
+
+    await run(tools.analytics_active_page_read);
+    await run(tools.analytics_active_page_write, {
+      markdownContent: '# New',
+      pageId: 'example:sales',
+    });
+
+    expect(workSent()).toEqual([]);
+  });
+});
