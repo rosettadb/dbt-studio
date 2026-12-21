@@ -186,6 +186,13 @@ export class NavigationSidebarComponent extends BasePage {
   }
 
   /**
+   * Expect the sidebar to be hidden (the AI workspace is maximized)
+   */
+  async expectToBeHidden(): Promise<void> {
+    await expect(this.container).toBeHidden();
+  }
+
+  /**
    * Expect a specific navigation item to be active
    */
   async expectActiveItem(item: NavItem): Promise<void> {
