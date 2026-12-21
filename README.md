@@ -116,6 +116,10 @@ The build files after packaging can be found at: ```/release/build```
 
 ---
 
+## Privacy & Telemetry
+
+Rosetta DBT Studio includes lightweight, privacy-first JSON telemetry (anonymous usage analytics and scrubbed crash diagnostics, with zero third-party telemetry SDKs). You can inspect every sent payload locally or turn telemetry off during Setup, anytime in **Settings -> Privacy & Telemetry**, via `DO_NOT_TRACK=1`, or fleet-wide via enterprise `policy.json`. See [TELEMETRY.md](./TELEMETRY.md) for the exact list of collected events, what is never collected, and all opt-out controls.
+
 ## License
 
 Copyright (C) 2025-2026 Rosettalabs.ai and contributors.

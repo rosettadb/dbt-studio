@@ -9,7 +9,7 @@ import { AssetServer } from './utils/assetServer';
 import { setupApplicationIcon } from './utils/iconUtils';
 import {
   SettingsService,
-  AnalyticsService,
+  TelemetryService,
   UpdateService,
   RosettaCloudService,
   DuckLakeConnectionManager,
@@ -24,11 +24,43 @@ import {
 } from '../extensionHost/main/ipc.main';
 import { EXTENSION_SCHEME } from '../extensionHost/shared/protocol.shared';
 
+const appStartTimeMs = Date.now();
 const isProd = process.env.NODE_ENV === 'production';
 const isDebug =
   process.env.NODE_ENV === 'development' || process.env.DEBUG_PROD === 'true';
 
 loadEnvironment(isDebug, isProd);
+
+process.on('uncaughtExceptionMonitor', (error) => {
+  TelemetryService.trackMainProcessError('uncaught_main', error);
+});
+
+process.on('unhandledRejection', (reason) => {
+  TelemetryService.trackMainProcessError('unhandled_rejection', reason);
+});
+
+app.on('render-process-gone', (_event, _webContents, details) => {
+  TelemetryService.trackProcessGone(
+    'renderer',
+    details?.reason || 'unknown',
+    details?.exitCode,
+  );
+});
+
+app.on('child-process-gone', (_event, details) => {
+  const rawType = String(details?.type || '').toLowerCase();
+  let processType: 'gpu' | 'utility' | 'child' = 'child';
+  if (rawType.includes('gpu')) {
+    processType = 'gpu';
+  } else if (rawType.includes('utility')) {
+    processType = 'utility';
+  }
+  TelemetryService.trackProcessGone(
+    processType,
+    details?.reason || 'unknown',
+    details?.exitCode,
+  );
+});
 
 UpdateService.initialize();
 
@@ -170,6 +202,7 @@ if (!gotTheLock) {
           };
 
           const settings = await SettingsService.loadSettings();
+          await TelemetryService.initialize();
 
           // Only auto-install Python when it isn't present. Users can pick a
           // different version in Settings > Python; unconditionally calling
@@ -206,11 +239,13 @@ if (!gotTheLock) {
           if (windowManager) {
             windowManager.closeSplashScreen();
             // Use already loaded settings instead of loading again
-            if (settings.isSetup !== 'true') {
+            const isFirstRun = settings.isSetup !== 'true';
+            if (isFirstRun) {
               await windowManager.showSetupWindow();
             } else {
               await windowManager.showMainWindow();
             }
+            TelemetryService.recordAppLaunch(appStartTimeMs, isFirstRun);
 
             // Auto-start Flowfile if enabled
             if (settings.flowfileAutoStart === 'true') {
@@ -270,7 +305,7 @@ if (!gotTheLock) {
         }
       });
 
-      await AnalyticsService.trackAppUpdate();
+      // TelemetryService is initialized after settings load inside the startup flow.
     })
     .catch(console.log);
 
@@ -315,9 +350,14 @@ ipcMain.handle('windows:closeSetup', () => {
   app.quit();
 });
 
-// Cleanup DuckLake connections before app quits
+let shutdownStarted = false;
+
 app.on('before-quit', async (event) => {
   event.preventDefault();
+  // PTY cleanup calls app.quit() again. Only the first request owns teardown
+  // and the final exit, even while its asynchronous cleanup is still running.
+  if (shutdownStarted) return;
+  shutdownStarted = true;
 
   try {
     // Let extensions stop what they started (processes, kernels, sockets)
@@ -336,6 +376,9 @@ app.on('before-quit', async (event) => {
 
     // Stop Flowfile service
     await FlowfileService.stop();
+
+    // Record the session end and flush pending telemetry within the quit budget.
+    await TelemetryService.recordSessionEndAndFlush('normal', 1500);
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('[App] Error during app cleanup:', error);

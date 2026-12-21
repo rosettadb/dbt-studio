@@ -3,6 +3,7 @@ import { autoUpdater } from 'electron-updater';
 import { app } from 'electron';
 import Store from 'electron-store';
 import log from 'electron-log';
+import TelemetryService from './telemetry.service';
 
 const isPrerelease = (version: string) => version.includes('-');
 
@@ -157,19 +158,25 @@ export default class UpdateService {
     };
   }
 
+  private static isDownloading = false;
+
   static async downloadAndInstall() {
     if (this.updateDownloaded) {
       autoUpdater.quitAndInstall();
       return;
     }
+    this.isDownloading = true;
     autoUpdater.downloadUpdate();
     return new Promise((resolve, reject) => {
       autoUpdater.once('update-downloaded', () => {
+        this.isDownloading = false;
         this.updateDownloaded = true;
         resolve(true);
       });
 
       autoUpdater.once('error', (err) => {
+        this.isDownloading = false;
+        TelemetryService.trackUpdateFailure('download', err);
         reject(err);
       });
     });
@@ -199,6 +206,9 @@ export default class UpdateService {
 
     autoUpdater.on('error', (err) => {
       log.error('Error in auto-updater:', err);
+      if (!this.isDownloading) {
+        TelemetryService.trackUpdateFailure('check', err);
+      }
     });
 
     autoUpdater.on('download-progress', (progressObj) => {

@@ -636,6 +636,15 @@ export type SecondBrainChannels =
   | 'second-brain:open-wiki-terminal'
   | 'second-brain:progress';
 
+export type TelemetryChannels =
+  | 'telemetry:track'
+  | 'telemetry:error'
+  | 'telemetry:state:get'
+  | 'telemetry:consent:set'
+  | 'telemetry:audit:list'
+  | 'telemetry:id:rotate'
+  | 'telemetry:data:clear';
+
 export type Channels =
   | TestChannels
   | CliChannels
@@ -673,6 +682,7 @@ export type Channels =
   | SecondBrainChannels
   | IcebergChannels
   | BackupChannels
+  | TelemetryChannels
   | ExtensionHostChannels;
 
 export type ConfigureConnectionBody = {

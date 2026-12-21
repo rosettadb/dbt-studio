@@ -25,6 +25,7 @@ import {
   registerIcebergDatalakeHandlers,
   registerBackupHandlers,
   registerPtyHandlers,
+  registerTelemetryHandlers,
 } from './ipcHandlers';
 import { installIpcErrorHandling } from './utils/ipcErrorHandler';
 import { registerExtensionHostHandlers } from '../extensionHost/main/ipc.main';
@@ -56,6 +57,7 @@ const registerHandlers = (mainWindow: BrowserWindow) => {
   registerSecondBrainHandlers();
   registerIcebergDatalakeHandlers();
   registerBackupHandlers(mainWindow);
+  registerTelemetryHandlers();
   // Last, so extensions start after Studio's own handlers are in place.
   registerExtensionHostHandlers(mainWindow);
 };

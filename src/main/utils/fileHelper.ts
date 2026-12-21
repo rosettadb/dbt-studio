@@ -248,6 +248,9 @@ export const loadDefaultSettings = (): SettingsType => {
     flowfileVersion: '',
     flowfilePort: '63578',
     flowfileAutoStart: 'false',
+    telemetryUsageEnabled: true,
+    telemetryCrashEnabled: true,
+    telemetryConsentPrompted: false,
   };
 };
 

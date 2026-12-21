@@ -2,6 +2,7 @@ import { BrowserWindow, dialog } from 'electron';
 import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { v4 as uuidv4 } from 'uuid';
 import { TaskManagerService } from '../services/taskManager.service';
+import TelemetryService from '../services/telemetry.service';
 import {
   INSTALL_CANCELLED_MESSAGE,
   MANAGED_ENVIRONMENT_INSTALL_TYPES,
@@ -235,6 +236,7 @@ export const runInstallTask = <T>(
         }
 
         let succeeded = false;
+        const installStartMs = Date.now();
         try {
           const result = await work({
             signal: abortController.signal,
@@ -248,18 +250,42 @@ export const runInstallTask = <T>(
           const reportedError = getReportedError(result);
           if (reportedError) {
             TaskManagerService.fail(taskId, reportedError);
+            TelemetryService.recordRuntimeInstall({
+              taskType: type,
+              startTimeMs: installStartMs,
+              endTimeMs: Date.now(),
+              succeeded: false,
+              cancelled: false,
+              error: new Error(reportedError),
+            });
           } else {
             TaskManagerService.complete(taskId);
             succeeded = true;
+            TelemetryService.recordRuntimeInstall({
+              taskType: type,
+              startTimeMs: installStartMs,
+              endTimeMs: Date.now(),
+              succeeded: true,
+              cancelled: false,
+            });
           }
           resolve(result);
         } catch (error) {
-          if (!abortController.signal.aborted) {
+          const wasCancelled = abortController.signal.aborted;
+          if (!wasCancelled) {
             TaskManagerService.fail(
               taskId,
               error instanceof Error ? error.message : String(error),
             );
           }
+          TelemetryService.recordRuntimeInstall({
+            taskType: type,
+            startTimeMs: installStartMs,
+            endTimeMs: Date.now(),
+            succeeded: false,
+            cancelled: wasCancelled,
+            error,
+          });
           reject(error);
         }
         await options.beforeNextInstall?.(succeeded);

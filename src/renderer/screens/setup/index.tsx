@@ -12,6 +12,12 @@ import { useUpdateSettings } from '../../controllers';
 import { SetupInstallProgress } from '../../components/setupInstallProgress';
 import type { SetupInstallRow } from '../../components/setupInstallProgress';
 import { flowfileSetupItem } from '../../components/flowfileSetup/flowfileSetupItem';
+import {
+  saveTelemetrySetupChoice,
+  telemetrySetupItem,
+  type TelemetrySetupState,
+} from '../../components/telemetry/telemetrySetupItem';
+import { telemetryRendererService } from '../../services/telemetry.service';
 import { client } from '../../config/client';
 import { settingsServices } from '../../services';
 import type { SetupChoice, SetupItem } from '../../../extensionApi/renderer';
@@ -19,8 +25,9 @@ import { setupItems } from '../../../extensionHost/renderer/contributions.render
 import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
 
 // Studio's own item, asked after those of extensions (dbt asks which dbt to
-// install).
+// install), followed by optional Privacy & Telemetry consent.
 setupItems.add(flowfileSetupItem);
+setupItems.add(telemetrySetupItem);
 
 const CHOICES_STEP = 0;
 const INSTALL_STEP = 1;
@@ -44,6 +51,11 @@ const Setup: React.FC = () => {
   // The answers, per item.
   const [states, setStates] = React.useState<Record<string, unknown>>({});
   const [isInstalling, setIsInstalling] = React.useState(false);
+  const setupStartedAtRef = React.useRef<number>(Date.now());
+
+  React.useEffect(() => {
+    telemetryRendererService.track('setup.started', {});
+  }, []);
 
   const stateOf = (item: SetupItem) =>
     item.id in states ? states[item.id] : item.initialState;
@@ -119,7 +131,36 @@ const Setup: React.FC = () => {
       null,
     );
 
-  const finishSetup = async () => {
+  const bucketSetupDuration = (seconds: number) => {
+    if (seconds < 15) return '<15';
+    if (seconds < 60) return '15-60';
+    if (seconds < 300) return '60-300';
+    return '300+';
+  };
+
+  const finishSetup = async (skipped = false) => {
+    const telemetryChoice = stateOf(telemetrySetupItem) as TelemetrySetupState;
+    await saveTelemetrySetupChoice(
+      skipped ? { usageEnabled: false, crashEnabled: false } : telemetryChoice,
+    );
+
+    const elapsedSec = Math.max(
+      0,
+      Math.round((Date.now() - setupStartedAtRef.current) / 1000),
+    );
+    const durationBucket = bucketSetupDuration(elapsedSec);
+    if (skipped) {
+      telemetryRendererService.track('setup.skipped', {
+        duration_bucket_s: durationBucket,
+      });
+    } else {
+      telemetryRendererService.track('setup.completed', {
+        duration_bucket_s: durationBucket,
+        selected_runtimes_count: installs.length,
+        skipped: false,
+      });
+    }
+
     // Load fresh settings: the installs saved new paths and versions that
     // this screen never loaded.
     const latestSettings = await settingsServices.getSettings();
@@ -232,7 +273,7 @@ const Setup: React.FC = () => {
           <Button
             variant="outlined"
             data-testid="setup-skip-btn"
-            onClick={finishSetup}
+            onClick={() => finishSetup(true)}
           >
             Skip Setup
           </Button>
@@ -256,7 +297,7 @@ const Setup: React.FC = () => {
               variant="contained"
               data-testid="setup-finish-btn"
               disabled={isInstalling}
-              onClick={finishSetup}
+              onClick={() => finishSetup(false)}
             >
               Finish
             </Button>
