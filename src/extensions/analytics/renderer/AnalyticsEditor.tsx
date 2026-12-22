@@ -34,6 +34,7 @@ import {
   Edit as EditIcon,
   Check,
   InsertChart,
+  LockOutlined,
   MoreHoriz,
   PlayArrow,
   Redo,
@@ -348,6 +349,13 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   useEffect(() => {
     if (!editorOpen) setEditorReady(false);
   }, [editorOpen]);
+  // An example opens without its source, and is never in edit mode; a page
+  // opened in preview doesn't keep the source pane of the page before it.
+  useEffect(() => {
+    if (example) setEditing(false);
+    if (example || !editing) setEditorOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId]);
   useEffect(() => {
     const model = editorRef.current?.getModel?.();
     const markerApi = (monaco as any)?.editor;
@@ -1029,6 +1037,38 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           </Tooltip>
         )}
 
+        {/* An example's Markdown can be read, not edited */}
+        {example && (
+          <Tooltip
+            title={
+              editorOpen
+                ? 'Hide the Markdown source'
+                : 'Show the Markdown behind this dashboard (read-only)'
+            }
+          >
+            <Button
+              size="small"
+              variant={editorOpen ? 'contained' : 'outlined'}
+              disableElevation
+              aria-label={editorOpen ? 'Hide Markdown' : 'View Markdown'}
+              aria-pressed={editorOpen}
+              data-testid="analytics-view-markdown"
+              startIcon={<Code sx={{ fontSize: 18 }} />}
+              onClick={() => setEditorOpen((open) => !open)}
+              sx={{
+                textTransform: 'none',
+                py: 0.25,
+                px: 1.25,
+                minWidth: 0,
+                ml: 0.5,
+                fontWeight: 600,
+              }}
+            >
+              {editorOpen ? 'Hide Markdown' : 'View Markdown'}
+            </Button>
+          </Tooltip>
+        )}
+
         {/* Site actions live on the connection row of the Pages tree; this
             menu is for examples only. */}
         {example && (
@@ -1093,6 +1133,28 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
                   overflow: 'hidden',
                 }}
               >
+                {example && (
+                  <Box
+                    data-testid="analytics-source-read-only"
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.75,
+                      px: 1.5,
+                      py: 0.5,
+                      flexShrink: 0,
+                      borderBottom: `1px solid ${theme.palette.divider}`,
+                      bgcolor: 'action.hover',
+                    }}
+                  >
+                    <LockOutlined
+                      sx={{ fontSize: 14, color: 'text.secondary' }}
+                    />
+                    <Typography variant="caption" color="text.secondary">
+                      Read-only. Duplicate to my pages to edit a copy.
+                    </Typography>
+                  </Box>
+                )}
                 <Box
                   ref={editorBoxRef}
                   sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
@@ -1105,8 +1167,8 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
                     value={markdownContent}
                     onChange={(val) => handleMarkdownChange(val ?? '')}
                     options={{
-                      readOnly: Boolean(example),
-                      domReadOnly: Boolean(example),
+                      readOnly: Boolean(example) || !editing,
+                      domReadOnly: Boolean(example) || !editing,
                       fontSize: 13,
                       minimap: { enabled: false },
                       lineNumbers: 'on',

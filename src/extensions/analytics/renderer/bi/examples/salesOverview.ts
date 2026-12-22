@@ -21,7 +21,7 @@ title: Sales Overview
 ---
 
 <Alert status="info" title="Example dashboard (read-only)">
-This page runs on built-in sample data so you can see every part working. The markdown on the left is the whole dashboard: SQL blocks, filters and components. Click **Duplicate to my pages** to get an editable copy, then point the SQL at your own tables.
+This page runs on built-in sample data so you can see every part working. Click **View Markdown** in the toolbar to read the whole dashboard: SQL blocks, filters and components. Click **Duplicate to my pages** to get an editable copy, then point the SQL at your own tables.
 </Alert>
 
 ## Filters
