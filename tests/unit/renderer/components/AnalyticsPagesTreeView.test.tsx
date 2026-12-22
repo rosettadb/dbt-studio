@@ -1,6 +1,7 @@
 /**
- * AnalyticsPagesTreeView — the Pages group, and the Build Static Site button,
- * which is disabled while the connection has no pages (issue #544).
+ * AnalyticsPagesTreeView (Plan 101a): the connection as the root row, its
+ * folders and pages under it, the connection's site menu, and the warning
+ * when the pages could not be moved to files.
  */
 
 import React from 'react';
@@ -11,15 +12,32 @@ import { AnalyticsPagesTreeView } from '../../../../src/extensions/analytics/ren
 import type { AnalyticsPage } from '../../../../src/types/analyticsPages';
 
 const mockUseGetAnalyticsPages = jest.fn();
+const mockUseGetAnalyticsFolders = jest.fn();
+const mockUseStorage = jest.fn();
+const mockCreateFolder = jest.fn();
+const mockCreatePage = jest.fn();
+
+const mutation = (mutate = jest.fn()) => ({ mutate, isLoading: false });
 
 jest.mock(
   '../../../../src/extensions/analytics/renderer/analyticsPages.controller',
   () => ({
     useGetAnalyticsPages: (...args: any[]) => mockUseGetAnalyticsPages(...args),
-    useCreateAnalyticsPage: () => ({ mutate: jest.fn(), isLoading: false }),
-    useUpdateAnalyticsPage: () => ({ mutate: jest.fn(), isLoading: false }),
-    useDeleteAnalyticsPage: () => ({ mutate: jest.fn(), isLoading: false }),
+    useGetAnalyticsFolders: (...args: any[]) =>
+      mockUseGetAnalyticsFolders(...args),
+    useAnalyticsStorageInfo: (...args: any[]) => mockUseStorage(...args),
+    useCreateAnalyticsPage: () => mutation(mockCreatePage),
+    useUpdateAnalyticsPage: () => mutation(),
+    useDeleteAnalyticsPage: () => mutation(),
+    useCreateAnalyticsFolder: () => mutation(mockCreateFolder),
+    useRenameAnalyticsFolder: () => mutation(),
+    useDeleteAnalyticsFolder: () => mutation(),
   }),
+);
+
+jest.mock(
+  '../../../../src/extensions/analytics/renderer/analyticsPages.service',
+  () => ({ AnalyticsPagesService: { revealLibrary: jest.fn() } }),
 );
 
 jest.mock(
@@ -41,71 +59,67 @@ jest.mock(
   '../../../../src/extensions/analytics/renderer/StaticSiteBuildDialog',
   () => ({ StaticSiteBuildDialog: () => null }),
 );
+jest.mock(
+  '../../../../src/extensions/analytics/renderer/StaticSitePublishDialog',
+  () => ({ StaticSitePublishDialog: () => null }),
+);
 
 jest.mock(
   '../../../../src/extensions/analytics/renderer/AnalyticsPageItem',
   () => ({
-    AnalyticsPageItem: ({ node }: any) => <li>{node.label}</li>,
+    AnalyticsPageItem: ({ node }: any) => (
+      <li>
+        {node.label}
+        {node.children.map((child: any) => (
+          <span key={child.label}>{child.label}</span>
+        ))}
+      </li>
+    ),
     expandableItemIds: () => [],
     pageItemId: (id: string) => `page:${id}`,
+    folderItemId: (p: string) => `folder:/${p}`,
+    isAnalyticsDrag: () => false,
+    readDragItem: () => null,
   }),
 );
 
 const theme = createTheme();
-const renderTreeView = () =>
+const renderTreeView = (connectionName?: string) =>
   render(
     <ThemeProvider theme={theme}>
       <AnalyticsPagesTreeView
         connectionId="conn-1"
+        connectionName={connectionName}
         activePageId={null}
         onOpenPage={() => {}}
       />
     </ThemeProvider>,
   );
 
-const page: AnalyticsPage = {
-  id: 'page-1',
+const page = (id: string, title: string, routePath: string): AnalyticsPage => ({
+  id,
   connectionId: 'conn-1',
-  title: 'Test Page',
-  routePath: '/test-page',
-  markdownContent: '',
+  title,
+  routePath,
+  markdownContent: `---\ntitle: "${title}"\n---\n`,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-};
-
-const buildButton = () =>
-  screen.getByRole('button', { name: 'Build Static Site' });
-
-describe('AnalyticsPagesTreeView build button', () => {
-  it('is disabled with a hint when there are no pages', () => {
-    mockUseGetAnalyticsPages.mockReturnValue({ data: [], isLoading: false });
-    renderTreeView();
-
-    expect(buildButton()).toBeDisabled();
-    // The tooltip text labels the wrapper around the build button
-    expect(
-      screen.getByLabelText('Create a page first to build the site'),
-    ).toBeInTheDocument();
-  });
-
-  it('is enabled when there is at least one page', () => {
-    mockUseGetAnalyticsPages.mockReturnValue({
-      data: [page],
-      isLoading: false,
-    });
-    renderTreeView();
-
-    expect(buildButton()).toBeEnabled();
-  });
 });
 
-describe('AnalyticsPagesTreeView Pages group', () => {
-  it('lists the pages under a Pages root that folds like the Data tree', async () => {
+beforeEach(() => {
+  jest.clearAllMocks();
+  localStorage.clear();
+  mockUseGetAnalyticsFolders.mockReturnValue({ data: [] });
+  mockUseStorage.mockReturnValue({ data: { storage: 'files', path: '/x' } });
+});
+
+describe('AnalyticsPagesTreeView', () => {
+  it('lists pages under a Pages root, which folds like the Data tree', async () => {
     mockUseGetAnalyticsPages.mockReturnValue({
-      data: [page],
+      data: [page('p1', 'Test Page', '/test-page')],
       isLoading: false,
     });
-    renderTreeView();
+    renderTreeView('Warehouse');
 
     const root = screen.getByText('Pages').closest('[role="treeitem"]');
     expect(root).toHaveAttribute('aria-expanded', 'true');
@@ -116,15 +130,85 @@ describe('AnalyticsPagesTreeView Pages group', () => {
     await waitFor(() =>
       expect(screen.queryByText('Test Page')).not.toBeInTheDocument(),
     );
-
-    fireEvent.click(screen.getByText('Pages'));
-    expect(await screen.findByText('Test Page')).toBeVisible();
-
-    // The root's own buttons don't fold it
-    fireEvent.click(screen.getByRole('button', { name: 'Create Page' }));
-    expect(root).toHaveAttribute('aria-expanded', 'true');
     // Examples stay below, whatever the Pages tree does
     expect(screen.getByTestId('analytics-examples')).toBeInTheDocument();
+  });
+
+  it('shows folders as sections, empty ones too', () => {
+    mockUseGetAnalyticsPages.mockReturnValue({
+      data: [page('p1', 'Q4 Review', '/sales-reports/q4-review')],
+      isLoading: false,
+    });
+    mockUseGetAnalyticsFolders.mockReturnValue({
+      data: [
+        { path: 'sales-reports', title: 'Sales reports' },
+        { path: 'human-resources', title: 'Human resources' },
+      ],
+    });
+    renderTreeView();
+
+    expect(screen.getByText('Pages')).toBeInTheDocument();
+    expect(screen.getByText('Sales reports')).toBeInTheDocument();
+    expect(screen.getByText('Human resources')).toBeInTheDocument();
+    expect(screen.getByText('Q4 Review')).toBeInTheDocument();
+  });
+
+  it('creates a folder from the root row', async () => {
+    mockUseGetAnalyticsPages.mockReturnValue({ data: [], isLoading: false });
+    renderTreeView();
+
+    fireEvent.click(screen.getByLabelText('New folder'));
+    fireEvent.change(screen.getByLabelText('Folder name'), {
+      target: { value: 'Sales reports' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(mockCreateFolder).toHaveBeenCalledWith(
+      { connectionId: 'conn-1', path: 'sales-reports', title: 'Sales reports' },
+      expect.anything(),
+    );
+  });
+
+  it('builds the site from the Pages row once there are pages', () => {
+    mockUseGetAnalyticsPages.mockReturnValue({ data: [], isLoading: false });
+    const { unmount } = renderTreeView();
+    expect(screen.getByLabelText('Build static site')).toBeDisabled();
+    unmount();
+
+    mockUseGetAnalyticsPages.mockReturnValue({
+      data: [page('p1', 'A', '/a')],
+      isLoading: false,
+    });
+    renderTreeView();
+    expect(screen.getByLabelText('Build static site')).toBeEnabled();
+    // The menu has what follows a build, not the row's buttons again
+    fireEvent.click(screen.getByLabelText('Connection actions'));
+    expect(
+      screen.getByRole('menuitem', { name: 'Publish site' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: /New page|New folder|Build/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the examples in a section that is open at first and then remembers the choice', () => {
+    mockUseGetAnalyticsPages.mockReturnValue({ data: [], isLoading: false });
+    const { unmount } = renderTreeView();
+
+    const header = screen.getByRole('button', { name: /Examples/ });
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Sales Overview')).toBeInTheDocument();
+
+    // Closed by the user: stays closed next time
+    fireEvent.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Sales Overview')).not.toBeInTheDocument();
+    unmount();
+
+    renderTreeView();
+    expect(screen.getByRole('button', { name: /Examples/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
   });
 
   it('says how to start when there are no pages', () => {
@@ -133,8 +217,21 @@ describe('AnalyticsPagesTreeView Pages group', () => {
 
     expect(
       screen.getByText(
-        'No analytics pages yet. Click + to create your first dashboard.',
+        'No analytics pages yet. Use Create Page below to make your first dashboard.',
       ),
     ).toBeVisible();
+  });
+
+  it('turns folders off and says why when pages are still in the database', () => {
+    mockUseGetAnalyticsPages.mockReturnValue({ data: [], isLoading: false });
+    mockUseStorage.mockReturnValue({
+      data: { storage: 'database', error: 'disk full' },
+    });
+    renderTreeView();
+
+    expect(
+      screen.getByText(/Pages are still read from the database/),
+    ).toHaveTextContent('disk full');
+    expect(screen.queryByLabelText('New folder')).not.toBeInTheDocument();
   });
 });

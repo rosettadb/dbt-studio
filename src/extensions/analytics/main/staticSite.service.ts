@@ -28,13 +28,14 @@ import {
   type StaticQuerySnapshot,
 } from '../shared/analyticsBi';
 import {
-  toSlug,
   generateSiteShell,
   generateSiteCSS,
   generatePageHtml,
   type StaticPageMeta,
   type StaticPageData,
+  type StaticSiteInfo,
 } from './staticSiteTemplates';
+import { planStaticSite } from './staticSitePlan';
 import type {
   StaticSiteBuildOptions,
   StaticSiteBuildResult,
@@ -65,7 +66,22 @@ const RUNTIME_BUNDLE_DEV_PATH = path.resolve(
 
 const MAX_ROWS_PER_QUERY = 10_000;
 
+/** The Rosetta dbt Studio logo the splash screen shows. */
+const LOGO_FILE = 'logo_new.svg';
+const LOGO_PATHS = [
+  path.join(process.resourcesPath ?? '', 'assets', LOGO_FILE),
+  path.join(app.getAppPath(), 'assets', LOGO_FILE),
+  path.resolve(__dirname, '../../assets', LOGO_FILE),
+  path.resolve(__dirname, '../../../../assets', LOGO_FILE),
+];
+
+function getLogoPath(): string | null {
+  return LOGO_PATHS.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
 // ─── Public types ─────────────────────────────────────────────────────────────
+
+export { planStaticSite };
 
 export type {
   StaticSiteBuildOptions,
@@ -284,8 +300,8 @@ export class StaticSiteService {
         phase: 'loading',
         message: 'Loading analytics pages…',
       });
-      const pages = await AnalyticsPagesService.list(connectionId);
-      if (pages.length === 0) {
+      const allPages = await AnalyticsPagesService.list(connectionId);
+      if (allPages.length === 0) {
         return {
           success: false,
           outputPath,
@@ -294,6 +310,23 @@ export class StaticSiteService {
           error: 'No analytics pages found for this connection.',
         };
       }
+      const folders = await AnalyticsPagesService.listFolders(connectionId);
+      // One site for the connection: its own pages only (never the bundled
+      // examples), in sidebar order, without `published: false` pages.
+      const sitePlan = planStaticSite(allPages, folders);
+      if (sitePlan.pages.length === 0) {
+        return {
+          success: false,
+          outputPath,
+          pageCount: 0,
+          queryCount: 0,
+          error:
+            'Every page of this connection has "published: false", so there is nothing to build.',
+        };
+      }
+      const pageById = new Map(allPages.map((p) => [p.id, p]));
+      const pages = sitePlan.pages.map((meta) => pageById.get(meta.id)!);
+      const builtAt = new Date().toISOString();
 
       // 2. Check for existing output folder
       if (fs.existsSync(outputPath)) {
@@ -325,15 +358,8 @@ export class StaticSiteService {
       // Detect theme from app-level settings — default to light
       const themeMode: 'light' | 'dark' = 'light';
 
-      // Build page metadata (slug must be unique)
-      const slugCounts = new Map<string, number>();
-      const pageMetas: StaticPageMeta[] = pages.map((p) => {
-        let slug = toSlug(p.title || p.routePath.replace(/^\//, '') || 'page');
-        const count = slugCounts.get(slug) ?? 0;
-        slugCounts.set(slug, count + 1);
-        if (count > 0) slug = `${slug}-${count}`;
-        return { id: p.id, title: p.title, slug, routePath: p.routePath };
-      });
+      // Page files and sidebar order come from the site plan.
+      const pageMetas: StaticPageMeta[] = sitePlan.pages;
 
       // 3. Execute queries per page
       const pageDataMap = new Map<string, StaticPageData>();
@@ -541,7 +567,7 @@ export class StaticSiteService {
           queryStatuses,
           queryErrors,
           themeMode,
-          builtAt: new Date().toISOString(),
+          builtAt,
           truncated,
           inputs: exportInputs,
           ...(querySnapshots ? { interactiveInputs, querySnapshots } : {}),
@@ -556,8 +582,17 @@ export class StaticSiteService {
       fs.mkdirSync(path.join(outputPath, 'pages'), { recursive: true });
       fs.mkdirSync(path.join(outputPath, 'assets'), { recursive: true });
 
-      // 5. Write index.html shell
-      const indexHtml = generateSiteShell(pageMetas, connectionName, themeMode);
+      // 5. Logo, then the index.html shell
+      const logoSrc = getLogoPath();
+      if (logoSrc) {
+        fs.copyFileSync(logoSrc, path.join(outputPath, 'assets', 'logo.svg'));
+      }
+      const siteInfo: StaticSiteInfo = {
+        title: connectionName,
+        builtAt,
+        hasLogo: Boolean(logoSrc),
+      };
+      const indexHtml = generateSiteShell(sitePlan.nav, pageMetas, siteInfo);
       fs.writeFileSync(path.join(outputPath, 'index.html'), indexHtml, 'utf-8');
 
       // 6. Write site.css
@@ -604,7 +639,7 @@ export class StaticSiteService {
             total: pageMetas.length,
           });
 
-          const html = generatePageHtml(meta, pageData);
+          const html = generatePageHtml(meta, pageData, { site: siteInfo });
           fs.writeFileSync(
             path.join(outputPath, 'pages', `${meta.slug}.html`),
             html,
@@ -617,7 +652,7 @@ export class StaticSiteService {
       await MainDatabaseService.upsertStaticSiteState({
         connectionId,
         lastBuildPath: outputPath,
-        lastBuildAt: new Date().toISOString(),
+        lastBuildAt: builtAt,
         lastBuildPageCount: pageMetas.length,
         lastBuildQueryCount: totalQueryCount,
       });

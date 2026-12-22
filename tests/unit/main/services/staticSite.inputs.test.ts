@@ -22,6 +22,7 @@ jest.mock(
   () => ({
     AnalyticsPagesService: {
       list: (...args: any[]) => mockListPages(...args),
+      listFolders: jest.fn(async () => []),
     },
   }),
 );

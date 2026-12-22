@@ -18,7 +18,7 @@ import React, {
 } from 'react';
 import {
   Box,
-  Divider,
+  Button,
   Typography,
   IconButton,
   ListItemIcon,
@@ -26,25 +26,19 @@ import {
   Menu,
   MenuItem,
   Tooltip,
-  ToggleButton,
-  ToggleButtonGroup,
   useTheme,
 } from '@mui/material';
 import {
   Code,
   ContentCopy,
   Edit as EditIcon,
-  DeleteOutline,
-  FolderOpen as FolderOpenIcon,
+  Check,
   InsertChart,
-  CloudUpload as CloudUploadIcon,
-  Language as LanguageIcon,
+  LockOutlined,
   MoreHoriz,
-  OpenInBrowser as OpenInBrowserIcon,
   PlayArrow,
   Redo,
   Undo,
-  Visibility as VisibilityIcon,
 } from '@mui/icons-material';
 import { z } from 'zod';
 import MonacoEditor from '@monaco-editor/react';
@@ -64,7 +58,6 @@ import { useSchemaObjectDrop } from '../../../extensionApi/studio/schemaObjectDr
 import { executeAnalyticsQuery } from './utils/analyticsQueryEngine';
 import { AnalyticsPreview } from './AnalyticsPreview';
 import { Canvas, type CanvasHistoryState } from './bi/canvas/Canvas';
-import { useStaticSiteActions } from './StaticSiteActions';
 import {
   QueryExecutor,
   useAnalyticsPageRuntime,
@@ -83,6 +76,12 @@ import {
   registerAnalyticsEditorBridge,
 } from './analyticsEditorBridge.service';
 import { summarizePageResults } from '../shared/pageBridge';
+import {
+  countDiagnostics,
+  diagnosePage,
+  type PageDiagnostic,
+} from '../shared/analyticsBi';
+import { ProblemCounts, ProblemsPanel } from './ProblemsPanel';
 import {
   getAllComponentDefinitions,
   getComponentDefinition,
@@ -178,11 +177,29 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // content, so the runtime never sees a new page id with the old markdown.
   const [loadedPageId, setLoadedPageId] = useState<string | null>(null);
   const [isEditorDirty, setIsEditorDirty] = useState(false);
+  // The page's Markdown as last loaded from or saved to its file. A stored
+  // version that differs from it was changed outside this editor.
+  const lastSyncedRef = useRef<string | null>(null);
+  // Tracks local edits vs acknowledged saves so in-flight or failed writes
+  // still protect unsaved Markdown from being overwritten by external refreshes.
+  const editVersionRef = useRef(0);
+  const savedVersionRef = useRef(0);
+  const loadedPageIdRef = useRef<string | null>(null);
+  // A change made outside Studio while this editor had unsaved edits: kept
+  // here until the user picks one version, and autosave waits meanwhile.
+  const [outsideChange, setOutsideChange] = useState<string | null>(null);
+  const outsideChangeRef = useRef<string | null>(null);
+  useEffect(() => {
+    outsideChangeRef.current = outsideChange;
+  }, [outsideChange]);
   // The canvas is the page. The Markdown source opens beside it on request.
   const [splitSizes, setSplitSizes] = useState<
     [number | string, number | string]
   >(['65%', '35%']);
   const [editorOpen, setEditorOpen] = useState(false);
+  // The Problems panel under the Markdown source (Plan 101a).
+  const [problemsOpen, setProblemsOpen] = useState(true);
+  const [editorReady, setEditorReady] = useState(false);
   const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryState | null>(
     null,
   );
@@ -197,10 +214,6 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     width: 28,
     height: 28,
   };
-  const siteActions = useStaticSiteActions({
-    connectionId,
-    pageCount: pages.length,
-  });
   // Menu rows close the menu, then run their action.
   const runFromMenu = (action: () => void) => {
     setMoreAnchor(null);
@@ -284,6 +297,109 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     schemaData?.duckLakeSchema || null,
   );
 
+  // ── Diagnostics: red and yellow squiggles, Problems panel ────────────
+  // Checked shortly after typing stops, against the page and the schema.
+  // The snapshot keeps the page it was taken from, so a page just opened
+  // never shows the problems of the page before it while the timer runs.
+  const [diagnosed, setDiagnosed] = useState<{
+    connectionId: string;
+    pageId: string | null;
+    markdown: string;
+  }>({ connectionId, pageId: null, markdown: '' });
+  useEffect(() => {
+    const timer = setTimeout(
+      () =>
+        setDiagnosed({
+          connectionId,
+          pageId: loadedPageId,
+          markdown: markdownContent,
+        }),
+      300,
+    );
+    return () => clearTimeout(timer);
+  }, [markdownContent, loadedPageId, connectionId]);
+  const schemaTables = useMemo(
+    () =>
+      schemaData?.tables
+        ? schemaData.tables.map((t) => ({ name: t.name, schema: t.schema }))
+        : null,
+    [schemaData?.tables],
+  );
+  const diagnostics = useMemo<PageDiagnostic[]>(
+    () =>
+      example ||
+      loadedPageId !== pageId ||
+      diagnosed.pageId !== pageId ||
+      diagnosed.connectionId !== connectionId
+        ? []
+        : diagnosePage(diagnosed.markdown, {
+            tables: schemaTables,
+            queryErrors,
+          }),
+    [
+      example,
+      loadedPageId,
+      pageId,
+      connectionId,
+      diagnosed,
+      schemaTables,
+      queryErrors,
+    ],
+  );
+  const problemCounts = useMemo(
+    () => countDiagnostics(diagnostics),
+    [diagnostics],
+  );
+
+  useEffect(() => {
+    if (!editorOpen) setEditorReady(false);
+  }, [editorOpen]);
+  // An example opens without its source, and is never in edit mode; a page
+  // opened in preview doesn't keep the source pane of the page before it.
+  useEffect(() => {
+    if (example) setEditing(false);
+    if (example || !editing) setEditorOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId]);
+  useEffect(() => {
+    const model = editorRef.current?.getModel?.();
+    const markerApi = (monaco as any)?.editor;
+    if (!editorReady || !model || !markerApi?.setModelMarkers) return;
+    const severity = (monaco as any).MarkerSeverity ?? { Error: 8, Warning: 4 };
+    markerApi.setModelMarkers(
+      model,
+      'rosetta-analytics',
+      diagnostics.map((d) => ({
+        severity: d.severity === 'error' ? severity.Error : severity.Warning,
+        message: d.message,
+        source: 'Analytics',
+        startLineNumber: d.line,
+        startColumn: d.column,
+        endLineNumber: d.endLine,
+        endColumn: d.endColumn,
+      })),
+    );
+  }, [diagnostics, editorReady]);
+
+  const revealProblem = useCallback((d: PageDiagnostic) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.setSelection({
+      startLineNumber: d.line,
+      startColumn: d.column,
+      endLineNumber: d.endLine,
+      endColumn: d.endColumn,
+    });
+    editor.revealLineInCenter(d.line);
+    editor.focus();
+  }, []);
+
+  const openProblems = useCallback(() => {
+    setEditing(true);
+    setEditorOpen(true);
+    setProblemsOpen(true);
+  }, []);
+
   // Keep the singleton ref updated so the provider always uses fresh completions
   useEffect(() => {
     analyticsCompletionsRef.current = completions;
@@ -312,12 +428,77 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       const content = page.markdownContent || ANALYTICS_STARTER_TEMPLATE;
       setMarkdownContent(content);
       setLoadedPageId(page.id);
+      loadedPageIdRef.current = page.id;
+      editVersionRef.current += 1;
+      savedVersionRef.current = editVersionRef.current;
       setIsEditorDirty(false);
+      lastSyncedRef.current = page.markdownContent;
+      setOutsideChange(null);
       setTimeout(() => {
         isSyncingRef.current = false;
       }, 0);
     }
   }, [page?.id]);
+
+  // ── The same page changed outside this editor (another app, a backup
+  // restore, the agent on a stored page) ─────────────────────────────────
+  const loadStoredContent = useCallback((stored: string) => {
+    isSyncingRef.current = true;
+    setMarkdownContent(stored || ANALYTICS_STARTER_TEMPLATE);
+    lastSyncedRef.current = stored;
+    editVersionRef.current += 1;
+    savedVersionRef.current = editVersionRef.current;
+    setIsEditorDirty(false);
+    setOutsideChange(null);
+    setTimeout(() => {
+      isSyncingRef.current = false;
+    }, 0);
+  }, []);
+  useEffect(() => {
+    const stored = page?.markdownContent;
+    if (example || stored === undefined || loadedPageId !== page?.id) return;
+    if (stored === lastSyncedRef.current) return; // unchanged, or our own save
+    const hasUnsavedEdits =
+      Boolean(autoSaveTimerRef.current) ||
+      editVersionRef.current !== savedVersionRef.current;
+    if (!hasUnsavedEdits) {
+      loadStoredContent(stored);
+    } else {
+      // Don't overwrite either version: the user decides.
+      setOutsideChange(stored);
+    }
+  }, [
+    page?.markdownContent,
+    page?.id,
+    loadedPageId,
+    example,
+    loadStoredContent,
+  ]);
+
+  const persistMarkdown = useCallback(
+    (targetPageId: string, content: string, version: number) => {
+      updateAnalyticsPage.mutate(
+        {
+          connectionId,
+          pageId: targetPageId,
+          updates: { markdownContent: content },
+        },
+        {
+          onSuccess: () => {
+            if (loadedPageIdRef.current !== targetPageId) return;
+            if (version >= savedVersionRef.current) {
+              savedVersionRef.current = version;
+              lastSyncedRef.current = content;
+            }
+            if (editVersionRef.current === savedVersionRef.current) {
+              setIsEditorDirty(false);
+            }
+          },
+        },
+      );
+    },
+    [connectionId, updateAnalyticsPage],
+  );
 
   // ── Auto-save with 1s debounce ────────────────────────────────────────
   const handleMarkdownChange = useCallback(
@@ -327,27 +508,48 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       setMarkdownContent(value);
       if (isSyncingRef.current) return;
 
+      editVersionRef.current += 1;
+      const version = editVersionRef.current;
+      const targetPageId = pageId;
       setIsEditorDirty(true);
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = setTimeout(() => {
-        updateAnalyticsPage.mutate({
-          connectionId,
-          pageId,
-          updates: { markdownContent: value },
-        });
-        setIsEditorDirty(false);
+        // Waits while a change made outside Studio is unresolved.
+        if (outsideChangeRef.current !== null) return;
+        autoSaveTimerRef.current = null;
+        persistMarkdown(targetPageId, value, version);
       }, 1000);
     },
-    [connectionId, pageId, updateAnalyticsPage, example],
+    [pageId, persistMarkdown, example],
   );
 
   // Flush timer when switching pages to prevent cross-page writes
   useEffect(
     () => () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     },
     [pageId],
   );
+
+  // The two ways out of an outside change met with unsaved edits.
+  const takeOutsideChange = useCallback(() => {
+    if (outsideChange === null) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+    loadStoredContent(outsideChange);
+  }, [outsideChange, loadStoredContent]);
+  const keepMyEdits = useCallback(() => {
+    if (outsideChange === null) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+    setOutsideChange(null);
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+    const mine = markdownContentRef.current;
+    setIsEditorDirty(true);
+    persistMarkdown(pageId, mine, version);
+  }, [outsideChange, pageId, persistMarkdown]);
 
   // ── Query execution ───────────────────────────────────────────────────
   const handleRunAllQueries = useCallback(async () => {
@@ -526,8 +728,15 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
               const def = getComponentDefinition(currentTag);
               if (def && def.schema) {
                 // eslint-disable-next-line no-underscore-dangle
-                const schemaDef =
-                  (def.schema as z.ZodObject<any>).shape?.() ?? {};
+                // zod 3 exposes `shape` as an object; older builds as a function.
+                const { shape } = def.schema as unknown as {
+                  shape?:
+                    | Record<string, unknown>
+                    | (() => Record<string, unknown>);
+                };
+                const schemaDef = (
+                  typeof shape === 'function' ? shape() : (shape ?? {})
+                ) as Record<string, z.ZodTypeAny>;
                 const attrKeys = Object.keys(schemaDef);
                 return {
                   suggestions: attrKeys.map((attr) => ({
@@ -615,6 +824,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       );
 
       editorRef.current = editor;
+      setEditorReady(true);
 
       // Ctrl/Cmd+Shift+Enter → run all queries
       /* eslint-disable no-bitwise */
@@ -693,54 +903,62 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           {page?.title ?? 'Analytics Page'}
         </Typography>
 
-        {!example && (
-          <Box
-            sx={{
-              position: 'absolute',
-              left: '50%',
-              top: '50%',
-              transform: 'translate(-50%, -50%)',
-            }}
-          >
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              aria-label="Page mode"
-              value={editing ? 'edit' : 'preview'}
-              onChange={(_event, value: 'edit' | 'preview' | null) => {
-                if (value === null) return;
-                if (value === 'preview') setEditorOpen(false);
-                setEditing(value === 'edit');
-              }}
-              sx={{
-                '& .MuiToggleButton-root': {
-                  textTransform: 'none',
-                  py: 0.25,
-                  px: 1.25,
-                  gap: 0.5,
-                },
-              }}
-            >
-              <ToggleButton
-                value="preview"
-                aria-label="Preview"
-                title="Preview"
-              >
-                <VisibilityIcon sx={{ fontSize: 18 }} />
-              </ToggleButton>
-              <ToggleButton value="edit" aria-label="Edit" title="Edit">
-                <EditIcon sx={{ fontSize: 18 }} />
-              </ToggleButton>
-            </ToggleButtonGroup>
-          </Box>
-        )}
-
         <Box sx={{ flex: 1 }} />
 
-        {isEditorDirty && (
-          <Typography variant="caption" color="text.secondary">
-            Saving…
-          </Typography>
+        {outsideChange !== null ? (
+          <Box
+            role="alert"
+            data-testid="analytics-outside-change"
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}
+          >
+            <Typography variant="caption" color="warning.main" noWrap>
+              Changed outside Studio
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              color="warning"
+              onClick={takeOutsideChange}
+              sx={{ height: 26, textTransform: 'none' }}
+            >
+              Load that version
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              onClick={keepMyEdits}
+              sx={{ height: 26, textTransform: 'none' }}
+            >
+              Keep my edits
+            </Button>
+          </Box>
+        ) : (
+          isEditorDirty && (
+            <Typography variant="caption" color="text.secondary">
+              Saving…
+            </Typography>
+          )
+        )}
+
+        {!example && problemCounts.errors + problemCounts.warnings > 0 && (
+          <Tooltip
+            title={`${problemCounts.errors} error${problemCounts.errors === 1 ? '' : 's'}, ${problemCounts.warnings} warning${problemCounts.warnings === 1 ? '' : 's'}: open the Markdown source`}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              color={problemCounts.errors ? 'error' : 'warning'}
+              aria-label="Show problems"
+              data-testid="analytics-problem-count"
+              onClick={openProblems}
+              sx={{ minWidth: 0, height: 28, px: 1, fontSize: '0.75rem' }}
+            >
+              <ProblemCounts
+                errors={problemCounts.errors}
+                warnings={problemCounts.warnings}
+              />
+            </Button>
+          </Tooltip>
         )}
 
         <QueryStatusMenu
@@ -802,8 +1020,6 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           </Tooltip>
         )}
 
-        {siteActions.progress}
-
         <Tooltip title="Run all SQL queries (Ctrl+Shift+Enter)">
           <span>
             <IconButton
@@ -819,15 +1035,84 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
           </span>
         </Tooltip>
 
-        <Tooltip title="More actions">
-          <IconButton
-            size="small"
-            aria-label="More actions"
-            onClick={(event) => setMoreAnchor(event.currentTarget)}
+        {/* Edit / Done: viewing is the default, editing is an action */}
+        {!example && (
+          <Tooltip title={editing ? 'Back to preview' : 'Edit this page'}>
+            <Button
+              size="small"
+              variant={editing ? 'contained' : 'outlined'}
+              disableElevation
+              aria-label={editing ? 'Done editing' : 'Edit page'}
+              startIcon={
+                editing ? (
+                  <Check sx={{ fontSize: 18 }} />
+                ) : (
+                  <EditIcon sx={{ fontSize: 18 }} />
+                )
+              }
+              onClick={() => {
+                if (editing) setEditorOpen(false);
+                setEditing(!editing);
+              }}
+              sx={{
+                textTransform: 'none',
+                py: 0.25,
+                px: 1.25,
+                minWidth: 0,
+                ml: 0.5,
+                fontWeight: 600,
+              }}
+            >
+              {editing ? 'Done' : 'Edit'}
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* An example's Markdown can be read, not edited */}
+        {example && (
+          <Tooltip
+            title={
+              editorOpen
+                ? 'Hide the Markdown source'
+                : 'Show the Markdown behind this dashboard (read-only)'
+            }
           >
-            <MoreHoriz sx={{ fontSize: 18 }} />
-          </IconButton>
-        </Tooltip>
+            <Button
+              size="small"
+              variant={editorOpen ? 'contained' : 'outlined'}
+              disableElevation
+              aria-label={editorOpen ? 'Hide Markdown' : 'View Markdown'}
+              aria-pressed={editorOpen}
+              data-testid="analytics-view-markdown"
+              startIcon={<Code sx={{ fontSize: 18 }} />}
+              onClick={() => setEditorOpen((open) => !open)}
+              sx={{
+                textTransform: 'none',
+                py: 0.25,
+                px: 1.25,
+                minWidth: 0,
+                ml: 0.5,
+                fontWeight: 600,
+              }}
+            >
+              {editorOpen ? 'Hide Markdown' : 'View Markdown'}
+            </Button>
+          </Tooltip>
+        )}
+
+        {/* Site actions live on the connection row of the Pages tree; this
+            menu is for examples only. */}
+        {example && (
+          <Tooltip title="More actions">
+            <IconButton
+              size="small"
+              aria-label="More actions"
+              onClick={(event) => setMoreAnchor(event.currentTarget)}
+            >
+              <MoreHoriz sx={{ fontSize: 18 }} />
+            </IconButton>
+          </Tooltip>
+        )}
         <Menu
           open={Boolean(moreAnchor)}
           anchorEl={moreAnchor}
@@ -851,58 +1136,7 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
               <ListItemText>Duplicate to my pages</ListItemText>
             </MenuItem>
           )}
-          {example && <Divider />}
-          <MenuItem
-            disabled={!siteActions.canBuild}
-            onClick={() => runFromMenu(siteActions.openBuild)}
-          >
-            <ListItemIcon>
-              <LanguageIcon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>Build static site</ListItemText>
-          </MenuItem>
-          <MenuItem
-            disabled={!siteActions.hasBuild}
-            onClick={() => runFromMenu(siteActions.openFolder)}
-          >
-            <ListItemIcon>
-              <FolderOpenIcon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>Open site folder</ListItemText>
-          </MenuItem>
-
-          <MenuItem
-            disabled={!siteActions.hasBuild}
-            onClick={() => runFromMenu(siteActions.openPreview)}
-          >
-            <ListItemIcon>
-              <OpenInBrowserIcon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>Preview site in browser</ListItemText>
-          </MenuItem>
-
-          <MenuItem
-            disabled={!siteActions.hasBuild}
-            onClick={() => runFromMenu(siteActions.openPublish)}
-          >
-            <ListItemIcon>
-              <CloudUploadIcon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>Publish site</ListItemText>
-          </MenuItem>
-
-          <MenuItem
-            sx={{ color: 'error.main' }}
-            disabled={!siteActions.hasBuild}
-            onClick={() => runFromMenu(siteActions.openDelete)}
-          >
-            <ListItemIcon sx={{ color: 'inherit' }}>
-              <DeleteOutline fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>Delete build</ListItemText>
-          </MenuItem>
         </Menu>
-        {siteActions.dialogs}
       </Box>
 
       {/* ── Editor + Preview Split ───────────────────────────────────── */}
@@ -923,31 +1157,70 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
             {/* Markdown source, beside the canvas */}
             <Pane minSize={200}>
               <Box
-                ref={editorBoxRef}
-                sx={{ height: '100%', overflow: 'hidden' }}
+                sx={{
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden',
+                }}
               >
-                <MonacoEditor
-                  height="100%"
-                  width="100%"
-                  language="markdown"
-                  theme={isDarkMode ? 'vs-dark' : 'light'}
-                  value={markdownContent}
-                  onChange={(val) => handleMarkdownChange(val ?? '')}
-                  options={{
-                    readOnly: Boolean(example),
-                    domReadOnly: Boolean(example),
-                    fontSize: 13,
-                    minimap: { enabled: false },
-                    lineNumbers: 'on',
-                    wordWrap: 'on',
-                    scrollBeyondLastLine: false,
-                    automaticLayout: true,
-                    occurrencesHighlight: 'off',
-                    fixedOverflowWidgets: true,
-                    padding: { top: 12 },
-                  }}
-                  onMount={handleEditorMount}
-                />
+                {example && (
+                  <Box
+                    data-testid="analytics-source-read-only"
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.75,
+                      px: 1.5,
+                      py: 0.5,
+                      flexShrink: 0,
+                      borderBottom: `1px solid ${theme.palette.divider}`,
+                      bgcolor: 'action.hover',
+                    }}
+                  >
+                    <LockOutlined
+                      sx={{ fontSize: 14, color: 'text.secondary' }}
+                    />
+                    <Typography variant="caption" color="text.secondary">
+                      Read-only. Duplicate to my pages to edit a copy.
+                    </Typography>
+                  </Box>
+                )}
+                <Box
+                  ref={editorBoxRef}
+                  sx={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
+                >
+                  <MonacoEditor
+                    height="100%"
+                    width="100%"
+                    language="markdown"
+                    theme={isDarkMode ? 'vs-dark' : 'light'}
+                    value={markdownContent}
+                    onChange={(val) => handleMarkdownChange(val ?? '')}
+                    options={{
+                      readOnly: Boolean(example) || !editing,
+                      domReadOnly: Boolean(example) || !editing,
+                      fontSize: 13,
+                      minimap: { enabled: false },
+                      lineNumbers: 'on',
+                      wordWrap: 'on',
+                      scrollBeyondLastLine: false,
+                      automaticLayout: true,
+                      occurrencesHighlight: 'off',
+                      fixedOverflowWidgets: true,
+                      padding: { top: 12 },
+                    }}
+                    onMount={handleEditorMount}
+                  />
+                </Box>
+                {!example && (
+                  <ProblemsPanel
+                    diagnostics={diagnostics}
+                    open={problemsOpen}
+                    onToggle={() => setProblemsOpen((open) => !open)}
+                    onSelect={revealProblem}
+                  />
+                )}
               </Box>
             </Pane>
           </SplitPane>
