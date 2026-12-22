@@ -183,6 +183,56 @@ describe('sqlite routing', () => {
   });
 });
 
+describe('duckdb routing', () => {
+  it('cancelQuery finishes only once the file is closed', async () => {
+    let failQuery: (error: Error) => void = () => undefined;
+    const interrupt = jest.fn();
+    const closeFile = jest.fn();
+    const instance = {
+      connect: async () => ({
+        run: (sql: string) =>
+          sql === 'SELECT 1'
+            ? new Promise((_resolve, reject) => {
+                failQuery = reject;
+              })
+            : Promise.resolve({ getRows: async () => [] }),
+        interrupt,
+        closeSync: jest.fn(),
+      }),
+      closeSync: closeFile,
+    };
+    [
+      jest.requireMock('@duckdb/node-api'),
+      jest.requireMock('../../../../release/app/node_modules/@duckdb/node-api'),
+    ].forEach((duckdb: any) =>
+      duckdb.DuckDBInstance.create.mockResolvedValue(instance),
+    );
+
+    const running = select(clone(FIXTURES.duckdb[0].conn), 'SELECT 1', 'dk-q');
+    await new Promise((r) => setTimeout(r, 10));
+    let cancelDone = false;
+    const cancelling = ConnectorsService.cancelQuery('dk-q').then(() => {
+      cancelDone = true;
+      return undefined;
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(closeFile).not.toHaveBeenCalled();
+    expect(cancelDone).toBe(false);
+
+    // DuckDB can miss the first interrupt, so Stop repeats it
+    await new Promise((r) => setTimeout(r, 150));
+    expect(interrupt.mock.calls.length).toBeGreaterThan(1);
+
+    failQuery(new Error('INTERRUPT Error: Interrupted!'));
+    await cancelling;
+    expect(closeFile).toHaveBeenCalledTimes(1);
+    await expect(running).resolves.toEqual(
+      expect.objectContaining({ success: false, error: 'Query cancelled' }),
+    );
+  });
+});
+
 describe('bigquery and ducklake routing', () => {
   it('cancelQuery is a no-op for bigquery (nothing is registered)', async () => {
     await expect(
