@@ -45,6 +45,7 @@ import { CliProvider } from './hooks/useCli';
 import { ExtensionHostProvider } from '../extensionHost/renderer/ExtensionHostProvider.renderer';
 import { screens as screenRegistry } from '../extensionHost/renderer/contributions.renderer';
 import { useRegistry } from '../extensionHost/renderer/registry.renderer';
+import { NewProjectLinkListener } from './components/newProject/NewProjectLinkListener';
 import {
   registerSharedModule,
   STUDIO_API_MODULE,
@@ -77,6 +78,7 @@ const App: React.FC = () => {
   return (
     <Router>
       <ScrollbarStyles />
+      <NewProjectLinkListener />
       <Routes>
         <Route path="/" element={<SelectProjectLayout />}>
           <Route index element={<Navigate to="/app" replace />} />

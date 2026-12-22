@@ -15,11 +15,25 @@ import {
   CliProcessEnvironment,
 } from '../../types/backend';
 import type { ProjectType } from '../../types/projectTypes';
+import type { NewProjectLink } from '../../types/ipc';
 
 export const getProjects = async (): Promise<Project[]> => {
   const { data } = await client.get<Project[]>('project:list');
   return data;
 };
+
+/** The website link that waits to start a new project, once. */
+export const takeNewProjectLink = async (): Promise<NewProjectLink | null> => {
+  const { data } = await client.get<NewProjectLink | null>(
+    'project:takeNewProjectLink',
+  );
+  return data;
+};
+
+export const subscribeToNewProjectLinks = (onLink: () => void) =>
+  window.electron.ipcRenderer.on('project:newProjectLinkReceived', () =>
+    onLink(),
+  );
 
 export const getProjectById = async (body: {
   id: string;

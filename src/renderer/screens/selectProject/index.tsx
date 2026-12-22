@@ -57,6 +57,9 @@ import { DatabaseCylinderIcon } from '../../components/icon/DatabaseCylinderIcon
 import { icons } from '../../../../assets';
 import { AppLayout } from '../../layouts';
 import { Project } from '../../../types/backend';
+import type { NewProjectStart } from '../../components/newProject';
+import { newProjectSources } from '../../../extensionHost/renderer/contributions.renderer';
+import type { NewProjectDetails } from '../../../extensionApi/renderer';
 import {
   defaultNewProjectType,
   defaultTemplateItems,
@@ -174,7 +177,25 @@ const SelectProject: React.FC = () => {
   const [connectionType, setConnectionType] = React.useState<
     'standard' | 'datalake'
   >('standard');
+  // What the wizard starts from when a link opened it (NewProjectLinkListener).
+  // `key` makes a new wizard for every link, also while one is open.
+  const [startFrom, setStartFrom] = React.useState<
+    (NewProjectStart & { key: string }) | null
+  >(null);
   const { mutate: getFiles } = useFilePicker();
+
+  React.useEffect(() => {
+    const start = (location.state as { startFrom?: NewProjectStart } | null)
+      ?.startFrom;
+    const source = start && newProjectSources.get(start.sourceId);
+    if (!source) return;
+    setNewProjectType(source.projectType(start.selected));
+    setSelectedConnection('');
+    setConnectionType('standard');
+    setStartFrom({ ...start, key: location.key });
+    setIsAddingProject(true);
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [location.state]);
 
   const [defaultProjectPath, setDefaultProjectPath] = React.useState<string>(
     settings?.projectsDirectory ?? '',
@@ -345,7 +366,11 @@ const SelectProject: React.FC = () => {
     return { isValid: true };
   };
 
-  const handleAddProject = async () => {
+  // `createFromSource` creates the project in place of a blank one, when it
+  // starts from something an extension added to the wizard.
+  const handleAddProject = async (
+    createFromSource?: (details: NewProjectDetails) => Promise<Project>,
+  ) => {
     const validation = validateProjectName(newProject.name);
 
     if (!validation.isValid) {
@@ -393,13 +418,19 @@ const SelectProject: React.FC = () => {
           connectionId = undefined;
         }
       }
-      const project = await projectsServices.addProject({
-        name: projectPath,
-        connectionId,
-        createTemplateFolders: newProjectInclude.length > 0,
-        type: newProjectType,
-        include: newProjectInclude,
-      });
+      const project = createFromSource
+        ? await createFromSource({
+            projectPath,
+            name: newProject.name,
+            connectionId,
+          })
+        : await projectsServices.addProject({
+            name: projectPath,
+            connectionId,
+            createTemplateFolders: newProjectInclude.length > 0,
+            type: newProjectType,
+            include: newProjectInclude,
+          });
 
       await selectProject({ projectId: project.id });
 
@@ -817,6 +848,8 @@ const SelectProject: React.FC = () => {
       <ProjectSelectionContainer data-testid="project-selection">
         {isAddingProject ? (
           <NewProject
+            key={startFrom?.key}
+            startFrom={startFrom}
             defaultProjectPath={defaultProjectPath}
             setDefaultProjectPath={setDefaultProjectPath}
             newProject={newProject}
@@ -837,7 +870,10 @@ const SelectProject: React.FC = () => {
             navigate={navigate}
             getFiles={getFiles}
             handleAddProject={handleAddProject}
-            setIsAddingProject={setIsAddingProject}
+            setIsAddingProject={(isAdding) => {
+              setIsAddingProject(isAdding);
+              setStartFrom(null);
+            }}
             renderConnectionIcon={renderConnectionIcon}
           />
         ) : (
