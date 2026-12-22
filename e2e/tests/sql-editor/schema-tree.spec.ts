@@ -125,6 +125,43 @@ test.describe('SQL Editor - Data tree interactions', () => {
     expect(await sqlEditor.getQueryText()).toContain('total');
   });
 
+  test('renaming a view from the tree works, and its columns offer no rename', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const sqlEditor = new SqlEditorPage(mainWindow);
+    const tree = new SchemaTreeComponent(mainWindow);
+
+    await tree.expandSchema('main');
+    await tree.expectTableVisible(TABLE);
+    await sqlEditor.setQuery(
+      `CREATE VIEW e2e_big_orders AS SELECT * FROM ${TABLE}`,
+    );
+    await sqlEditor.runQuery();
+    await tree.expectTableVisible('e2e_big_orders');
+    await sqlEditor.clearQuery();
+
+    await tree.expandTable('e2e_big_orders');
+    await tree.columnRow('e2e_big_orders', 'id').click({ button: 'right' });
+    await expect(tree.menuItem('copy-name')).toBeVisible();
+    await expect(tree.menuItem('rename')).toHaveCount(0);
+    await mainWindow.keyboard.press('Escape');
+    await expect(tree.contextMenu).toBeHidden();
+
+    await tree.runTableAction('e2e_big_orders', 'rename');
+    await mainWindow
+      .getByTestId('schema-tree-rename-input')
+      .fill('e2e_top_orders');
+    await mainWindow.getByTestId('schema-tree-rename-confirm').click();
+    expect(await sqlEditor.getQueryText()).toContain(
+      'ALTER VIEW main.e2e_big_orders RENAME TO e2e_top_orders;',
+    );
+
+    await sqlEditor.runQuery();
+    await tree.expectTableVisible('e2e_top_orders');
+    await expect(tree.tableRow('e2e_big_orders')).toHaveCount(0);
+  });
+
   test('dragging a table into the editor inserts its qualified name', async ({
     electronApp,
   }) => {

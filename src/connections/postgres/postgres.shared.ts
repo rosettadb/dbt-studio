@@ -56,6 +56,7 @@ export const postgresDescriptor: ConnectionDescriptor<
   secrets: DEFAULT_SECRETS,
   sql: {
     rules: { quote: 'double', folding: 'lower', limit: 'limit' },
+    renameViewColumns: true,
   },
   lineageDialect: 'postgres',
   dbtAdapterLabel: 'Postgres',

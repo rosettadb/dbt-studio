@@ -14,6 +14,7 @@ import {
   buildInsertTemplate,
   buildSelectDistinctStatement,
   buildSelectStatement,
+  canRenameSchemaObject,
   formatColumnList,
   qualifiedColumnName,
   qualifiedName,
@@ -225,10 +226,16 @@ export const useSchemaTreeContextMenu = (
     () => ({
       insert: !!onInsertText,
       preview: !!onPreviewSql,
-      rename: !!onRename,
+      rename:
+        !!onRename &&
+        canRenameSchemaObject(
+          state?.node.tableType,
+          state?.node.kind === 'column' ? 'column' : 'object',
+          connectionType,
+        ),
       refresh: !!onRefresh,
     }),
-    [onInsertText, onPreviewSql, onRename, onRefresh],
+    [onInsertText, onPreviewSql, onRename, onRefresh, state, connectionType],
   );
 
   const renameCurrentName = renameTarget

@@ -26,5 +26,6 @@ export const sqliteDescriptor: ConnectionDescriptor<
   secrets: DEFAULT_SECRETS,
   sql: {
     rules: { quote: 'double', folding: 'none', limit: 'limit' },
+    renameView: null,
   },
 };

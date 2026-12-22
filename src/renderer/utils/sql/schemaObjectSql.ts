@@ -321,19 +321,41 @@ export const buildCountByColumnStatement = (
   return `SELECT\n  ${col},\n  COUNT(*) AS total_rows\nFROM ${qualifiedName(ref, dialect)}\nGROUP BY ${col}\nORDER BY total_rows DESC;`;
 };
 
-/** Dialect-specific table rename. Never executed by this module. */
+/** True for views, including Oracle's materialized views. */
+export const isViewType = (type: string | undefined): boolean =>
+  !!type?.toUpperCase().includes('VIEW');
+
+/**
+ * Whether the dialect can rename a table or view, or one of its columns when
+ * `target` is 'column'.
+ */
+export const canRenameSchemaObject = (
+  objectType: string | undefined,
+  target: 'object' | 'column',
+  dialect: SqlDialect,
+): boolean => {
+  const sql = getDescriptor(dialect)?.sql;
+  if (target === 'column' && sql?.renameColumns === false) return false;
+  if (!isViewType(objectType)) return true;
+  return target === 'column'
+    ? sql?.renameViewColumns === true
+    : sql?.renameView !== null;
+};
+
+/** Dialect-specific table or view rename. Never executed by this module. */
 export const buildRenameTableStatement = (
   ref: SchemaObjectRef,
   newName: string,
   dialect: SqlDialect,
 ): string => {
   const from = qualifiedName(ref, dialect);
-  const rename = getDescriptor(dialect)?.sql.renameTable;
-  if (rename) {
-    return rename(
-      from,
-      qualifiedName({ schema: ref.schema, name: newName }, dialect),
-    );
+  const to = qualifiedName({ schema: ref.schema, name: newName }, dialect);
+  const sql = getDescriptor(dialect)?.sql;
+  if (isViewType(ref.type) && sql?.renameView) {
+    return sql.renameView(from, to, quoteIdentifier(newName, dialect));
+  }
+  if (sql?.renameTable) {
+    return sql.renameTable(from, to);
   }
   switch (dialect) {
     case 'mssql': {
