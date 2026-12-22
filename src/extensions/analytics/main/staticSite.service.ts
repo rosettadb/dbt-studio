@@ -639,11 +639,7 @@ export class StaticSiteService {
             total: pageMetas.length,
           });
 
-          const html = generatePageHtml(meta, pageData, {
-            prev: pageMetas[pi - 1],
-            next: pageMetas[pi + 1],
-            site: siteInfo,
-          });
+          const html = generatePageHtml(meta, pageData, { site: siteInfo });
           fs.writeFileSync(
             path.join(outputPath, 'pages', `${meta.slug}.html`),
             html,

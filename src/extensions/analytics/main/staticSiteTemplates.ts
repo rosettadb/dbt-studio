@@ -60,10 +60,9 @@ export interface StaticPageData {
   querySnapshots?: Record<string, StaticQuerySnapshot>;
 }
 
-/** Neighbours of a page in sidebar order, and where it sits. */
+/** The site a page belongs to. Pages have no previous/next links: the
+ * site's sidebar is the navigation. */
 export interface StaticPageNav {
-  prev?: StaticPageMeta;
-  next?: StaticPageMeta;
   site: StaticSiteInfo;
 }
 
@@ -165,8 +164,6 @@ const ICON = {
   moon: '<path d="M12.3 2a9.9 9.9 0 0 0 0 20c4.3 0 8-2.7 9.4-6.6A8 8 0 0 1 12.3 2z"/>',
   page: '<path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm8 1.5V8h4.5z"/>',
   chevron: '<path d="M9 6l6 6-6 6-1.4-1.4L12.2 12 7.6 7.4z"/>',
-  prev: '<path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4-4.6-4.6z"/>',
-  next: '<path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4 4.6 4.6z"/>',
 };
 const svg = (path: string, cls = 'icon') =>
   `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${path}</svg>`;
@@ -651,31 +648,12 @@ function pageCss(): string {
 html, body { margin: 0; background: var(--surface); color: var(--text); font-family: ${FONT_STACK}; }
 #root { max-width: 1280px; margin: 0 auto; padding: 24px 28px 8px; min-height: 60vh; }
 .page-footer { max-width: 1280px; margin: 0 auto; padding: 8px 28px 32px; }
-.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-.pager a {
-  display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-width: 0;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
-  text-decoration: none; color: var(--text);
-}
-.pager a:hover { border-color: var(--accent); }
-.pager .next { justify-content: flex-end; text-align: right; grid-column: 2; }
-.pager .dir { display: block; font-size: 12px; color: var(--muted); }
-.pager .name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pager .text { min-width: 0; }
-.pager svg { width: 18px; height: 18px; fill: currentColor; flex-shrink: 0; color: var(--muted); }
 .page-meta { margin-top: 20px; font-size: 12px; color: var(--muted); text-align: center; }
 @media (max-width: 600px) { #root { padding: 16px; } .page-footer { padding: 8px 16px 24px; } }
 @media print {
   :root, [data-theme="dark"] { color-scheme: light; --bg: #fff; --surface: #fff; --text: #000; --muted: #444; --border: #ccc; }
-  .pager { display: none; }
   #root { max-width: none; padding: 0; }
 }`;
-}
-
-function pagerLink(page: StaticPageMeta, dir: 'prev' | 'next'): string {
-  const icon = svg(dir === 'prev' ? ICON.prev : ICON.next, '');
-  const label = `<span class="text"><span class="dir">${dir === 'prev' ? 'Previous' : 'Next'}</span><span class="name">${escapeHtml(page.title)}</span></span>`;
-  return `<a class="${dir}" href="../index.html#${escapeHtml(routeToHash(page.routePath))}" target="_top">${dir === 'prev' ? icon + label : label + icon}</a>`;
 }
 
 /** Generate an individual analytics page HTML file */
@@ -687,10 +665,6 @@ export function generatePageHtml(
   const serialized = scriptJson(data);
   const escapedTitle = escapeHtml(data.pageTitle || page.title);
   const builtAt = nav?.site.builtAt ?? data.builtAt;
-  const pager =
-    nav && (nav.prev || nav.next)
-      ? `<nav class="pager" aria-label="More pages">${nav.prev ? pagerLink(nav.prev, 'prev') : '<span></span>'}${nav.next ? pagerLink(nav.next, 'next') : ''}</nav>`
-      : '';
 
   return `<!DOCTYPE html>
 <html lang="en" data-theme="${data.themeMode === 'dark' ? 'dark' : 'light'}">
@@ -704,7 +678,6 @@ export function generatePageHtml(
 <body>
   <div id="root"></div>
   <footer class="page-footer">
-    ${pager}
     <div class="page-meta">Published <time datetime="${escapeHtml(builtAt)}" data-published>${escapeHtml(fallbackDate(builtAt))}</time> · Data as of publish time</div>
   </footer>
 

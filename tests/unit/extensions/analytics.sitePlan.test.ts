@@ -4,6 +4,7 @@
  */
 import { planStaticSite } from '../../../src/extensions/analytics/main/staticSitePlan';
 import {
+  generatePageHtml,
   generateSiteShell,
   routeToHash,
   routeToSlug,
@@ -141,5 +142,18 @@ describe('planStaticSite', () => {
       builtAt: '2026-12-22T10:00:00.000Z',
     } as any);
     expect(html).toContain('href="#/growth%25"');
+  });
+
+  it('has no previous/next links on a page: the sidebar is the navigation', () => {
+    const plan = planStaticSite([p('1', 'A', '/a'), p('2', 'B', '/b')], []);
+    const html = generatePageHtml(
+      plan.pages[0],
+      { pageTitle: 'A', builtAt: '2026-12-22T10:00:00.000Z' } as any,
+      { site: { title: 'Site', builtAt: '2026-12-22T10:00:00.000Z' } as any },
+    );
+    expect(html).not.toContain('class="pager"');
+    expect(html).not.toContain('Previous');
+    expect(html).not.toContain('>Next<');
+    expect(html).toContain('Data as of publish time');
   });
 });

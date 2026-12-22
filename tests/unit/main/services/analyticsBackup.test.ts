@@ -316,7 +316,10 @@ describe('analytics pages in a backup', () => {
     );
   });
 
-  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  // Windows chmod only toggles the write bit, so a file stays readable there.
+  const asRoot =
+    process.platform === 'win32' ||
+    (typeof process.getuid === 'function' && process.getuid() === 0);
   it('fails the export when a page cannot be read, instead of leaving it out', async () => {
     // Permissions don't stop root, so this only checks as another user.
     if (asRoot) return;
