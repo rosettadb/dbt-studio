@@ -53,7 +53,7 @@ export const analyticsPageFormat = `## Analytics Page Format
  */
 export const studioAnalyticsGuide = `## Making an Analytics page
 1. **Find the connection**: \`studio_connections_list\`. Analytics pages belong to a connection; use its id as \`connectionId\`.
-2. **New page**: \`analytics_page_create\` with the connection and a title. It returns the \`pageId\`. An existing page: \`analytics_pages_list\`, then \`analytics_active_page_read\`.
+2. **New page**: \`analytics_page_create\` with the connection and a title, and a \`folder\` (section) such as "sales-reports" when the user names one or the page belongs with others there. It returns the \`pageId\`. An existing page: \`analytics_pages_list\`, then \`analytics_active_page_read\`.
 3. **Inspect the schema and test the SQL** with the SQL tools before writing (switch them on if needed).
 4. **Write** the whole page with \`analytics_active_page_write\` (pass \`connectionId\` and \`pageId\`).
 5. **Run** it with \`analytics_active_page_run\`, then **check** \`analytics_active_page_get_results\`. If a block has status \`error\`, fix the Markdown, write, run and check again.

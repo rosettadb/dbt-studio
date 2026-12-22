@@ -9,6 +9,13 @@ import {
 import { getStoredPageRun, runStoredPage } from './analyticsPageRun';
 import { AnalyticsPagesService } from './analyticsPages.service';
 import { formatWarnings, validatePage } from '../shared/analyticsBi';
+import {
+  folderOfRoute,
+  joinRoute,
+  normalizeFolderPath,
+  slugifySegment,
+  uniqueRoute,
+} from '../shared/analyticsLibrary';
 import { isExamplePageId } from '../shared/examplePages';
 import type { AnalyticsPageResultsSummary } from '../shared/pageBridge';
 
@@ -127,22 +134,34 @@ export function createStudioAnalyticsPageCreateTool(
         'Create a new Analytics page on a connection, as the "Create Page" button does. Returns its pageId; write its Markdown with analytics_active_page_write next.',
       inputSchema: z.object({
         title: z.string().min(1).describe('The title of the page'),
+        folder: z
+          .string()
+          .optional()
+          .describe(
+            'Folder (section) to create the page in, as a path like "sales-reports" or "sales-reports/emea". Created if missing. Omit for the top level.',
+          ),
         connectionId: CONNECTION_ID_INPUT,
       }),
-      execute: async ({ title, connectionId: requested }) => {
+      execute: async ({ title, folder, connectionId: requested }) => {
         const connectionId =
           requested ||
           defaults.connectionId ||
           AgentService.getAgentContext(conversationId)?.connectionId;
         if (!connectionId) return NO_CONNECTION;
         const trimmed = title.trim();
+        let folderPath = '';
+        try {
+          folderPath = normalizeFolderPath(folder ?? '');
+        } catch (error) {
+          return { success: false, error: (error as Error).message };
+        }
         const pages = await AnalyticsPagesService.list(connectionId);
+        const taken = new Set(pages.map((existing) => existing.routePath));
         const page = await AnalyticsPagesService.create(connectionId, {
           title: trimmed,
-          routePath: uniqueRoutePath(
-            trimmed,
-            new Set(pages.map((existing) => existing.routePath)),
-          ),
+          routePath: folderPath
+            ? uniqueRoute(joinRoute(folderPath, slugifySegment(trimmed)), taken)
+            : uniqueRoutePath(trimmed, taken),
           markdownContent: `---\ntitle: "${trimmed.replace(/"/g, '\\"').replace(/\n/g, ' ')}"\n---\n`,
         });
         notifyAnalyticsPagesChanged(connectionId, page.id);
@@ -375,6 +394,8 @@ export function createStudioAnalyticsPagesTools(
           id: page.id,
           title: page.title,
           routePath: page.routePath,
+          // The folder (section) the page is in; '' at the top level.
+          folder: folderOfRoute(page.routePath),
           connectionId: page.connectionId,
           createdAt: page.createdAt,
           updatedAt: page.updatedAt,

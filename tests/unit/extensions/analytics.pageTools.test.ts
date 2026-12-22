@@ -556,6 +556,8 @@ describe('the Analytics page tools', () => {
           id: 'p1',
           title: 'Page p1',
           routePath: '/p1',
+          // The folder (section) it is in: the top level
+          folder: '',
           connectionId: 'c1',
           createdAt: 'created',
           updatedAt: 'updated',
@@ -680,6 +682,42 @@ describe('the Analytics toolset for the AI workspace (Studio agent)', () => {
       pageId: 'new-page',
     });
     expect(result).toMatchObject({ success: true, pageId: 'new-page' });
+  });
+
+  it('creates the page in a folder when one is named', async () => {
+    pages.list.mockResolvedValue([storedPage('q4', '# Q4')] as never);
+    pages.list.mockResolvedValueOnce([
+      { ...storedPage('q4', '# Q4'), routePath: '/sales-reports/q4-review' },
+    ] as never);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+
+    const result = await (create as any).execute(
+      { title: 'Q4 Review', folder: 'sales-reports', connectionId: 'c1' },
+      { toolCallId: 't', messages: [] },
+    );
+    expect(pages.create).toHaveBeenCalledWith(
+      'c1',
+      expect.objectContaining({ routePath: '/sales-reports/q4-review-2' }),
+    );
+    expect(result).toMatchObject({ success: true });
+
+    // A folder name that cannot be a folder is refused before anything is written.
+    pages.create.mockClear();
+    await expect(
+      (create as any).execute(
+        { title: 'X', folder: '../out', connectionId: 'c1' },
+        { toolCallId: 't', messages: [] },
+      ),
+    ).resolves.toMatchObject({ success: false });
+    expect(pages.create).not.toHaveBeenCalled();
   });
 
   it('asks for a connection when the chat has none', async () => {
