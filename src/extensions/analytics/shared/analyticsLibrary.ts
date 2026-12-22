@@ -161,7 +161,16 @@ export function uniqueRoute(
   routePath: string,
   taken: Iterable<string>,
 ): string {
-  const used = new Set(Array.from(taken, (r) => routeToRelPath(r)));
+  // Old database routes may not be valid file paths (pages still in the
+  // database after a failed move): they still count, by their text.
+  const keyOf = (route: string) => {
+    try {
+      return routeToRelPath(route);
+    } catch {
+      return `route:${route}`;
+    }
+  };
+  const used = new Set(Array.from(taken, keyOf));
   if (!used.has(routeToRelPath(routePath))) return routePath;
   for (let n = 2; ; n += 1) {
     const candidate = `${routePath === '/' ? '/index' : routePath}-${n}`;

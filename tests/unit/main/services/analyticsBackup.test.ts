@@ -267,4 +267,89 @@ describe('analytics pages in a backup', () => {
     expect(fs.existsSync(path.join(tmp, 'evil.md'))).toBe(false);
     expect(fs.existsSync(machineB)).toBe(false);
   });
+
+  it('restoring twice after a conflict keeps one copy, not name-3.md', async () => {
+    await setUpMachineA();
+    const files = await backUpAndRead();
+    const storeB = new AnalyticsFileStore(machineB);
+    await storeB.migrate(C, [
+      {
+        id: 'b1',
+        title: 'B home',
+        routePath: '/',
+        markdownContent: '# B home',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      },
+    ]);
+    restoreAnalyticsFiles(machineB, files);
+    const second = restoreAnalyticsFiles(machineB, files);
+    expect(second).toMatchObject({ pagesWritten: 0, pagesRenamed: 0 });
+    expect(mdFiles(path.join(machineB, C))).toEqual([
+      'hr/headcount.md',
+      'index-2.md',
+      'index.md',
+      'reports/quarterly.md',
+    ]);
+  });
+
+  it('gives pages their ids back when a restore stopped before the index', async () => {
+    await setUpMachineA();
+    const files = await backUpAndRead();
+    // The page files only, as if the restore stopped before index.json.
+    restoreAnalyticsFiles(
+      machineB,
+      files.filter((f) => !f.relPath.includes('.analytics/')),
+    );
+    restoreAnalyticsFiles(machineB, files);
+    expect(await summary(machineB)).toEqual(await summary(machineA));
+  });
+
+  it('backs up and restores pages with an upper-case .MD', async () => {
+    fs.mkdirSync(path.join(machineA, C), { recursive: true });
+    fs.writeFileSync(path.join(machineA, C, 'Report.MD'), '# Report');
+    const files = await collectAnalyticsFiles(machineA);
+    expect(files.map((f) => f.relPath)).toContain(`${C}/Report.MD`);
+    expect(restoreAnalyticsFiles(machineB, files).pagesWritten).toBe(1);
+    expect(fs.readFileSync(path.join(machineB, C, 'Report.MD'), 'utf8')).toBe(
+      '# Report',
+    );
+  });
+
+  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  it('fails the export when a page cannot be read, instead of leaving it out', async () => {
+    // Permissions don't stop root, so this only checks as another user.
+    if (asRoot) return;
+    fs.mkdirSync(path.join(machineA, C, 'hr'), { recursive: true });
+    fs.writeFileSync(path.join(machineA, C, 'hr', 'secret.md'), '# x');
+    fs.chmodSync(path.join(machineA, C, 'hr', 'secret.md'), 0o000);
+    try {
+      await expect(collectAnalyticsFiles(machineA)).rejects.toThrow(
+        /Could not read/,
+      );
+    } finally {
+      fs.chmodSync(path.join(machineA, C, 'hr', 'secret.md'), 0o644);
+    }
+  });
+
+  it('never writes through a linked folder to outside the analytics folder', () => {
+    const outside = path.join(tmp, 'outside');
+    fs.mkdirSync(outside);
+    fs.mkdirSync(path.join(machineB, C), { recursive: true });
+    fs.symlinkSync(outside, path.join(machineB, C, 'reports'), 'dir');
+    const result = restoreAnalyticsFiles(machineB, [
+      { relPath: `${C}/reports/new.md`, data: Buffer.from('# new') },
+      { relPath: `${C}/ok.md`, data: Buffer.from('# ok') },
+    ]);
+    expect(result.skipped).toEqual([`${C}/reports/new.md`]);
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(fs.existsSync(path.join(machineB, C, 'ok.md'))).toBe(true);
+  });
+
+  it('lists the pages it restored by their ids', async () => {
+    const addedId = await setUpMachineA();
+    const files = await backUpAndRead();
+    const result = restoreAnalyticsFiles(machineB, files);
+    expect(result.restoredPageIds.sort()).toEqual(['r1', 'r2', addedId].sort());
+  });
 });

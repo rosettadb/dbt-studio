@@ -176,6 +176,16 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // content, so the runtime never sees a new page id with the old markdown.
   const [loadedPageId, setLoadedPageId] = useState<string | null>(null);
   const [isEditorDirty, setIsEditorDirty] = useState(false);
+  // The page's Markdown as last loaded from or saved to its file. A stored
+  // version that differs from it was changed outside this editor.
+  const lastSyncedRef = useRef<string | null>(null);
+  // A change made outside Studio while this editor had unsaved edits: kept
+  // here until the user picks one version, and autosave waits meanwhile.
+  const [outsideChange, setOutsideChange] = useState<string | null>(null);
+  const outsideChangeRef = useRef<string | null>(null);
+  useEffect(() => {
+    outsideChangeRef.current = outsideChange;
+  }, [outsideChange]);
   // The canvas is the page. The Markdown source opens beside it on request.
   const [splitSizes, setSplitSizes] = useState<
     [number | string, number | string]
@@ -283,11 +293,25 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
 
   // ── Diagnostics: red and yellow squiggles, Problems panel ────────────
   // Checked shortly after typing stops, against the page and the schema.
-  const [diagnosedMarkdown, setDiagnosedMarkdown] = useState('');
+  // The snapshot keeps the page it was taken from, so a page just opened
+  // never shows the problems of the page before it while the timer runs.
+  const [diagnosed, setDiagnosed] = useState<{
+    connectionId: string;
+    pageId: string | null;
+    markdown: string;
+  }>({ connectionId, pageId: null, markdown: '' });
   useEffect(() => {
-    const timer = setTimeout(() => setDiagnosedMarkdown(markdownContent), 300);
+    const timer = setTimeout(
+      () =>
+        setDiagnosed({
+          connectionId,
+          pageId: loadedPageId,
+          markdown: markdownContent,
+        }),
+      300,
+    );
     return () => clearTimeout(timer);
-  }, [markdownContent]);
+  }, [markdownContent, loadedPageId, connectionId]);
   const schemaTables = useMemo(
     () =>
       schemaData?.tables
@@ -297,9 +321,12 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   );
   const diagnostics = useMemo<PageDiagnostic[]>(
     () =>
-      example || loadedPageId !== pageId
+      example ||
+      loadedPageId !== pageId ||
+      diagnosed.pageId !== pageId ||
+      diagnosed.connectionId !== connectionId
         ? []
-        : diagnosePage(diagnosedMarkdown, {
+        : diagnosePage(diagnosed.markdown, {
             tables: schemaTables,
             queryErrors,
           }),
@@ -307,7 +334,8 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       example,
       loadedPageId,
       pageId,
-      diagnosedMarkdown,
+      connectionId,
+      diagnosed,
       schemaTables,
       queryErrors,
     ],
@@ -388,11 +416,43 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       setMarkdownContent(content);
       setLoadedPageId(page.id);
       setIsEditorDirty(false);
+      lastSyncedRef.current = page.markdownContent;
+      setOutsideChange(null);
       setTimeout(() => {
         isSyncingRef.current = false;
       }, 0);
     }
   }, [page?.id]);
+
+  // ── The same page changed outside this editor (another app, a backup
+  // restore, the agent on a stored page) ─────────────────────────────────
+  const loadStoredContent = useCallback((stored: string) => {
+    isSyncingRef.current = true;
+    setMarkdownContent(stored || ANALYTICS_STARTER_TEMPLATE);
+    lastSyncedRef.current = stored;
+    setOutsideChange(null);
+    setTimeout(() => {
+      isSyncingRef.current = false;
+    }, 0);
+  }, []);
+  useEffect(() => {
+    const stored = page?.markdownContent;
+    if (example || stored === undefined || loadedPageId !== page?.id) return;
+    if (stored === lastSyncedRef.current) return; // unchanged, or our own save
+    const hasUnsavedEdits = !!autoSaveTimerRef.current;
+    if (!hasUnsavedEdits) {
+      loadStoredContent(stored);
+    } else {
+      // Don't overwrite either version: the user decides.
+      setOutsideChange(stored);
+    }
+  }, [
+    page?.markdownContent,
+    page?.id,
+    loadedPageId,
+    example,
+    loadStoredContent,
+  ]);
 
   // ── Auto-save with 1s debounce ────────────────────────────────────────
   const handleMarkdownChange = useCallback(
@@ -405,6 +465,10 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       setIsEditorDirty(true);
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = setTimeout(() => {
+        // Waits while a change made outside Studio is unresolved.
+        if (outsideChangeRef.current !== null) return;
+        autoSaveTimerRef.current = null;
+        lastSyncedRef.current = value;
         updateAnalyticsPage.mutate({
           connectionId,
           pageId,
@@ -420,9 +484,33 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   useEffect(
     () => () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     },
     [pageId],
   );
+
+  // The two ways out of an outside change met with unsaved edits.
+  const takeOutsideChange = useCallback(() => {
+    if (outsideChange === null) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+    setIsEditorDirty(false);
+    loadStoredContent(outsideChange);
+  }, [outsideChange, loadStoredContent]);
+  const keepMyEdits = useCallback(() => {
+    if (outsideChange === null) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = null;
+    setOutsideChange(null);
+    const mine = markdownContentRef.current;
+    lastSyncedRef.current = mine;
+    updateAnalyticsPage.mutate({
+      connectionId,
+      pageId,
+      updates: { markdownContent: mine },
+    });
+    setIsEditorDirty(false);
+  }, [outsideChange, connectionId, pageId, updateAnalyticsPage]);
 
   // ── Query execution ───────────────────────────────────────────────────
   const handleRunAllQueries = useCallback(async () => {
@@ -778,10 +866,39 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
 
         <Box sx={{ flex: 1 }} />
 
-        {isEditorDirty && (
-          <Typography variant="caption" color="text.secondary">
-            Saving…
-          </Typography>
+        {outsideChange !== null ? (
+          <Box
+            role="alert"
+            data-testid="analytics-outside-change"
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}
+          >
+            <Typography variant="caption" color="warning.main" noWrap>
+              Changed outside Studio
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              color="warning"
+              onClick={takeOutsideChange}
+              sx={{ height: 26, textTransform: 'none' }}
+            >
+              Load that version
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              onClick={keepMyEdits}
+              sx={{ height: 26, textTransform: 'none' }}
+            >
+              Keep my edits
+            </Button>
+          </Box>
+        ) : (
+          isEditorDirty && (
+            <Typography variant="caption" color="text.secondary">
+              Saving…
+            </Typography>
+          )
         )}
 
         {!example && problemCounts.errors + problemCounts.warnings > 0 && (

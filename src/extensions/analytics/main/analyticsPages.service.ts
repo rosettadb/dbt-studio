@@ -94,24 +94,55 @@ const requireFiles = async (connectionId: string) => {
 const watchers = new Map<string, { close: () => void }>();
 const watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+/**
+ * Watches a library for changes made outside Studio. A change is checked
+ * path by path against what Studio's own writes left there, so an outside
+ * edit is never mistaken for Studio's just because it came soon after one.
+ */
 function watchLibrary(connectionId: string): void {
   if (watchers.has(connectionId)) return;
   const fileStore = getAnalyticsFileStore();
   const dir = fileStore.connectionDir(connectionId);
+  // Paths changed since the last check; `unknown` when the platform did not
+  // say which.
+  const changed = new Set<string>();
+  let unknown = false;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const onChange = () => {
+    const schedule = (ms: number) => {
       const pending = watchTimers.get(connectionId);
       if (pending) clearTimeout(pending);
-      watchTimers.set(
-        connectionId,
-        setTimeout(() => {
-          watchTimers.delete(connectionId);
-          if (!fileStore.isRecentOwnWrite(connectionId)) {
-            notifyAnalyticsPagesChanged(connectionId, '');
-          }
-        }, 300),
-      );
+      // eslint-disable-next-line no-use-before-define
+      watchTimers.set(connectionId, setTimeout(check, ms));
+    };
+    const check = async () => {
+      watchTimers.delete(connectionId);
+      // Let Studio's own operation finish first, then look.
+      const wait = fileStore.ownWriteSettleLeft(connectionId);
+      if (wait > 0) {
+        schedule(wait + 50);
+        return;
+      }
+      const paths = Array.from(changed);
+      changed.clear();
+      let outside = unknown;
+      unknown = false;
+      for (let i = 0; i < paths.length && !outside; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        outside = !(await fileStore.isOwnChange(connectionId, paths[i]));
+      }
+      if (outside) notifyAnalyticsPagesChanged(connectionId, '');
+    };
+    const onChange = (_event: string, filename: string | Buffer | null) => {
+      if (filename) {
+        const rel = filename.toString();
+        // Hidden: the index, migration state and temporary files of a write.
+        if (rel.split(/[\\/]/).some((part) => part.startsWith('.'))) return;
+        changed.add(path.join(dir, rel));
+      } else {
+        unknown = true;
+      }
+      schedule(300);
     };
     let watcher: fs.FSWatcher;
     try {

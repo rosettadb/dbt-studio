@@ -130,6 +130,60 @@ describe('diagnosePage', () => {
     expect(countDiagnostics(found)).toEqual({ errors: 2, warnings: 0 });
   });
 
+  it('accepts data={name} defined by an enclosing {#each}', () => {
+    const md = page(
+      [
+        '{#each [[{n: 1}]] as rows}',
+        '<DataTable data={rows} />',
+        '{/each}',
+      ].join('\n'),
+    );
+    expect(
+      diagnosePage(md, { tables }).filter((d) => d.code === 'missing-query'),
+    ).toEqual([]);
+    // Outside the {#each}, the name is still unknown.
+    const outside = page(
+      [
+        '{#each [[{n: 1}]] as rows}',
+        '{/each}',
+        '<DataTable data={rows} />',
+      ].join('\n'),
+    );
+    expect(diagnosePage(outside, { tables }).map((d) => d.code)).toContain(
+      'missing-query',
+    );
+  });
+
+  it('ignores {{refs}} in comments and quotes, as the runtime does', () => {
+    const md = page(
+      [
+        '```sql q',
+        "select 1 as n, '{{in_string}}' as s -- {{in_comment}}",
+        '/* {{in_block_comment}} */',
+        '```',
+        '',
+        '<DataTable data={q} />',
+      ].join('\n'),
+    );
+    expect(diagnosePage(md, { tables })).toEqual([]);
+  });
+
+  it('checks every table of a comma-separated FROM', () => {
+    const md = page(
+      '```sql q\nselect * from Customer c, Custommer d where c.id = d.id\n```\n\n<DataTable data={q} />',
+    );
+    const unknown = diagnosePage(md, { tables }).filter(
+      (d) => d.code === 'unknown-table',
+    );
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0].message).toContain('Custommer');
+    // Known tables with aliases and AS, then a clause, are fine.
+    const ok = page(
+      '```sql q\nselect * from Customer AS c, orders o where c.id = o.id\n```\n\n<DataTable data={q} />',
+    );
+    expect(diagnosePage(ok, { tables })).toEqual([]);
+  });
+
   it('flags an empty and an unclosed block', () => {
     expect(diagnosePage(page('```sql a\n\n```')).map((d) => d.code)).toEqual([
       'empty-query',

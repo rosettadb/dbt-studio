@@ -1,3 +1,4 @@
+/* eslint-disable no-await-in-loop, no-continue, no-restricted-syntax -- the export reads one file at a time on purpose */
 /**
  * Analytics page files in a backup (Plan 101a).
  *
@@ -63,12 +64,28 @@ export interface AnalyticsRestoreResult {
   migratedIdsMerged: number;
   /** Entries refused (unsafe or unreadable paths). */
   skipped: string[];
+  /**
+   * The pages written or saved under a new name: their id in the backup, or
+   * `<connection>/<file>` for one without, so a caller can count them once
+   * with database rows of the same pages.
+   */
+  restoredPageIds: string[];
 }
 
-const isBackupFile = (name: string) =>
-  !name.includes('.tmp-') && (name.endsWith('.md') || name.endsWith('.json'));
+/** A page, as the store sees it: any `.md`, `Report.MD` too. */
+const isPageFile = (name: string) => /\.md$/i.test(name);
 
-/** Every page and metadata file under `baseDir`, relative, with `/`. */
+const isBackupFile = (name: string) =>
+  !name.includes('.tmp-') && (isPageFile(name) || /\.json$/i.test(name));
+
+const isMissing = (error: unknown) =>
+  (error as { code?: string } | null)?.code === 'ENOENT';
+
+/**
+ * Every page and metadata file under `baseDir`, relative, with `/`. A folder
+ * or file that can't be read fails the export: a backup that silently lacks
+ * pages would look complete.
+ */
 export async function collectAnalyticsFiles(
   baseDir: string,
 ): Promise<AnalyticsBackupFile[]> {
@@ -77,21 +94,36 @@ export async function collectAnalyticsFiles(
   const walk = async (dir: string, prefix: string): Promise<void> => {
     const entries = await fs.promises
       .readdir(dir, { withFileTypes: true })
-      .catch(() => null);
+      .catch((error: unknown) => {
+        if (isMissing(error)) return null; // removed while the backup ran
+        throw new Error(
+          `Could not read the Analytics folder "${prefix || '.'}": ${
+            (error as Error).message
+          }`,
+        );
+      });
     if (!entries) return;
-    await Promise.all(
-      entries.map(async (entry) => {
-        const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
-        const abs = path.join(dir, entry.name);
-        if (entry.name.includes('.tmp-')) return;
-        if (entry.isDirectory()) {
-          await walk(abs, relPath);
-        } else if (entry.isFile() && isBackupFile(entry.name)) {
-          const data = await fs.promises.readFile(abs).catch(() => null);
-          if (data) results.push({ relPath, data });
+    // One entry at a time keeps the number of open files small.
+    for (const entry of entries) {
+      const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const abs = path.join(dir, entry.name);
+      if (entry.name.includes('.tmp-')) continue;
+      if (entry.isDirectory()) {
+        await walk(abs, relPath);
+      } else if (entry.isFile() && isBackupFile(entry.name)) {
+        try {
+          results.push({ relPath, data: await fs.promises.readFile(abs) });
+        } catch (error) {
+          if (!isMissing(error)) {
+            throw new Error(
+              `Could not read the Analytics file "${relPath}": ${
+                (error as Error).message
+              }`,
+            );
+          }
         }
-      }),
-    );
+      }
+    }
   };
   await walk(baseDir, '');
   return results.sort((a, b) => a.relPath.localeCompare(b.relPath));
@@ -130,20 +162,29 @@ function writeAtomic(file: string, text: string): void {
   fs.renameSync(tmp, file);
 }
 
-/** `a/b.md` → the first `a/b-N.md` that doesn't exist. */
-function freeName(dir: string, rel: string): string {
-  const base = rel.replace(/\.md$/i, '');
-  let n = 2;
-  while (fs.existsSync(path.join(dir, ...`${base}-${n}.md`.split('/')))) {
-    n += 1;
+/**
+ * True when writing `abs` stays inside the analytics folder: no link on the
+ * way to it, a folder or the file itself, leads out.
+ */
+function staysInside(rootReal: string, abs: string): boolean {
+  const link = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (link?.isSymbolicLink()) return false;
+  let probe = path.dirname(abs);
+  while (!fs.existsSync(probe)) {
+    const up = path.dirname(probe);
+    if (up === probe) return false;
+    probe = up;
   }
-  return `${base}-${n}.md`;
+  const real = fs.realpathSync(probe);
+  return real === rootReal || real.startsWith(rootReal + path.sep);
 }
 
 function restoreConnection(
   dir: string,
   files: Map<string, Buffer>,
   result: AnalyticsRestoreResult,
+  canWrite: (abs: string, rel: string) => boolean,
+  pageKey: (rel: string) => string,
 ): void {
   const backupIndex = parseJson<LibraryIndex>(
     files.get(`${META_DIR}/${INDEX_FILE}`),
@@ -172,45 +213,76 @@ function restoreConnection(
     indexChanged = true;
   };
 
+  const absOf = (rel: string) => path.join(dir, ...rel.split('/'));
+  // The backup's page is already at `rel`: the same content, or the same
+  // page (by id) edited since. An existing file the index lacks (a restore
+  // that stopped before writing the index) gets the backup's id back.
+  const holdsBackupPage = (
+    rel: string,
+    text: string,
+    entry: IndexEntry | undefined,
+  ): boolean => {
+    const local = localIndex.pages[rel];
+    if (entry && local?.id === entry.id) return true;
+    if (fs.readFileSync(absOf(rel), 'utf8') !== text) return false;
+    if (!local) claim(rel, entry);
+    return true;
+  };
+
   files.forEach((data, rel) => {
+    const abs = absOf(rel);
+    if (!canWrite(abs, rel)) return;
     if (rel.startsWith(`${META_DIR}/`)) {
       // index.json and migration.json are merged below; other metadata
       // (the migration report) is only filled in where it is missing.
       const name = rel.slice(META_DIR.length + 1);
       if (name === INDEX_FILE || name === MIGRATION_FILE) return;
-      const abs = path.join(dir, ...rel.split('/'));
       if (!fs.existsSync(abs)) writeAtomic(abs, data.toString('utf8'));
       return;
     }
-    if (!rel.endsWith('.md')) return;
-    const isFolderFile = rel.split('/').pop() === FOLDER_FILE;
-    const abs = path.join(dir, ...rel.split('/'));
+    if (!isPageFile(rel)) return;
+    const isFolderFile = rel.split('/').pop()?.toLowerCase() === FOLDER_FILE;
+    const text = data.toString('utf8');
     if (!fs.existsSync(abs)) {
-      writeAtomic(abs, data.toString('utf8'));
+      writeAtomic(abs, text);
       if (!isFolderFile) {
         claim(rel, backupPages[rel]);
         result.pagesWritten += 1;
+        result.restoredPageIds.push(backupPages[rel]?.id ?? pageKey(rel));
       }
       return;
     }
     if (isFolderFile) return;
     const backupEntry = backupPages[rel];
-    // Compared as text: pages and metadata are UTF-8.
-    const sameContent = fs.readFileSync(abs, 'utf8') === data.toString('utf8');
-    const samePage =
-      backupEntry && localIndex.pages[rel]?.id === backupEntry.id;
-    if (sameContent || samePage) {
+    if (holdsBackupPage(rel, text, backupEntry)) {
       result.pagesKept += 1;
       return;
     }
-    // A different page holds this path: keep both.
-    const renamed = freeName(dir, rel);
-    writeAtomic(path.join(dir, ...renamed.split('/')), data.toString('utf8'));
-    claim(renamed, backupEntry);
-    result.pagesRenamed += 1;
+    // A different page holds this path: keep both. An earlier restore of
+    // this backup may have saved it as `name-N.md` already.
+    const base = rel.replace(/\.md$/i, '');
+    for (let n = 2; ; n += 1) {
+      const candidate = `${base}-${n}.md`;
+      const candidateAbs = absOf(candidate);
+      if (!canWrite(candidateAbs, candidate)) return;
+      if (!fs.existsSync(candidateAbs)) {
+        writeAtomic(candidateAbs, text);
+        claim(candidate, backupEntry);
+        result.pagesRenamed += 1;
+        result.restoredPageIds.push(backupEntry?.id ?? pageKey(candidate));
+        return;
+      }
+      if (holdsBackupPage(candidate, text, backupEntry)) {
+        result.pagesKept += 1;
+        return;
+      }
+    }
   });
 
-  if (indexChanged || (!fs.existsSync(indexPath) && backupIndex)) {
+  if (
+    (indexChanged || (!fs.existsSync(indexPath) && backupIndex)) &&
+    canWrite(indexPath, `${META_DIR}/${INDEX_FILE}`)
+  ) {
     writeAtomic(indexPath, `${JSON.stringify(localIndex, null, 2)}\n`);
   }
 
@@ -221,7 +293,10 @@ function restoreConnection(
     const before = merged.size;
     backupIds.forEach((id) => merged.add(id));
     result.migratedIdsMerged += merged.size - before;
-    if (merged.size !== before || !localMigration) {
+    if (
+      (merged.size !== before || !localMigration) &&
+      canWrite(migrationPath, `${META_DIR}/${MIGRATION_FILE}`)
+    ) {
       const next: MigrationState = {
         ...(backupMigration ?? {}),
         ...(localMigration ?? {}),
@@ -244,18 +319,34 @@ export function restoreAnalyticsFiles(
     pagesKept: 0,
     migratedIdsMerged: 0,
     skipped: [],
+    restoredPageIds: [],
   };
-  const byConnection = new Map<string, Map<string, Buffer>>();
-  files.forEach(({ relPath, data }) => {
+  const safe = files.flatMap(({ relPath, data }) => {
     const segments = safeSegments(relPath);
     if (!segments) {
       result.skipped.push(relPath);
-      return;
+      return [];
     }
+    return [{ relPath, data, segments }];
+  });
+  if (safe.length === 0) return result;
+  fs.mkdirSync(baseDir, { recursive: true });
+  const rootReal = fs.realpathSync(baseDir);
+  // Every write is checked on disk too: a linked folder inside the
+  // analytics folder must not take a restored file outside it.
+  const canWrite = (abs: string, rel: string) => {
+    if (staysInside(rootReal, abs)) return true;
+    result.skipped.push(rel);
+    return false;
+  };
+  const byConnection = new Map<string, Map<string, Buffer>>();
+  safe.forEach(({ relPath, data, segments }) => {
     if (segments.length === 1) {
       // A file at the top of the analytics folder: fill in if missing.
       const abs = path.join(baseDir, segments[0]);
-      if (!fs.existsSync(abs)) writeAtomic(abs, data.toString('utf8'));
+      if (canWrite(abs, relPath) && !fs.existsSync(abs)) {
+        writeAtomic(abs, data.toString('utf8'));
+      }
       return;
     }
     const [connection, ...rest] = segments;
@@ -263,7 +354,13 @@ export function restoreAnalyticsFiles(
     byConnection.get(connection)!.set(rest.join('/'), data);
   });
   byConnection.forEach((connectionFiles, connection) => {
-    restoreConnection(path.join(baseDir, connection), connectionFiles, result);
+    restoreConnection(
+      path.join(baseDir, connection),
+      connectionFiles,
+      result,
+      (abs, rel) => canWrite(abs, `${connection}/${rel}`),
+      (rel) => `${connection}/${rel}`,
+    );
   });
   return result;
 }

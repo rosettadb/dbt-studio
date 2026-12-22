@@ -48,9 +48,9 @@ export function planStaticSite(
     children: Draft[];
   };
   const root: Draft = { children: [] };
-  // Sections and subsections; deeper folders are listed in their subsection.
+  // A section for each folder, at any depth, as in the app's sidebar.
   const sectionFor = (folderPath: string): Draft => {
-    const segments = folderPath.split('/').filter(Boolean).slice(0, 2);
+    const segments = folderPath.split('/').filter(Boolean);
     let node = root;
     segments.forEach((_segment, i) => {
       const sectionPath = segments.slice(0, i + 1).join('/');
@@ -108,14 +108,27 @@ export function planStaticSite(
   sortDraft(root);
 
   const metas: StaticPageMeta[] = [];
-  const slugs = new Map<string, number>();
+  // Every page file name given so far: two pages never share a file, even
+  // when a suffix makes one name match another page's own (`foo-2`).
+  const usedSlugs = new Set<string>();
+  // Each page's own name, which a suffix never takes from it.
+  const ownSlugs = new Set(pages.map((page) => routeToSlug(page.routePath)));
   const toNav = (draft: Draft, trail: string[]): StaticNavNode[] =>
     draft.children.map((child): StaticNavNode => {
       if (child.page) {
-        let slug = routeToSlug(child.page.routePath);
-        const seen = slugs.get(slug) ?? 0;
-        slugs.set(slug, seen + 1);
-        if (seen > 0) slug = `${slug}-${seen + 1}`;
+        const base = routeToSlug(child.page.routePath);
+        // A suffix never takes a name that is another page's own.
+        let slug = usedSlugs.has(base) ? '' : base;
+        if (!slug) {
+          for (let n = 2; ; n += 1) {
+            const candidate = `${base}-${n}`;
+            if (!usedSlugs.has(candidate) && !ownSlugs.has(candidate)) {
+              slug = candidate;
+              break;
+            }
+          }
+        }
+        usedSlugs.add(slug);
         const meta: StaticPageMeta = {
           id: child.page.id,
           title: child.page.title,

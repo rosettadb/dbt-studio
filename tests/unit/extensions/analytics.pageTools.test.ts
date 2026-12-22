@@ -720,6 +720,25 @@ describe('the Analytics toolset for the AI workspace (Studio agent)', () => {
     expect(pages.create).not.toHaveBeenCalled();
   });
 
+  it('keeps the file name of a long top-level title within limits', async () => {
+    pages.list.mockResolvedValue([] as never);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+    await (create as any).execute(
+      { title: 'a'.repeat(121), connectionId: 'c1' },
+      { toolCallId: 't', messages: [] },
+    );
+    const { routePath } = pages.create.mock.calls[0][1];
+    expect(routePath.length - 1).toBeLessThanOrEqual(80);
+  });
+
   it('asks for a connection when the chat has none', async () => {
     getAgentContext.mockReturnValue(undefined);
     const { analytics_page_create: create } =

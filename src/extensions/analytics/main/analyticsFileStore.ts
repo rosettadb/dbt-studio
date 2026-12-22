@@ -77,10 +77,47 @@ export type LegacyPageRow = Pick<
 >;
 
 const CONNECTION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
-/** Changes seen this soon after the store wrote are the store's own. */
-const OWN_WRITE_WINDOW_MS = 1500;
+/** How long after the store's last write the watcher waits before checking. */
+const OWN_WRITE_SETTLE_MS = 300;
+
+/** How long the store remembers what its own changes left on disk. */
+const OWN_CHANGE_MEMORY_MS = 10_000;
+
+/** What one of the store's own changes left at a path. */
+interface OwnChange {
+  /** The file's mtime after the change; null when the change removed it. */
+  mtimeMs: number | null;
+  /** A folder renamed or deleted: what lies inside it changed too. */
+  tree: boolean;
+  at: number;
+}
 
 const nowIso = () => new Date().toISOString();
+
+/** Page files read at the same time: well under the process's file limit. */
+const READ_CONCURRENCY = 16;
+
+const isMissing = (error: unknown) =>
+  (error as { code?: string } | null)?.code === 'ENOENT';
+
+/** Runs `fn` over `items`, at most `limit` at a time. */
+async function forEachLimit<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await fn(item);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+}
 
 function isHiddenName(name: string): boolean {
   return name.startsWith('.') || name.startsWith('_');
@@ -123,6 +160,12 @@ export class AnalyticsFileStore {
   private readonly queues = new Map<string, Promise<unknown>>();
 
   private readonly lastOwnWrite = new Map<string, number>();
+
+  /** Paths the running operation changes, per library. */
+  private readonly pendingOwn = new Map<string, Map<string, boolean>>();
+
+  /** What the store's recent changes left on disk, per library. */
+  private readonly ownChanges = new Map<string, Map<string, OwnChange>>();
 
   readonly rootDir: string;
 
@@ -171,7 +214,9 @@ export class AnalyticsFileStore {
   /** Runs `fn` after every earlier operation on the same library. */
   private run<T>(connectionId: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(connectionId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(fn);
+    const next = previous
+      .catch(() => undefined)
+      .then(() => this.runAndSettle(connectionId, fn));
     this.queues.set(connectionId, next);
     return next.finally(() => {
       if (this.queues.get(connectionId) === next) {
@@ -180,14 +225,90 @@ export class AnalyticsFileStore {
     });
   }
 
-  private markOwnWrite(connectionId: string) {
-    this.lastOwnWrite.set(connectionId, Date.now());
+  /** Runs one operation, then records what its writes left on disk. */
+  private async runAndSettle<T>(
+    connectionId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await fn();
+    } finally {
+      await this.settleOwnWrites(connectionId);
+    }
   }
 
-  /** True when a change on disk is most likely the store's own write. */
-  isRecentOwnWrite(connectionId: string): boolean {
+  /**
+   * Notes the paths the running operation is about to change; `tree` for a
+   * folder that is renamed or deleted with what is in it.
+   */
+  private markOwnWrite(connectionId: string, paths: string[], tree = false) {
+    this.lastOwnWrite.set(connectionId, Date.now());
+    const pending = this.pendingOwn.get(connectionId) ?? new Map();
+    paths.forEach((p) => pending.set(p, tree || pending.get(p) === true));
+    this.pendingOwn.set(connectionId, pending);
+  }
+
+  /** After an operation: remembers what its changes left at each path. */
+  private async settleOwnWrites(connectionId: string): Promise<void> {
+    const pending = this.pendingOwn.get(connectionId);
+    if (!pending) return;
+    this.pendingOwn.delete(connectionId);
+    const now = Date.now();
+    const known = this.ownChanges.get(connectionId) ?? new Map();
+    await Promise.all(
+      Array.from(pending).map(async ([p, tree]) => {
+        const stat = await fs.promises.stat(p).catch(() => null);
+        known.set(p, { mtimeMs: stat ? stat.mtimeMs : null, tree, at: now });
+      }),
+    );
+    known.forEach((change, p) => {
+      if (now - change.at > OWN_CHANGE_MEMORY_MS) known.delete(p);
+    });
+    this.ownChanges.set(connectionId, known);
+    this.lastOwnWrite.set(connectionId, now);
+  }
+
+  /**
+   * For the watcher: how long to wait before telling Studio's own changes
+   * from outside ones (0 once the store has been quiet for a moment).
+   */
+  ownWriteSettleLeft(connectionId: string): number {
+    if (this.pendingOwn.has(connectionId)) return OWN_WRITE_SETTLE_MS;
     const at = this.lastOwnWrite.get(connectionId);
-    return at !== undefined && Date.now() - at < OWN_WRITE_WINDOW_MS;
+    if (at === undefined) return 0;
+    return Math.max(0, OWN_WRITE_SETTLE_MS - (Date.now() - at));
+  }
+
+  /**
+   * For the watcher: true when `absPath` is as one of the store's own
+   * changes left it. A file changed again since, by anything else, is not.
+   */
+  async isOwnChange(connectionId: string, absPath: string): Promise<boolean> {
+    const known = this.ownChanges.get(connectionId);
+    if (!known) return false;
+    const now = Date.now();
+    const stat = await fs.promises.stat(absPath).catch(() => null);
+    const own = known.get(absPath);
+    if (own && own.mtimeMs === (stat ? stat.mtimeMs : null)) return true;
+    let result = false;
+    known.forEach((change, p) => {
+      if (result || now - change.at > OWN_CHANGE_MEMORY_MS) return;
+      // Only a folder change made after the store's last write of this path.
+      if (own && change.at < own.at) return;
+      // A folder that holds a path the store changed.
+      if (stat?.isDirectory() && p.startsWith(absPath + path.sep)) {
+        result = true;
+      }
+      // Inside a folder the store moved or deleted, and not changed since.
+      if (
+        change.tree &&
+        absPath.startsWith(p + path.sep) &&
+        (!stat || stat.isDirectory() || stat.mtimeMs <= change.at)
+      ) {
+        result = true;
+      }
+    });
+    return result;
   }
 
   // ─── Index ────────────────────────────────────────────────────────────
@@ -210,7 +331,7 @@ export class AnalyticsFileStore {
     dir: string,
     index: LibraryIndex,
   ): Promise<void> {
-    this.markOwnWrite(connectionId);
+    this.markOwnWrite(connectionId, [this.metaFile(dir, 'index.json')]);
     await writeAtomic(
       this.metaFile(dir, 'index.json'),
       `${JSON.stringify(index, null, 2)}\n`,
@@ -219,7 +340,11 @@ export class AnalyticsFileStore {
 
   // ─── Scanning ─────────────────────────────────────────────────────────
 
-  /** Page files and folders, relative, with `/`. Links are skipped. */
+  /**
+   * Page files and folders, relative, with `/`. Links are skipped. A folder
+   * that can't be read is an error, not an empty folder: pruning the index
+   * from a partial list would give its pages new ids once it can be read.
+   */
   private async scan(
     dir: string,
   ): Promise<{ files: string[]; folders: string[] }> {
@@ -228,20 +353,27 @@ export class AnalyticsFileStore {
     const walk = async (abs: string, rel: string) => {
       const entries = await fs.promises
         .readdir(abs, { withFileTypes: true })
-        .catch(() => null);
+        .catch((error: unknown) => {
+          // No library yet, or a folder removed while scanning.
+          if (isMissing(error)) return null;
+          throw new Error(
+            `Could not read Analytics folder "${rel || '.'}": ${
+              (error as Error).message
+            }`,
+          );
+        });
       if (!entries) return;
-      await Promise.all(
-        entries.map(async (entry) => {
-          if (isHiddenName(entry.name)) return;
-          const childRel = rel ? `${rel}/${entry.name}` : entry.name;
-          if (entry.isDirectory()) {
-            folders.push(childRel);
-            await walk(path.join(abs, entry.name), childRel);
-          } else if (entry.isFile() && /\.md$/i.test(entry.name)) {
-            files.push(childRel);
-          }
-        }),
-      );
+      // One folder at a time keeps the number of open folders small.
+      for (const entry of entries) {
+        if (isHiddenName(entry.name)) continue;
+        const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          folders.push(childRel);
+          await walk(path.join(abs, entry.name), childRel);
+        } else if (entry.isFile() && /\.md$/i.test(entry.name)) {
+          files.push(childRel);
+        }
+      }
     };
     await walk(dir, '');
     files.sort();
@@ -261,54 +393,59 @@ export class AnalyticsFileStore {
     let changed = false;
     const pages: Array<AnalyticsPage & { relPath: string }> = [];
 
-    await Promise.all(
-      files.map(async (rel) => {
-        const abs = path.join(dir, ...rel.split('/'));
-        let content: string;
-        let stat: fs.Stats;
-        try {
-          [content, stat] = await Promise.all([
-            fs.promises.readFile(abs, 'utf8'),
-            fs.promises.stat(abs),
-          ]);
-        } catch {
-          return;
-        }
-        let entry = index.pages[rel];
-        if (!entry) {
-          // A file added outside Studio gets an id the first time it is seen.
-          entry = {
-            id: crypto.randomUUID(),
-            createdAt: (stat.birthtime ?? stat.mtime).toISOString(),
-            updatedAt: stat.mtime.toISOString(),
-          };
-          index.pages[rel] = entry;
-          changed = true;
-        }
-        const fmTitle = parseFrontmatter(content).frontmatter.title;
-        const baseName = rel.split('/').pop()!.replace(/\.md$/i, '');
-        pages.push({
-          id: entry.id,
-          connectionId,
-          title:
-            (typeof fmTitle === 'string' && fmTitle.trim()) ||
-            entry.title ||
-            humanizeSegment(baseName),
-          routePath: relPathToRoute(rel),
-          markdownContent: content,
-          createdAt: entry.createdAt,
-          updatedAt:
-            stat.mtime.toISOString() > entry.updatedAt
-              ? stat.mtime.toISOString()
-              : entry.updatedAt,
-          relPath: rel,
-        });
-      }),
-    );
+    const present = new Set<string>();
+    await forEachLimit(files, READ_CONCURRENCY, async (rel) => {
+      const abs = path.join(dir, ...rel.split('/'));
+      let content: string;
+      let stat: fs.Stats;
+      try {
+        [content, stat] = await Promise.all([
+          fs.promises.readFile(abs, 'utf8'),
+          fs.promises.stat(abs),
+        ]);
+      } catch (error) {
+        // Deleted since the scan: gone. Anything else (no access, too many
+        // open files) fails the call rather than hiding the page.
+        if (isMissing(error)) return;
+        throw new Error(
+          `Could not read Analytics page "${rel}": ${(error as Error).message}`,
+        );
+      }
+      present.add(rel);
+      let entry = index.pages[rel];
+      if (!entry) {
+        // A file added outside Studio gets an id the first time it is seen.
+        entry = {
+          id: crypto.randomUUID(),
+          createdAt: (stat.birthtime ?? stat.mtime).toISOString(),
+          updatedAt: stat.mtime.toISOString(),
+        };
+        index.pages[rel] = entry;
+        changed = true;
+      }
+      const fmTitle = parseFrontmatter(content).frontmatter.title;
+      const baseName = rel.split('/').pop()!.replace(/\.md$/i, '');
+      pages.push({
+        id: entry.id,
+        connectionId,
+        title:
+          (typeof fmTitle === 'string' && fmTitle.trim()) ||
+          entry.title ||
+          humanizeSegment(baseName),
+        routePath: relPathToRoute(rel),
+        markdownContent: content,
+        createdAt: entry.createdAt,
+        updatedAt:
+          stat.mtime.toISOString() > entry.updatedAt
+            ? stat.mtime.toISOString()
+            : entry.updatedAt,
+        relPath: rel,
+      });
+    });
 
     // Entries whose file is gone (deleted or moved outside Studio).
     Object.keys(index.pages).forEach((rel) => {
-      if (!files.includes(rel)) {
+      if (!present.has(rel)) {
         delete index.pages[rel];
         changed = true;
       }
@@ -369,7 +506,7 @@ export class AnalyticsFileStore {
         throw new Error(`Route path already exists: ${data.routePath}`);
       }
       const at = nowIso();
-      this.markOwnWrite(connectionId);
+      this.markOwnWrite(connectionId, [abs]);
       await writeAtomic(abs, data.markdownContent ?? '');
       index.pages[rel] = {
         id: crypto.randomUUID(),
@@ -405,7 +542,7 @@ export class AnalyticsFileStore {
             throw new Error(`Route path already exists: ${updates.routePath}`);
           }
           await fs.promises.mkdir(path.dirname(to), { recursive: true });
-          this.markOwnWrite(connectionId);
+          this.markOwnWrite(connectionId, [from, to]);
           await fs.promises.rename(from, to);
           delete index.pages[rel];
           index.pages[nextRel] = entry;
@@ -413,11 +550,9 @@ export class AnalyticsFileStore {
         }
       }
       if (updates.markdownContent !== undefined) {
-        this.markOwnWrite(connectionId);
-        await writeAtomic(
-          await this.resolveInside(dir, rel),
-          updates.markdownContent,
-        );
+        const target = await this.resolveInside(dir, rel);
+        this.markOwnWrite(connectionId, [target]);
+        await writeAtomic(target, updates.markdownContent);
       }
       if (updates.title !== undefined) entry.title = updates.title;
       entry.updatedAt = nowIso();
@@ -436,10 +571,9 @@ export class AnalyticsFileStore {
       const { pages, index } = await this.readPages(connectionId, dir);
       const page = pages.find((p) => p.id === pageId);
       if (!page) throw new Error(`Analytics page not found: ${pageId}`);
-      this.markOwnWrite(connectionId);
-      await fs.promises.rm(await this.resolveInside(dir, page.relPath), {
-        force: true,
-      });
+      const target = await this.resolveInside(dir, page.relPath);
+      this.markOwnWrite(connectionId, [target]);
+      await fs.promises.rm(target, { force: true });
       delete index.pages[page.relPath];
       await this.writeIndex(connectionId, dir, index);
     });
@@ -502,7 +636,7 @@ export class AnalyticsFileStore {
     const current = await this.readFolderMeta(dir, folder);
     const name = folder.split('/').pop()!;
     const clean = title?.trim();
-    this.markOwnWrite(connectionId);
+    this.markOwnWrite(connectionId, [metaPath]);
     if (!clean || clean === humanizeSegment(name)) {
       if (current.position === undefined) {
         await fs.promises.rm(metaPath, { force: true });
@@ -530,7 +664,7 @@ export class AnalyticsFileStore {
       if (await exists(abs)) {
         throw new Error(`A folder named "${folder}" already exists`);
       }
-      this.markOwnWrite(connectionId);
+      this.markOwnWrite(connectionId, [abs]);
       await fs.promises.mkdir(abs, { recursive: true });
       if (title) await this.writeFolderTitle(connectionId, dir, folder, title);
       const meta = await this.readFolderMeta(dir, folder);
@@ -570,7 +704,7 @@ export class AnalyticsFileStore {
         }
         const index = await this.readIndex(dir);
         await fs.promises.mkdir(path.dirname(toAbs), { recursive: true });
-        this.markOwnWrite(connectionId);
+        this.markOwnWrite(connectionId, [fromAbs, toAbs], true);
         await fs.promises.rename(fromAbs, toAbs);
         const pages: LibraryIndex['pages'] = {};
         Object.entries(index.pages).forEach(([rel, entry]) => {
@@ -607,7 +741,7 @@ export class AnalyticsFileStore {
       const stat = await fs.promises.lstat(abs).catch(() => null);
       if (!stat) return;
       if (stat.isSymbolicLink()) throw new Error('Folder is a link');
-      this.markOwnWrite(connectionId);
+      this.markOwnWrite(connectionId, [abs], true);
       await fs.promises.rm(abs, { recursive: true, force: true });
     });
   }
@@ -666,20 +800,21 @@ export class AnalyticsFileStore {
               .readFile(abs, 'utf8')
               .catch(() => null);
             const holder = index.pages[rel];
-            if (existing === content) {
+            // Another moved row owns this file (two routes that make the same
+            // file name, such as /a:b and /a?b): this row gets a file of its
+            // own below, even when the content is the same.
+            const ownedByMovedRow = !!holder && migrated.has(holder.id);
+            if (existing === content && !ownedByMovedRow) {
               // The same page is already there (an interrupted run, or a
-              // restored backup): adopt it under the row's id, unless
-              // another moved row owns it.
-              if (!holder || !migrated.has(holder.id)) {
-                if (holder) idsInLibrary.delete(holder.id);
-                index.pages[rel] = {
-                  id: row.id,
-                  title: row.title,
-                  createdAt: row.createdAt ?? at,
-                  updatedAt: row.updatedAt ?? at,
-                };
-                idsInLibrary.add(row.id);
-              }
+              // restored backup): adopt it under the row's id.
+              if (holder) idsInLibrary.delete(holder.id);
+              index.pages[rel] = {
+                id: row.id,
+                title: row.title,
+                createdAt: row.createdAt ?? at,
+                updatedAt: row.updatedAt ?? at,
+              };
+              idsInLibrary.add(row.id);
               migrated.add(row.id);
               result.migrated += 1;
               report.push({
@@ -704,7 +839,7 @@ export class AnalyticsFileStore {
             status = 'renamed';
             result.conflicts += 1;
           }
-          this.markOwnWrite(connectionId);
+          this.markOwnWrite(connectionId, [abs]);
           // eslint-disable-next-line no-await-in-loop
           await writeAtomic(abs, content);
           // eslint-disable-next-line no-await-in-loop

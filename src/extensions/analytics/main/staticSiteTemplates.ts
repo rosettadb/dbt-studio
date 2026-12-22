@@ -103,10 +103,37 @@ export function toSlug(title: string): string {
   );
 }
 
-/** The page file of a route: `/` → `index`, `/a/b-c` → `a--b-c`. */
+/** Longest page file name, before `.html` (well under every file system's limit). */
+const MAX_SLUG_LENGTH = 80;
+
+/** A short, stable hash of a string (FNV-1a, 8 hex digits). */
+function shortHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    // eslint-disable-next-line no-bitwise
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  // eslint-disable-next-line no-bitwise
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * The page file of a route: `/` → `index`, `/a/b-c` → `a--b-c`. A long route
+ * is cut short and ends in a hash of the whole route, so the name stays
+ * within file-name limits and still differs from other routes.
+ */
 export function routeToSlug(routePath: string): string {
   const segments = routePath.split('/').filter(Boolean).map(toSlug);
-  return segments.length ? segments.join('--') : 'index';
+  const slug = segments.length ? segments.join('--') : 'index';
+  if (slug.length <= MAX_SLUG_LENGTH) return slug;
+  const head = slug.slice(0, MAX_SLUG_LENGTH - 9).replace(/-+$/, '');
+  return `${head}-${shortHash(routePath)}`;
+}
+
+/** A route as it goes after `#` in a link: each segment URL-encoded. */
+export function routeToHash(routePath: string): string {
+  return routePath.split('/').map(encodeURIComponent).join('/');
 }
 
 /** Readable date for when JavaScript is off; the page replaces it. */
@@ -160,7 +187,7 @@ function renderNav(nodes: StaticNavNode[], depth = 0): string {
     .map((node) => {
       if (node.kind === 'page') {
         const { page } = node;
-        return `<li><a class="nav-link" href="#${escapeHtml(page.routePath)}" data-route="${escapeHtml(page.routePath)}" title="${escapeHtml(page.title)}">${svg(ICON.page, 'icon nav-icon')}<span>${escapeHtml(page.title)}</span></a></li>`;
+        return `<li><a class="nav-link" href="#${escapeHtml(routeToHash(page.routePath))}" data-route="${escapeHtml(page.routePath)}" title="${escapeHtml(page.title)}">${svg(ICON.page, 'icon nav-icon')}<span>${escapeHtml(page.title)}</span></a></li>`;
       }
       const count = countPages(node.children);
       return `<li><details class="nav-section depth-${Math.min(depth, 1)}" data-section="${escapeHtml(node.path)}" open><summary title="${escapeHtml(node.title)}">${svg(ICON.chevron, 'icon chevron')}<span class="section-title">${escapeHtml(node.title)}</span><span class="count">${count}</span></summary>${renderNav(node.children, depth + 1)}</details></li>`;
@@ -216,7 +243,7 @@ export function generateSiteShell(
   <div class="app">
     <header class="topbar">
       <button type="button" class="icon-btn menu-btn" aria-label="Show pages" aria-controls="sidebar" aria-expanded="false">${svg(ICON.menu)}</button>
-      <a class="brand" href="#${escapeHtml(first?.routePath ?? '/')}" title="${escapeHtml(site.title)}">
+      <a class="brand" href="#${escapeHtml(routeToHash(first?.routePath ?? '/'))}" title="${escapeHtml(site.title)}">
         <span class="logo-badge">${logo}</span>
         <span class="site-title">${escapeHtml(site.title)}</span>
       </a>
@@ -648,7 +675,7 @@ html, body { margin: 0; background: var(--surface); color: var(--text); font-fam
 function pagerLink(page: StaticPageMeta, dir: 'prev' | 'next'): string {
   const icon = svg(dir === 'prev' ? ICON.prev : ICON.next, '');
   const label = `<span class="text"><span class="dir">${dir === 'prev' ? 'Previous' : 'Next'}</span><span class="name">${escapeHtml(page.title)}</span></span>`;
-  return `<a class="${dir}" href="../index.html#${escapeHtml(page.routePath)}" target="_top">${dir === 'prev' ? icon + label : label + icon}</a>`;
+  return `<a class="${dir}" href="../index.html#${escapeHtml(routeToHash(page.routePath))}" target="_top">${dir === 'prev' ? icon + label : label + icon}</a>`;
 }
 
 /** Generate an individual analytics page HTML file */

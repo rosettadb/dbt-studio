@@ -118,35 +118,37 @@ export function buildAnalyticsTree(
 
       // Fix no-loop-func: use a block-scoped const for the closure
       const thisPath = currentPath;
-      let existingNode = currentLevel.find(
-        (node) => node.routePath === thisPath,
-      );
 
-      if (!existingNode) {
-        const folderMeta = isLeaf ? undefined : folderByRoute.get(thisPath);
-        existingNode = {
-          label:
-            isLeaf && title
-              ? title
-              : (folderMeta?.title ?? formatLabel(segment)),
-          routePath: currentPath,
-          pageId: isLeaf ? page.id : null,
-          sidebarPosition: isLeaf ? sidebarPosition : folderMeta?.position,
-          sidebarBadge: isLeaf ? sidebarBadge : undefined,
+      if (isLeaf) {
+        // A page always has a node of its own, even next to a folder with
+        // the same name (`sales.md` and `sales/`), so the folder keeps its
+        // folder actions.
+        currentLevel.push({
+          label: title ?? formatLabel(segment),
+          routePath: thisPath,
+          pageId: page.id,
+          sidebarPosition,
+          sidebarBadge,
           children: [],
-        };
-        currentLevel.push(existingNode);
-      } else if (isLeaf) {
-        // If the node already exists (e.g. created as a folder) but now we found a page for it
-        existingNode.pageId = page.id;
-        if (title) existingNode.label = title;
-        if (sidebarPosition !== undefined)
-          existingNode.sidebarPosition = sidebarPosition;
-        if (sidebarBadge !== undefined)
-          existingNode.sidebarBadge = sidebarBadge;
+        });
+        return;
       }
 
-      currentLevel = existingNode.children;
+      let folderNode = currentLevel.find(
+        (node) => node.routePath === thisPath && node.pageId === null,
+      );
+      if (!folderNode) {
+        const folderMeta = folderByRoute.get(thisPath);
+        folderNode = {
+          label: folderMeta?.title ?? formatLabel(segment),
+          routePath: thisPath,
+          pageId: null,
+          sidebarPosition: folderMeta?.position,
+          children: [],
+        };
+        currentLevel.push(folderNode);
+      }
+      currentLevel = folderNode.children;
     });
   });
 

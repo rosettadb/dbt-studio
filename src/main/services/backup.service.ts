@@ -207,6 +207,12 @@ export default class BackupService {
       );
     }
 
+    // The Analytics page files are read before anything is written: if one
+    // can't be read, the export fails instead of leaving pages out.
+    const analyticsFiles = categories.includes('analytics')
+      ? await collectAnalyticsFiles(ANALYTICS_DIR)
+      : [];
+
     const archive = password
       ? archiver(
           'zip-encrypted' as archiver.Format,
@@ -331,17 +337,16 @@ export default class BackupService {
 
     // ── Analytics Pages ──────────────────────────────────────────────────────
     if (categories.includes('analytics')) {
+      // Pages are Markdown files since Plan 101a (read above).
+      for (const { relPath, data } of analyticsFiles) {
+        archive.append(data, { name: `${ANALYTICS_PREFIX}${relPath}` });
+      }
       try {
         // Pages not moved to files yet are only in the database.
         const analytics = await MainDatabaseService.getAllAnalyticsPages();
         archive.append(JSON.stringify(analytics, null, 2), {
           name: 'analyticsPages.json',
         });
-        // Pages are Markdown files since Plan 101a.
-        const analyticsFiles = await collectAnalyticsFiles(ANALYTICS_DIR);
-        for (const { relPath, data } of analyticsFiles) {
-          archive.append(data, { name: `${ANALYTICS_PREFIX}${relPath}` });
-        }
       } catch (err) {
         // eslint-disable-next-line no-console
         console.warn(
@@ -621,7 +626,9 @@ export default class BackupService {
       restored.skipped.forEach((name) =>
         result.warnings.push(`Skipped unsafe analytics file: ${name}`),
       );
-      const analyticsFileCount = restored.pagesWritten + restored.pagesRenamed;
+      // Pages that came back, counted once whether they came as a file, a
+      // database row, or both (a moved page has the same id in each).
+      const importedPageIds = new Set(restored.restoredPageIds);
 
       const analyticsData = readCategoryJson(
         'analytics',
@@ -645,6 +652,7 @@ export default class BackupService {
                 updatedAt: p.updatedAt,
               });
               importedCount += 1;
+              importedPageIds.add(p.id);
             } catch (err) {
               result.warnings.push(
                 `Skipped analytics page "${p.title ?? p.id}": ${err instanceof Error ? err.message : err}`,
@@ -655,11 +663,8 @@ export default class BackupService {
 
         if (importedCount > 0) result.imported.analytics = importedCount;
       }
-      if (analyticsFileCount > 0) {
-        result.imported.analytics = Math.max(
-          result.imported.analytics ?? 0,
-          analyticsFileCount,
-        );
+      if (importedPageIds.size > 0) {
+        result.imported.analytics = importedPageIds.size;
       }
       reportProgress();
     }

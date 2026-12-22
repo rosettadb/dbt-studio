@@ -3,6 +3,11 @@
  * per folder, user pages only, in the same order as the app.
  */
 import { planStaticSite } from '../../../src/extensions/analytics/main/staticSitePlan';
+import {
+  generateSiteShell,
+  routeToHash,
+  routeToSlug,
+} from '../../../src/extensions/analytics/main/staticSiteTemplates';
 import { buildAnalyticsTree } from '../../../src/extensions/analytics/renderer/utils/analyticsTree';
 import { compareLibraryItems } from '../../../src/extensions/analytics/shared/analyticsLibrary';
 
@@ -89,5 +94,52 @@ describe('planStaticSite', () => {
     expect(
       compareLibraryItems({ title: 'Zed', isFolder: true }, { title: 'Alpha' }),
     ).toBeLessThan(0);
+  });
+
+  it('keeps folders below the second level as sections of their own', () => {
+    const plan = planStaticSite(
+      [p('1', 'Report', '/a/b/c/report')],
+      [{ path: 'a/b/c', title: 'Level C' }],
+    );
+    expect(plan.pages[0].breadcrumbs).toEqual(['A', 'B', 'Level C']);
+    const c = (plan.nav[0] as any).children[0].children[0];
+    expect(c).toMatchObject({
+      kind: 'section',
+      path: 'a/b/c',
+      title: 'Level C',
+    });
+  });
+
+  it('never gives two pages the same file', () => {
+    const plan = planStaticSite(
+      [p('1', 'A', '/foo'), p('2', 'B', '/foo!'), p('3', 'C', '/foo-2')],
+      [],
+    );
+    const slugs = plan.pages.map((m) => m.slug);
+    expect(new Set(slugs).size).toBe(3);
+    // The page whose own name is foo-2 keeps it.
+    expect(plan.pages.find((m) => m.title === 'C')?.slug).toBe('foo-2');
+  });
+
+  it('keeps page file names short for any route length', () => {
+    const long = 'x'.repeat(90);
+    const a = routeToSlug(`/${long}/${long}/${long}`);
+    const b = routeToSlug(`/${long}/${long}/${long}y`);
+    expect(a.length).toBeLessThanOrEqual(80);
+    expect(a).not.toBe(b);
+    expect(routeToSlug('/sales/q4-review')).toBe('sales--q4-review');
+  });
+
+  it('encodes routes in links so they read back the same', () => {
+    expect(routeToHash('/growth%')).toBe('/growth%25');
+    expect(decodeURIComponent(routeToHash('/sales%20north'))).toBe(
+      '/sales%20north',
+    );
+    const plan = planStaticSite([p('1', 'Growth', '/growth%')], []);
+    const html = generateSiteShell(plan.nav, plan.pages, {
+      title: 'Site',
+      builtAt: '2026-12-22T10:00:00.000Z',
+    } as any);
+    expect(html).toContain('href="#/growth%25"');
   });
 });

@@ -151,25 +151,38 @@ class LineIndex {
 
 // ─── Components ──────────────────────────────────────────────────────────────
 
-/** Every component with the component it sits in (inline ones too). */
+/**
+ * Every component with the component it sits in (inline ones too), and the
+ * names the `{#each … as name}` blocks around it define.
+ */
 function walkComponents(
   nodes: PageNode[],
   parent: ComponentNode | null,
-  visit: (node: ComponentNode, parent: ComponentNode | null) => void,
+  visit: (
+    node: ComponentNode,
+    parent: ComponentNode | null,
+    scope: ReadonlySet<string>,
+  ) => void,
+  scope: ReadonlySet<string> = new Set(),
 ): void {
   nodes.forEach((node) => {
     if (node.type === 'component') {
-      visit(node, parent);
-      walkComponents(node.children, node, visit);
+      visit(node, parent, scope);
+      walkComponents(node.children, node, visit, scope);
     } else if (node.type === 'each') {
-      walkComponents(node.children, parent, visit);
+      const inner = new Set(scope);
+      inner.add(node.item);
+      if (node.index) inner.add(node.index);
+      walkComponents(node.children, parent, visit, inner);
     } else if (node.type === 'if') {
-      node.branches.forEach((b) => walkComponents(b.children, parent, visit));
+      node.branches.forEach((b) =>
+        walkComponents(b.children, parent, visit, scope),
+      );
     } else if (node.type === 'markdown') {
       node.slots.forEach((slot) => {
         if (slot.kind === 'component') {
-          visit(slot.node, parent);
-          walkComponents(slot.node.children, slot.node, visit);
+          visit(slot.node, parent, scope);
+          walkComponents(slot.node.children, slot.node, visit, scope);
         }
       });
     }
@@ -186,7 +199,7 @@ function checkComponents(
   out: PageDiagnostic[],
 ): void {
   const componentNames = allComponentNames(true);
-  walkComponents(nodes, null, (node, parent) => {
+  walkComponents(nodes, null, (node, parent, scope) => {
     const tagRange = index.find(
       node.line,
       new RegExp(`<(${escapeRe(node.tag)})\\b`),
@@ -272,7 +285,12 @@ function checkComponents(
           prop.value.kind === 'expr'
             ? prop.value.source.trim()
             : prop.value.value;
-        if (IDENT_RE.test(source) && !queryNames.has(source)) {
+        // A SQL block, or a name an enclosing {#each} defines.
+        if (
+          IDENT_RE.test(source) &&
+          !queryNames.has(source) &&
+          !scope.has(source)
+        ) {
           out.push({
             severity: 'error',
             code: 'missing-query',
@@ -354,6 +372,11 @@ function checkComponents(
 interface SqlScan {
   /** The SQL with strings blanked to \0 and comments to spaces. */
   masked: string;
+  /**
+   * The SQL with comments, strings and quoted identifiers blanked: where
+   * `{{name}}` references count, as for the runtime.
+   */
+  executable: string;
   semicolons: number[];
   unclosed?: { at: number; what: string };
   unbalanced: Array<{ at: number; message: string }>;
@@ -367,6 +390,7 @@ const OPENERS: Record<string, { close: string; what: string }> = {
 
 function scanSql(sql: string): SqlScan {
   const chars = sql.split('');
+  const code = sql.split('');
   const semicolons: number[] = [];
   const parens: number[] = [];
   const unbalanced: SqlScan['unbalanced'] = [];
@@ -378,6 +402,7 @@ function scanSql(sql: string): SqlScan {
     if (c === '-' && next === '-') {
       while (i < sql.length && sql[i] !== '\n') {
         chars[i] = ' ';
+        code[i] = ' ';
         i += 1;
       }
       continue;
@@ -386,7 +411,12 @@ function scanSql(sql: string): SqlScan {
       const start = i;
       const end = sql.indexOf('*/', i + 2);
       const stop = end === -1 ? sql.length : end + 2;
-      for (let k = i; k < stop; k += 1) if (sql[k] !== '\n') chars[k] = ' ';
+      for (let k = i; k < stop; k += 1) {
+        if (sql[k] !== '\n') {
+          chars[k] = ' ';
+          code[k] = ' ';
+        }
+      }
       if (end === -1) unclosed = unclosed ?? { at: start, what: 'comment' };
       i = stop;
       continue;
@@ -419,7 +449,10 @@ function scanSql(sql: string): SqlScan {
       }
       const stop = closed ? i + 1 : sql.length;
       for (let k = start; k < stop; k += 1) {
-        if (sql[k] !== '\n') chars[k] = c === "'" ? '\0' : chars[k];
+        if (sql[k] !== '\n') {
+          chars[k] = c === "'" ? '\0' : chars[k];
+          code[k] = ' ';
+        }
       }
       if (!closed) unclosed = unclosed ?? { at: start, what: opener.what };
       i = stop;
@@ -435,7 +468,13 @@ function scanSql(sql: string): SqlScan {
   parens.forEach((at) =>
     unbalanced.push({ at, message: 'This ( is never closed' }),
   );
-  return { masked: chars.join(''), semicolons, unclosed, unbalanced };
+  return {
+    masked: chars.join(''),
+    executable: code.join(''),
+    semicolons,
+    unclosed,
+    unbalanced,
+  };
 }
 
 const SYSTEM_SCHEMAS = new Set([
@@ -447,6 +486,37 @@ const SYSTEM_SCHEMAS = new Set([
   'performance_schema',
 ]);
 const PSEUDO_TABLES = new Set(['dual']);
+
+/** Words that end a FROM list, so they are never read as an alias. */
+const CLAUSE_WORDS = new Set([
+  'where',
+  'join',
+  'inner',
+  'left',
+  'right',
+  'full',
+  'cross',
+  'natural',
+  'outer',
+  'on',
+  'using',
+  'group',
+  'order',
+  'having',
+  'limit',
+  'offset',
+  'union',
+  'intersect',
+  'except',
+  'window',
+  'qualify',
+  'fetch',
+  'for',
+  'lateral',
+  'pivot',
+  'unpivot',
+  'tablesample',
+]);
 
 interface TableRef {
   at: number;
@@ -485,6 +555,19 @@ function tableRefs(masked: string): { refs: TableRef[]; ctes: Set<string> } {
   }
 
   const refs: TableRef[] = [];
+  const toParts = (name: string) =>
+    (name.match(new RegExp(SEGMENT, 'g')) ?? []).map((p) =>
+      p
+        .replace(/^"|"$/g, '')
+        .replace(/""/g, '"')
+        .replace(/^[`[]|[`\]]$/g, ''),
+    );
+  const nameRe = new RegExp(
+    String.raw`^\s*(${SEGMENT}(?:\s*\.\s*${SEGMENT}){0,2})`,
+  );
+  // After a table: an optional alias, then a comma for another table
+  // (`FROM a x, b AS y`). Clause keywords end the list.
+  const aliasRe = /^\s*(?:as\s+)?([A-Za-z_][\w$]*)/i;
   const re = new RegExp(
     String.raw`\b(?:from|join)\s+(?:lateral\s+|only\s+)?(${SEGMENT}(?:\s*\.\s*${SEGMENT}){0,2})`,
     'gi',
@@ -492,18 +575,30 @@ function tableRefs(masked: string): { refs: TableRef[]; ctes: Set<string> } {
   m = re.exec(masked);
   while (m) {
     const keywordAt = m.index;
-    const name = m[1];
-    const start = m.index + m[0].length - name.length;
-    const after = masked.slice(start + name.length).trimStart();
-    const isFunction = after.startsWith('(');
-    if (contextAt[keywordAt] !== false && !isFunction) {
-      const parts = (name.match(new RegExp(SEGMENT, 'g')) ?? []).map((p) =>
-        p
-          .replace(/^"|"$/g, '')
-          .replace(/""/g, '"')
-          .replace(/^[`[]|[`\]]$/g, ''),
-      );
-      refs.push({ at: start, length: name.length, parts });
+    if (contextAt[keywordAt] !== false) {
+      let name = m[1];
+      let start = m.index + m[0].length - name.length;
+      const isFromList = /^from/i.test(m[0]);
+      // The first table, then (after FROM) each comma-separated one.
+      for (;;) {
+        let pos = start + name.length;
+        if (masked.slice(pos).trimStart().startsWith('(')) break; // a function
+        refs.push({ at: start, length: name.length, parts: toParts(name) });
+        if (!isFromList) break;
+        const alias = aliasRe.exec(masked.slice(pos));
+        if (alias && !CLAUSE_WORDS.has(alias[1].toLowerCase())) {
+          pos += alias[0].length;
+        }
+        const rest = masked.slice(pos);
+        const comma = /^\s*,/.exec(rest);
+        if (!comma) break;
+        pos += comma[0].length;
+        const nextName = nameRe.exec(masked.slice(pos));
+        // A subquery, or LATERAL and the like before a function call.
+        if (!nextName || CLAUSE_WORDS.has(nextName[1].toLowerCase())) break;
+        start = pos + nextName[0].length - nextName[1].length;
+        [, name] = nextName;
+      }
     }
     m = re.exec(masked);
   }
@@ -620,9 +715,9 @@ function checkSql(
       }),
     );
 
-    // {{name}} references to other blocks
+    // {{name}} references to other blocks (not in comments or quotes)
     const refRe = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g;
-    let ref = refRe.exec(body);
+    let ref = refRe.exec(scan.executable);
     while (ref) {
       const target = ref[1];
       if (target === node.name) {
@@ -642,7 +737,7 @@ function checkSql(
           ...at(ref.index, ref[0].length),
         });
       }
-      ref = refRe.exec(body);
+      ref = refRe.exec(scan.executable);
     }
 
     // Tables of the connected schema

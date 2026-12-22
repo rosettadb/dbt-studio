@@ -221,4 +221,78 @@ describe('AnalyticsFileStore migration', () => {
     await store.migrate(C, [row('r1', '/a:b/.c', 'x')]);
     expect((await store.get(C, 'r1')).routePath).toBe('/a-b/c');
   });
+
+  it('keeps two rows whose routes make the same file name, even with the same content', async () => {
+    // /a:b and /a?b both become a-b.md.
+    await store.migrate(C, [
+      row('r1', '/a:b', 'same'),
+      row('r2', '/a?b', 'same'),
+    ]);
+    expect((await store.get(C, 'r1')).routePath).toBe('/a-b');
+    expect((await store.get(C, 'r2')).routePath).toBe('/a-b-2');
+    expect(await store.list(C)).toHaveLength(2);
+  });
+});
+
+describe('AnalyticsFileStore read errors', () => {
+  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+
+  it('fails instead of dropping the pages of a folder it cannot read', async () => {
+    // Permissions don't stop root, so this only checks as another user.
+    if (asRoot) return;
+    const created = await store.create(C, page('Q1', '/sales/q1'));
+    fs.chmodSync(lib('sales'), 0o000);
+    try {
+      await expect(store.list(C)).rejects.toThrow(/Could not read/);
+    } finally {
+      fs.chmodSync(lib('sales'), 0o755);
+    }
+    // The page keeps its id once the folder can be read again.
+    expect((await store.get(C, created.id)).routePath).toBe('/sales/q1');
+  });
+
+  it('reads a large library in full', async () => {
+    fs.mkdirSync(lib(), { recursive: true });
+    for (let i = 0; i < 600; i += 1) {
+      fs.writeFileSync(lib(`p${i}.md`), `# ${i}`);
+    }
+    expect(await store.list(C)).toHaveLength(600);
+  });
+});
+
+describe('AnalyticsFileStore own changes (for the watcher)', () => {
+  it('tells its own writes from a later change made outside Studio', async () => {
+    const created = await store.create(C, page('Q1', '/sales/q1'));
+    const file = lib('sales', 'q1.md');
+    expect(await store.isOwnChange(C, file)).toBe(true);
+    // The folder that holds the file counts as Studio's change too.
+    expect(await store.isOwnChange(C, lib('sales'))).toBe(true);
+
+    // Edited by another app right after: not Studio's, however soon.
+    fs.writeFileSync(file, '# edited elsewhere');
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(file, later, later);
+    expect(await store.isOwnChange(C, file)).toBe(false);
+
+    // A file Studio never wrote, and a page deleted outside Studio.
+    fs.writeFileSync(lib('other.md'), '# new');
+    expect(await store.isOwnChange(C, lib('other.md'))).toBe(false);
+    await store.update(C, created.id, { markdownContent: '# again' });
+    expect(await store.isOwnChange(C, file)).toBe(true);
+    fs.rmSync(file);
+    expect(await store.isOwnChange(C, file)).toBe(false);
+  });
+
+  it('counts what was inside a folder it moved or deleted as its own', async () => {
+    await store.create(C, page('Q1', '/sales/q1'));
+    await store.renameFolder(C, 'sales', 'revenue');
+    expect(await store.isOwnChange(C, lib('sales', 'q1.md'))).toBe(true);
+    expect(await store.isOwnChange(C, lib('revenue', 'q1.md'))).toBe(true);
+  });
+
+  it('asks the watcher to wait only right after its own writes', async () => {
+    expect(store.ownWriteSettleLeft(C)).toBe(0);
+    await store.create(C, page('Q1', '/q1'));
+    expect(store.ownWriteSettleLeft(C)).toBeGreaterThan(0);
+  });
 });

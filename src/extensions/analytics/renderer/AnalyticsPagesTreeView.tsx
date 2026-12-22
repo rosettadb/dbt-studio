@@ -77,6 +77,7 @@ import {
   slugifySegment,
   uniqueRoute,
 } from '../shared/analyticsLibrary';
+import { escapeYaml, withFrontmatterTitle } from './utils/pageFrontmatter';
 
 const PAGES_ROOT = 'pages-root';
 
@@ -106,24 +107,7 @@ type DialogState =
   | { kind: 'delete-folder'; path: string; title: string }
   | null;
 
-const escapeYaml = (text: string) =>
-  text.replace(/"/g, '\\"').replace(/\n/g, ' ');
-
-/** The page's Markdown with its frontmatter title set to `title`. */
-export function withFrontmatterTitle(markdown: string, title: string): string {
-  const line = `title: "${escapeYaml(title)}"`;
-  if (markdown.startsWith('---')) {
-    const end = markdown.indexOf('\n---', 3);
-    if (end > 0) {
-      const frontmatter = markdown.substring(0, end);
-      const rest = markdown.substring(end);
-      return /\ntitle:/.test(frontmatter)
-        ? frontmatter.replace(/\ntitle:[^\n]*/, `\n${line}`) + rest
-        : `${frontmatter}\n${line}${rest}`;
-    }
-  }
-  return `---\n${line}\n---\n\n${markdown}`;
-}
+export { withFrontmatterTitle };
 
 const parentOf = (folderPath: string) =>
   folderPath.split('/').slice(0, -1).join('/');
@@ -759,8 +743,13 @@ export const AnalyticsPagesTreeView: React.FC<AnalyticsPagesTreeViewProps> = ({
                   onContextMenu={(event, pageId, title) =>
                     openMenu(event, { kind: 'page', pageId, title })
                   }
-                  onFolderContextMenu={(event, path, title) =>
-                    openMenu(event, { kind: 'folder', path, title })
+                  // Folders are managed only when pages are files: a
+                  // database page's route groups rows but makes no folder.
+                  onFolderContextMenu={
+                    foldersSupported
+                      ? (event, path, title) =>
+                          openMenu(event, { kind: 'folder', path, title })
+                      : undefined
                   }
                   onSelectFolder={setSelectedFolder}
                   onNewPageInFolder={(folder) =>

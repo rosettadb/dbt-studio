@@ -106,19 +106,6 @@ const NOT_RUN_YET: AnalyticsPageResultsSummary = {
  * opened on), else the ones of the running chat. A page that is open in the
  * window of the chat is worked on in its editor; any other page in the store.
  */
-/** A route path for a new page that no page of the connection has yet. */
-function uniqueRoutePath(title: string, taken: ReadonlySet<string>): string {
-  const slug =
-    title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)+/g, '') || 'untitled';
-  let route = `/${slug}`;
-  for (let suffix = 2; taken.has(route); suffix += 1) {
-    route = `/${slug}-${suffix}`;
-  }
-  return route;
-}
 
 /**
  * The tool that creates an Analytics page, for the Studio agent: the screen
@@ -159,9 +146,12 @@ export function createStudioAnalyticsPageCreateTool(
         const taken = new Set(pages.map((existing) => existing.routePath));
         const page = await AnalyticsPagesService.create(connectionId, {
           title: trimmed,
-          routePath: folderPath
-            ? uniqueRoute(joinRoute(folderPath, slugifySegment(trimmed)), taken)
-            : uniqueRoutePath(trimmed, taken),
+          // The same bounded name with or without a folder: a long title
+          // makes a file name storage accepts.
+          routePath: uniqueRoute(
+            joinRoute(folderPath, slugifySegment(trimmed)),
+            taken,
+          ),
           markdownContent: `---\ntitle: "${trimmed.replace(/"/g, '\\"').replace(/\n/g, ' ')}"\n---\n`,
         });
         notifyAnalyticsPagesChanged(connectionId, page.id);
