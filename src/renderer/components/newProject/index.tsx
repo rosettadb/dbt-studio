@@ -29,6 +29,7 @@ import {
   FolderOpen,
 } from '@mui/icons-material';
 import DatabaseIcon from '@mui/icons-material/Storage';
+import HubIcon from '@mui/icons-material/Hub';
 
 import { styled } from '@mui/material/styles';
 import { path } from '../../lib/path';
@@ -57,36 +58,25 @@ const ConnectionIconContainer = styled(Box)`
   margin-right: 8px;
 `;
 
-const TypeCard = styled('label', {
-  shouldForwardProp: (prop) => prop !== 'selected',
-})<{ selected: boolean }>(({ theme, selected }) => ({
-  position: 'relative',
+const TypeCard = styled('button')(({ theme }) => ({
   flex: 1,
   display: 'flex',
   flexDirection: 'column',
   gap: theme.spacing(1),
   padding: theme.spacing(2),
   borderRadius: 8,
-  border: `1px solid ${selected ? theme.palette.primary.main : theme.palette.divider}`,
-  backgroundColor: selected
-    ? theme.palette.action.selected
-    : theme.palette.background.paper,
+  border: `1px solid ${theme.palette.divider}`,
+  backgroundColor: theme.palette.background.paper,
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
   cursor: 'pointer',
   '&:hover': { borderColor: theme.palette.primary.main },
-  '&:has(input:focus-visible)': {
+  '&:focus-visible': {
     outline: `2px solid ${theme.palette.primary.main}`,
     outlineOffset: 2,
   },
 }));
-
-const TypeRadio = styled('input')({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  margin: 0,
-  opacity: 0,
-  pointerEvents: 'none',
-});
 
 type Connection = {
   id: string;
@@ -107,6 +97,8 @@ type DatalakeInstance = {
 };
 
 const STEPS = ['Type', 'Details', 'Include'];
+
+const HUB_URL = 'https://cloud.rosettadb.io/products';
 
 type NewProjectProps = {
   defaultProjectPath: string;
@@ -140,7 +132,8 @@ type NewProjectProps = {
 /**
  * New Project wizard (plan 95): pick the project type, fill in the details,
  * then choose which template items to create. Types, their connection
- * filter and their items come from the project-type registry.
+ * filter and their items come from the project-type registry. The Hub card
+ * only opens the Rosetta Hub in the browser.
  */
 export const NewProject: React.FC<NewProjectProps> = ({
   defaultProjectPath,
@@ -174,11 +167,13 @@ export const NewProject: React.FC<NewProjectProps> = ({
   );
 
   const selectType = (type: ProjectType) => {
-    if (type === projectType) return;
-    setProjectType(type);
-    setInclude(defaultTemplateItems(type));
-    setSelectedConnection('');
-    setConnectionType('standard');
+    if (type !== projectType) {
+      setProjectType(type);
+      setInclude(defaultTemplateItems(type));
+      setSelectedConnection('');
+      setConnectionType('standard');
+    }
+    setActiveStep(1);
   };
 
   const toggleItem = (id: string, checked: boolean) => {
@@ -195,12 +190,10 @@ export const NewProject: React.FC<NewProjectProps> = ({
   };
 
   const handleNext = () => {
-    if (activeStep === 1) {
-      const validation = validateName(newProject.name);
-      if (!validation.isValid) {
-        setNameError(validation.message);
-        return;
-      }
+    const validation = validateName(newProject.name);
+    if (!validation.isValid) {
+      setNameError(validation.message);
+      return;
     }
     setNameError(undefined);
     setActiveStep((step) => step + 1);
@@ -208,49 +201,60 @@ export const NewProject: React.FC<NewProjectProps> = ({
 
   const isLastStep = activeStep === STEPS.length - 1;
 
+  const typeCards = [
+    ...listProjectTypes().map(({ id, title, description }) => {
+      const { Icon } = getProjectTypeUi(id);
+      return {
+        id,
+        title,
+        description,
+        icon: <Icon size={22} />,
+        onClick: () => selectType(id),
+      };
+    }),
+    {
+      id: 'hub',
+      title: 'From the Hub',
+      description:
+        'Browse datasets, pipelines and dbt projects on the Rosetta Hub in your browser.',
+      icon: <HubIcon color="primary" sx={{ fontSize: 22 }} />,
+      onClick: () => {
+        window.open(HUB_URL, '_blank');
+      },
+    },
+  ];
+
   const renderTypeStep = () => (
     <Box
       sx={{ display: 'flex', gap: 2 }}
-      role="radiogroup"
+      role="group"
       aria-label="Project type"
       data-testid="project-type-step"
     >
-      {listProjectTypes().map((type) => {
-        const { Icon } = getProjectTypeUi(type.id);
-        return (
-          <TypeCard
-            key={type.id}
-            selected={type.id === projectType}
-            data-testid={`project-type-${type.id}`}
+      {typeCards.map(({ id, title, description, icon, onClick }) => (
+        <TypeCard
+          key={id}
+          type="button"
+          onClick={onClick}
+          data-testid={`project-type-${id}`}
+        >
+          <Box
+            component="span"
+            sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
           >
-            <TypeRadio
-              type="radio"
-              name="project-type"
-              value={type.id}
-              checked={type.id === projectType}
-              onChange={() => selectType(type.id)}
-            />
-            <Box
-              component="span"
-              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
-            >
-              <Icon size={22} />
-              <Typography
-                component="span"
-                sx={{ fontSize: 14, fontWeight: 600 }}
-              >
-                {type.title}
-              </Typography>
-            </Box>
-            <Typography
-              component="span"
-              sx={{ fontSize: 12.5, color: 'text.secondary' }}
-            >
-              {type.description}
+            {icon}
+            <Typography component="span" sx={{ fontSize: 14, fontWeight: 600 }}>
+              {title}
             </Typography>
-          </TypeCard>
-        );
-      })}
+          </Box>
+          <Typography
+            component="span"
+            sx={{ fontSize: 12.5, color: 'text.secondary' }}
+          >
+            {description}
+          </Typography>
+        </TypeCard>
+      ))}
     </Box>
   );
 
@@ -526,7 +530,7 @@ export const NewProject: React.FC<NewProjectProps> = ({
           }}
         >
           <Typography variant="h5" component="h5" color="primary">
-            New {definition.title}
+            {activeStep === 0 ? 'New Project' : `New ${definition.title}`}
           </Typography>
           <Box sx={{ display: 'flex', gap: 1 }}>
             <Button
@@ -547,7 +551,7 @@ export const NewProject: React.FC<NewProjectProps> = ({
                 Back
               </Button>
             )}
-            {isLastStep ? (
+            {isLastStep && (
               <Button
                 variant="contained"
                 color="primary"
@@ -558,7 +562,8 @@ export const NewProject: React.FC<NewProjectProps> = ({
               >
                 Create
               </Button>
-            ) : (
+            )}
+            {activeStep === 1 && (
               <Button
                 variant="contained"
                 color="primary"
@@ -581,7 +586,8 @@ export const NewProject: React.FC<NewProjectProps> = ({
           ))}
         </Stepper>
       </Box>
-      <AddProjectForm>
+      {/* The three cards need more room than the form */}
+      <AddProjectForm sx={activeStep === 0 ? { maxWidth: 800 } : undefined}>
         {activeStep === 0 && renderTypeStep()}
         {activeStep === 1 && renderDetailsStep()}
         {activeStep === 2 && renderIncludeStep()}
