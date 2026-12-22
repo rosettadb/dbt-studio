@@ -1133,7 +1133,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           scope={scope}
           onConfirmTerminal={confirmTerminal}
           onClearError={clearError}
-          onOpenFile={handleOpenFile}
           projectMemoryPrompt={
             scope === 'project' &&
             projectMemoryEnabled &&

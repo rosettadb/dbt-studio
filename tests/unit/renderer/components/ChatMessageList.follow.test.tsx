@@ -6,6 +6,7 @@ import { ChatMessageList } from '../../../../src/renderer/components/chat/ChatMe
 // once they scroll up to read: with the wheel, the keys, the scrollbar or a
 // finger on a touch screen.
 
+const mockMessageDrawn = jest.fn();
 jest.mock('react-markdown', () => ({ __esModule: true, default: () => null }));
 jest.mock('remark-gfm', () => () => undefined);
 jest.mock('rehype-raw', () => () => undefined);
@@ -37,7 +38,10 @@ jest.mock('../../../../src/renderer/services/agentEvents.service', () => ({
   subscribeToContextCompacted: () => () => undefined,
 }));
 jest.mock('../../../../src/renderer/components/chat/MessageRenderer', () => ({
-  MessageRenderer: ({ content }: { content: string }) => <p>{content}</p>,
+  MessageRenderer: ({ content }: { content: string }) => {
+    mockMessageDrawn();
+    return <p>{content}</p>;
+  },
 }));
 
 const scrollTo = (element: HTMLElement, top: number) => {
@@ -64,6 +68,20 @@ beforeAll(() => {
     unobserve: jest.fn(),
     disconnect: jest.fn(),
   }));
+});
+
+describe('drawing the chat', () => {
+  // Opening a side panel draws the chat window several times.
+  it('leaves the messages alone when only the chat around them changes', () => {
+    const { rerender } = render(<ChatMessageList sessionId={5} />);
+    mockMessageDrawn.mockClear();
+
+    rerender(<ChatMessageList sessionId={5} />);
+    expect(mockMessageDrawn).not.toHaveBeenCalled();
+
+    rerender(<ChatMessageList sessionId={6} />);
+    expect(mockMessageDrawn).toHaveBeenCalled();
+  });
 });
 
 describe('following the chat', () => {
