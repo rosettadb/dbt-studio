@@ -285,11 +285,11 @@ function checkComponents(
           prop.value.kind === 'expr'
             ? prop.value.source.trim()
             : prop.value.value;
-        // A SQL block, or a name an enclosing {#each} defines.
+        // A SQL block, or a name an enclosing {#each} defines (expressions only).
         if (
           IDENT_RE.test(source) &&
           !queryNames.has(source) &&
-          !scope.has(source)
+          !(prop.value.kind === 'expr' && scope.has(source))
         ) {
           out.push({
             severity: 'error',
@@ -593,6 +593,8 @@ function tableRefs(masked: string): { refs: TableRef[]; ctes: Set<string> } {
         const comma = /^\s*,/.exec(rest);
         if (!comma) break;
         pos += comma[0].length;
+        const mod = /^\s*(?:lateral|only)\s+/i.exec(masked.slice(pos));
+        if (mod) pos += mod[0].length;
         const nextName = nameRe.exec(masked.slice(pos));
         // A subquery, or LATERAL and the like before a function call.
         if (!nextName || CLAUSE_WORDS.has(nextName[1].toLowerCase())) break;

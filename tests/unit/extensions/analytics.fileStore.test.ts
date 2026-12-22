@@ -235,7 +235,10 @@ describe('AnalyticsFileStore migration', () => {
 });
 
 describe('AnalyticsFileStore read errors', () => {
-  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  // Windows chmod only toggles the write bit, so a folder stays readable there.
+  const asRoot =
+    process.platform === 'win32' ||
+    (typeof process.getuid === 'function' && process.getuid() === 0);
 
   it('fails instead of dropping the pages of a folder it cannot read', async () => {
     // Permissions don't stop root, so this only checks as another user.
@@ -244,6 +247,9 @@ describe('AnalyticsFileStore read errors', () => {
     fs.chmodSync(lib('sales'), 0o000);
     try {
       await expect(store.list(C)).rejects.toThrow(/Could not read/);
+      // Creating an unrelated page still succeeds without rescanning everything.
+      const added = await store.create(C, page('Home', '/home'));
+      expect(added.routePath).toBe('/home');
     } finally {
       fs.chmodSync(lib('sales'), 0o755);
     }
@@ -288,6 +294,9 @@ describe('AnalyticsFileStore own changes (for the watcher)', () => {
     await store.renameFolder(C, 'sales', 'revenue');
     expect(await store.isOwnChange(C, lib('sales', 'q1.md'))).toBe(true);
     expect(await store.isOwnChange(C, lib('revenue', 'q1.md'))).toBe(true);
+    // A page deleted inside the moved folder outside Studio is not Studio's.
+    fs.rmSync(lib('revenue', 'q1.md'));
+    expect(await store.isOwnChange(C, lib('revenue', 'q1.md'))).toBe(false);
   });
 
   it('asks the watcher to wait only right after its own writes', async () => {

@@ -352,4 +352,16 @@ describe('analytics pages in a backup', () => {
     const result = restoreAnalyticsFiles(machineB, files);
     expect(result.restoredPageIds.sort()).toEqual(['r1', 'r2', addedId].sort());
   });
+
+  it('treats a directory at a conflict candidate as occupied, not as a page', () => {
+    fs.mkdirSync(path.join(machineB, C, 'a-2.md'), { recursive: true });
+    fs.writeFileSync(path.join(machineB, C, 'a.md'), '# local');
+    const result = restoreAnalyticsFiles(machineB, [
+      { relPath: `${C}/a.md`, data: Buffer.from('# backup') },
+    ]);
+    expect(result.pagesRenamed).toBe(1);
+    expect(fs.readFileSync(path.join(machineB, C, 'a-3.md'), 'utf8')).toBe(
+      '# backup',
+    );
+  });
 });

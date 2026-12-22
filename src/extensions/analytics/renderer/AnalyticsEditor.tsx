@@ -180,6 +180,11 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
   // The page's Markdown as last loaded from or saved to its file. A stored
   // version that differs from it was changed outside this editor.
   const lastSyncedRef = useRef<string | null>(null);
+  // Tracks local edits vs acknowledged saves so in-flight or failed writes
+  // still protect unsaved Markdown from being overwritten by external refreshes.
+  const editVersionRef = useRef(0);
+  const savedVersionRef = useRef(0);
+  const loadedPageIdRef = useRef<string | null>(null);
   // A change made outside Studio while this editor had unsaved edits: kept
   // here until the user picks one version, and autosave waits meanwhile.
   const [outsideChange, setOutsideChange] = useState<string | null>(null);
@@ -423,6 +428,9 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       const content = page.markdownContent || ANALYTICS_STARTER_TEMPLATE;
       setMarkdownContent(content);
       setLoadedPageId(page.id);
+      loadedPageIdRef.current = page.id;
+      editVersionRef.current += 1;
+      savedVersionRef.current = editVersionRef.current;
       setIsEditorDirty(false);
       lastSyncedRef.current = page.markdownContent;
       setOutsideChange(null);
@@ -438,6 +446,9 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     isSyncingRef.current = true;
     setMarkdownContent(stored || ANALYTICS_STARTER_TEMPLATE);
     lastSyncedRef.current = stored;
+    editVersionRef.current += 1;
+    savedVersionRef.current = editVersionRef.current;
+    setIsEditorDirty(false);
     setOutsideChange(null);
     setTimeout(() => {
       isSyncingRef.current = false;
@@ -447,7 +458,9 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     const stored = page?.markdownContent;
     if (example || stored === undefined || loadedPageId !== page?.id) return;
     if (stored === lastSyncedRef.current) return; // unchanged, or our own save
-    const hasUnsavedEdits = !!autoSaveTimerRef.current;
+    const hasUnsavedEdits =
+      Boolean(autoSaveTimerRef.current) ||
+      editVersionRef.current !== savedVersionRef.current;
     if (!hasUnsavedEdits) {
       loadStoredContent(stored);
     } else {
@@ -462,6 +475,31 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     loadStoredContent,
   ]);
 
+  const persistMarkdown = useCallback(
+    (targetPageId: string, content: string, version: number) => {
+      updateAnalyticsPage.mutate(
+        {
+          connectionId,
+          pageId: targetPageId,
+          updates: { markdownContent: content },
+        },
+        {
+          onSuccess: () => {
+            if (loadedPageIdRef.current !== targetPageId) return;
+            if (version >= savedVersionRef.current) {
+              savedVersionRef.current = version;
+              lastSyncedRef.current = content;
+            }
+            if (editVersionRef.current === savedVersionRef.current) {
+              setIsEditorDirty(false);
+            }
+          },
+        },
+      );
+    },
+    [connectionId, updateAnalyticsPage],
+  );
+
   // ── Auto-save with 1s debounce ────────────────────────────────────────
   const handleMarkdownChange = useCallback(
     (value: string) => {
@@ -470,22 +508,19 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
       setMarkdownContent(value);
       if (isSyncingRef.current) return;
 
+      editVersionRef.current += 1;
+      const version = editVersionRef.current;
+      const targetPageId = pageId;
       setIsEditorDirty(true);
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = setTimeout(() => {
         // Waits while a change made outside Studio is unresolved.
         if (outsideChangeRef.current !== null) return;
         autoSaveTimerRef.current = null;
-        lastSyncedRef.current = value;
-        updateAnalyticsPage.mutate({
-          connectionId,
-          pageId,
-          updates: { markdownContent: value },
-        });
-        setIsEditorDirty(false);
+        persistMarkdown(targetPageId, value, version);
       }, 1000);
     },
-    [connectionId, pageId, updateAnalyticsPage, example],
+    [pageId, persistMarkdown, example],
   );
 
   // Flush timer when switching pages to prevent cross-page writes
@@ -502,7 +537,6 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     if (outsideChange === null) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = null;
-    setIsEditorDirty(false);
     loadStoredContent(outsideChange);
   }, [outsideChange, loadStoredContent]);
   const keepMyEdits = useCallback(() => {
@@ -510,15 +544,12 @@ export const AnalyticsEditor: React.FC<AnalyticsEditorProps> = ({
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = null;
     setOutsideChange(null);
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
     const mine = markdownContentRef.current;
-    lastSyncedRef.current = mine;
-    updateAnalyticsPage.mutate({
-      connectionId,
-      pageId,
-      updates: { markdownContent: mine },
-    });
-    setIsEditorDirty(false);
-  }, [outsideChange, connectionId, pageId, updateAnalyticsPage]);
+    setIsEditorDirty(true);
+    persistMarkdown(pageId, mine, version);
+  }, [outsideChange, pageId, persistMarkdown]);
 
   // ── Query execution ───────────────────────────────────────────────────
   const handleRunAllQueries = useCallback(async () => {

@@ -152,6 +152,17 @@ describe('diagnosePage', () => {
     expect(diagnosePage(outside, { tables }).map((d) => d.code)).toContain(
       'missing-query',
     );
+    // Quoted strings do not resolve against {#each} scope.
+    const quoted = page(
+      [
+        '{#each [[{n: 1}]] as rows}',
+        '<DataTable data="rows" />',
+        '{/each}',
+      ].join('\n'),
+    );
+    expect(diagnosePage(quoted, { tables }).map((d) => d.code)).toContain(
+      'missing-query',
+    );
   });
 
   it('ignores {{refs}} in comments and quotes, as the runtime does', () => {
@@ -179,9 +190,18 @@ describe('diagnosePage', () => {
     expect(unknown[0].message).toContain('Custommer');
     // Known tables with aliases and AS, then a clause, are fine.
     const ok = page(
-      '```sql q\nselect * from Customer AS c, orders o where c.id = o.id\n```\n\n<DataTable data={q} />',
+      '```sql q\nselect * from Customer AS c, ONLY orders o where c.id = o.id\n```\n\n<DataTable data={q} />',
     );
     expect(diagnosePage(ok, { tables })).toEqual([]);
+    // A typo after a modifier following a comma is still caught.
+    const badAfterMod = page(
+      '```sql q\nselect * from Customer c, ONLY ordrs o where c.id = o.id\n```\n\n<DataTable data={q} />',
+    );
+    const badUnknown = diagnosePage(badAfterMod, { tables }).filter(
+      (d) => d.code === 'unknown-table',
+    );
+    expect(badUnknown).toHaveLength(1);
+    expect(badUnknown[0].message).toContain('ordrs');
   });
 
   it('flags an empty and an unclosed block', () => {

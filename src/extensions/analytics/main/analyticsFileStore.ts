@@ -303,7 +303,9 @@ export class AnalyticsFileStore {
       if (
         change.tree &&
         absPath.startsWith(p + path.sep) &&
-        (!stat || stat.isDirectory() || stat.mtimeMs <= change.at)
+        (change.mtimeMs === null
+          ? !stat
+          : Boolean(stat && (stat.isDirectory() || stat.mtimeMs <= change.at)))
       ) {
         result = true;
       }
@@ -423,24 +425,7 @@ export class AnalyticsFileStore {
         index.pages[rel] = entry;
         changed = true;
       }
-      const fmTitle = parseFrontmatter(content).frontmatter.title;
-      const baseName = rel.split('/').pop()!.replace(/\.md$/i, '');
-      pages.push({
-        id: entry.id,
-        connectionId,
-        title:
-          (typeof fmTitle === 'string' && fmTitle.trim()) ||
-          entry.title ||
-          humanizeSegment(baseName),
-        routePath: relPathToRoute(rel),
-        markdownContent: content,
-        createdAt: entry.createdAt,
-        updatedAt:
-          stat.mtime.toISOString() > entry.updatedAt
-            ? stat.mtime.toISOString()
-            : entry.updatedAt,
-        relPath: rel,
-      });
+      pages.push(this.buildPage(connectionId, rel, content, entry, stat.mtime));
     });
 
     // Entries whose file is gone (deleted or moved outside Studio).
@@ -467,6 +452,32 @@ export class AnalyticsFileStore {
     if (changed) await this.writeIndex(connectionId, dir, index);
     pages.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return { pages, index };
+  }
+
+  private buildPage(
+    connectionId: string,
+    rel: string,
+    content: string,
+    entry: IndexEntry,
+    mtime?: Date,
+  ): AnalyticsPage & { relPath: string } {
+    const fmTitle = parseFrontmatter(content).frontmatter.title;
+    const baseName = rel.split('/').pop()!.replace(/\.md$/i, '');
+    const mtimeIso = mtime?.toISOString();
+    return {
+      id: entry.id,
+      connectionId,
+      title:
+        (typeof fmTitle === 'string' && fmTitle.trim()) ||
+        entry.title ||
+        humanizeSegment(baseName),
+      routePath: relPathToRoute(rel),
+      markdownContent: content,
+      createdAt: entry.createdAt,
+      updatedAt:
+        mtimeIso && mtimeIso > entry.updatedAt ? mtimeIso : entry.updatedAt,
+      relPath: rel,
+    };
   }
 
   private static strip(
@@ -506,17 +517,20 @@ export class AnalyticsFileStore {
         throw new Error(`Route path already exists: ${data.routePath}`);
       }
       const at = nowIso();
+      const content = data.markdownContent ?? '';
       this.markOwnWrite(connectionId, [abs]);
-      await writeAtomic(abs, data.markdownContent ?? '');
-      index.pages[rel] = {
+      await writeAtomic(abs, content);
+      const entry: IndexEntry = {
         id: crypto.randomUUID(),
         title: data.title,
         createdAt: at,
         updatedAt: at,
       };
+      index.pages[rel] = entry;
       await this.writeIndex(connectionId, dir, index);
-      const { pages } = await this.readPages(connectionId, dir);
-      return AnalyticsFileStore.strip(pages.find((p) => p.relPath === rel)!);
+      return AnalyticsFileStore.strip(
+        this.buildPage(connectionId, rel, content, entry),
+      );
     });
   }
 

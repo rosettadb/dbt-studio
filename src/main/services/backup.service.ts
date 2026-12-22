@@ -213,6 +213,8 @@ export default class BackupService {
       ? await collectAnalyticsFiles(ANALYTICS_DIR)
       : [];
 
+    if (signal?.aborted) return;
+
     const archive = password
       ? archiver(
           'zip-encrypted' as archiver.Format,

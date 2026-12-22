@@ -222,9 +222,11 @@ function restoreConnection(
     text: string,
     entry: IndexEntry | undefined,
   ): boolean => {
+    const abs = absOf(rel);
+    if (!fs.statSync(abs).isFile()) return false;
     const local = localIndex.pages[rel];
     if (entry && local?.id === entry.id) return true;
-    if (fs.readFileSync(absOf(rel), 'utf8') !== text) return false;
+    if (fs.readFileSync(abs, 'utf8') !== text) return false;
     if (!local) claim(rel, entry);
     return true;
   };
