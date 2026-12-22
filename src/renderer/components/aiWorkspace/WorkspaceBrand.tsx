@@ -1,6 +1,6 @@
 import React from 'react';
 import { IconButton, Tooltip, Typography } from '@mui/material';
-import { ViewSidebarOutlined } from '@mui/icons-material';
+import { CollapseLeftIcon, ExpandRightIcon } from '../sidebar/collapse-icons';
 
 interface WorkspaceBrandProps {
   isSidebarOpen: boolean;
@@ -35,16 +35,17 @@ export const WorkspaceBrand: React.FC<WorkspaceBrandProps> = ({
           aria-pressed={isSidebarOpen}
           onClick={onToggleSidebar}
           sx={{
-            width: 26,
-            height: 26,
-            p: 0,
-            borderRadius: 1.5,
             // At the right edge of the sidebar.
             ml: isSidebarOpen ? 'auto' : 0,
+            flexShrink: 0,
+            // The default gray of an icon looks disabled here.
+            color: 'text.primary',
+            opacity: 0.75,
+            '&:hover': { opacity: 1 },
           }}
         >
-          {/* The icon has its panel on the right; ours is on the left. */}
-          <ViewSidebarOutlined sx={{ fontSize: 17, transform: 'scaleX(-1)' }} />
+          {/* The icons of the panel next to the other screens. */}
+          {isSidebarOpen ? <CollapseLeftIcon /> : <ExpandRightIcon />}
         </IconButton>
       </Tooltip>
     </>

@@ -246,6 +246,64 @@ test.describe('Sidebar Navigation', () => {
     await nav.expectNotHighlightedItem('ai-workspace');
   });
 
+  test('should maximize and minimize the AI workspace', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+    const workspace = mainWindow.getByRole('main', { name: 'AI workspace' });
+    const maximize = mainWindow.getByRole('button', {
+      name: 'Maximize the AI workspace',
+    });
+    const minimize = mainWindow.getByRole('button', {
+      name: 'Minimize the AI workspace',
+    });
+    const workspaceSettings = mainWindow
+      .getByRole('navigation', { name: 'Conversations' })
+      .getByRole('button', { name: 'Settings', exact: true });
+
+    // Minimized to start with: the sidebar has the settings.
+    await nav.goToAiWorkspace();
+    await expect(workspace).toBeVisible();
+    await expect(maximize).toBeVisible();
+    await nav.expectToBeVisible();
+    await expect(workspaceSettings).toHaveCount(0);
+    // The settings are the way to what the three-dots menu had.
+    await expect(
+      mainWindow.getByRole('button', { name: 'More options' }),
+    ).toHaveCount(0);
+    // The button of the side panel is the last one at the top right.
+    const maximizeBox = await maximize.boundingBox();
+    const sidePanelBox = await mainWindow
+      .getByRole('button', { name: 'Preview', exact: true })
+      .boundingBox();
+    expect(maximizeBox!.x + maximizeBox!.width).toBeLessThanOrEqual(
+      sidePanelBox!.x,
+    );
+
+    // Maximized: no sidebar, and a Settings button that opens the AI settings
+    // inside the workspace.
+    await maximize.click();
+    await nav.expectToBeHidden();
+    await expect(workspace).toBeVisible();
+    await workspaceSettings.click();
+    await expect(
+      mainWindow.getByRole('tab', { name: 'Agent Memory' }),
+    ).toBeVisible();
+    await nav.expectToBeHidden();
+    await mainWindow
+      .getByRole('button', { name: 'Back to conversations' })
+      .click();
+    await expect(workspace).toBeVisible();
+
+    // Minimized again: the sidebar is back and leads to the screens.
+    await minimize.click();
+    await nav.expectToBeVisible();
+    await expect(workspaceSettings).toHaveCount(0);
+    await nav.goToSqlEditor();
+    await expect(workspace).toBeHidden();
+  });
+
   test('should not offer the AI workspace in the top bar', async ({
     electronApp,
   }) => {

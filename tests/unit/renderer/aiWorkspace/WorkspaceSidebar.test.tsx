@@ -720,6 +720,20 @@ describe('the plugins and the settings', () => {
     expect(on.onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
+  it('has no Settings button when there is nothing for it to open', () => {
+    render(
+      <WorkspaceSidebar
+        workspace={makeWorkspace()}
+        view="chat"
+        {...handlers()}
+        onOpenSettings={undefined}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Plugins' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
+  });
+
   it('shows the pages of the settings in place of the conversations, with the way back', () => {
     const { on } = renderSidebar(
       makeWorkspace(),

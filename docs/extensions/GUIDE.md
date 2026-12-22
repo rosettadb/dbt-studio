@@ -102,7 +102,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.files.onWillSave / onDidSave / onDidOpen / onDidClose` | Hooks before and after a file is saved, and when it is opened or closed |
 | `api.commands.add(command)` | A command in the command palette |
 | `api.ai.chat.addScope(scope)` | How the assistant of a screen presents itself: header badge, when it cannot be used yet, the text of an empty chat (section 4.9) |
-| `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu |
+| `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu (not in the AI workspace, which has no such menu) |
 | `api.ai.chat.input.addAction(action)` | A button next to Send, or in its place |
 | `api.ai.chat.commands.add(command)` | A slash command that does something in the window (section 4.9) |
 | `api.ai.chat.message.addAction(action)` | A button under an assistant message |
@@ -629,7 +629,7 @@ All three are optional. With `disabledReason` the input is usable exactly when i
 
 ```tsx
 api.ai.chat.header.addAction({ id: 'my.export', Component: ExportButton });          // left of New Chat; gets the chat context
-api.ai.chat.header.addMenuItem({                                                      // the three-dots menu; Studio's own use 100 to 500
+api.ai.chat.header.addMenuItem({                                                      // the three-dots menu, which the AI workspace does not have; Studio's own use 100 to 500
   id: 'my.settings', order: 600, label: 'My settings', icon: TuneIcon,
   onSelect: ({ navigate }) => navigate('/app/settings/my-extension'),
 });

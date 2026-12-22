@@ -40,7 +40,6 @@ interface ChatMessageListProps {
   scope?: string;
   onConfirmTerminal?: (allow: boolean, remember?: boolean) => void;
   onClearError?: () => void;
-  onOpenFile?: (path: string) => void;
   projectMemoryPrompt?: {
     fileName: string;
     disabled: boolean;
@@ -77,7 +76,7 @@ const FOLLOW_DISTANCE_PX = 48;
 const USER_SCROLL_WINDOW_MS = 1000;
 const SCROLL_UP_KEYS = ['ArrowUp', 'PageUp', 'Home'];
 
-export const ChatMessageList: React.FC<ChatMessageListProps> = ({
+const MessageList: React.FC<ChatMessageListProps> = ({
   sessionId,
   lastUsage,
   streamState,
@@ -85,8 +84,6 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   scope = 'project',
   onConfirmTerminal,
   onClearError,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  onOpenFile,
   projectMemoryPrompt,
 }) => {
   const { data: messages = [], isLoading } =
@@ -807,3 +804,10 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     </Box>
   );
 };
+
+/**
+ * Drawn again only when the conversation changes: the chat around it changes
+ * several times when a side panel opens, which a long conversation would make
+ * slow.
+ */
+export const ChatMessageList = React.memo(MessageList);
