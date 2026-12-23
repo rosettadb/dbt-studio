@@ -154,6 +154,54 @@ describe('mysql routing', () => {
     );
     expect(response).toMatchSnapshot();
   });
+
+  it('cancelQuery ends the query on the server and ignores its late result', async () => {
+    let returnLateResult: () => void = () => undefined;
+    const running = {
+      threadId: 42,
+      connection: { stream: { remoteAddress: '10.0.0.7' } },
+      query: jest.fn(
+        () =>
+          new Promise((resolve) => {
+            returnLateResult = () => resolve([[{ 'SLEEP(60)': 0 }], []]);
+          }),
+      ),
+      end: jest.fn().mockResolvedValue(undefined),
+      destroy: jest.fn(),
+    };
+    const killer = {
+      query: jest.fn().mockResolvedValue([{}, undefined]),
+      destroy: jest.fn(),
+    };
+    const create = jest
+      .fn()
+      .mockResolvedValueOnce(running)
+      .mockResolvedValueOnce(killer);
+    (jest.requireActual('mysql2/promise') as any).default.createConnection =
+      create;
+
+    const response = select(
+      clone(FIXTURES.mysql[0].conn),
+      'SELECT SLEEP(60)',
+      'my-q',
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    await ConnectorsService.cancelQuery('my-q');
+    await new Promise((r) => setTimeout(r, 10));
+    returnLateResult();
+
+    await expect(response).resolves.toEqual(
+      expect.objectContaining({ success: false, error: 'Query cancelled' }),
+    );
+    // Closed first, so the driver doesn't raise an error when MySQL drops it
+    expect(running.destroy.mock.invocationCallOrder[0]).toBeLessThan(
+      killer.query.mock.invocationCallOrder[0],
+    );
+    // Same server as the running query, even if the host name has several
+    expect(create.mock.calls[1][0].host).toBe('10.0.0.7');
+    expect(killer.query).toHaveBeenCalledWith('KILL 42');
+    expect(killer.destroy).toHaveBeenCalledTimes(1);
+  });
   void mysql2;
 });
 

@@ -38,6 +38,20 @@ export async function testMySqlConnection(
   }
 }
 
+// Closing our side of the connection doesn't stop the query, so MySQL has to be
+// told to end it, over a second connection.
+async function killMySqlQuery(config: MySqlConnection, threadId: number) {
+  let connection: any = null;
+  try {
+    connection = await mysql.createConnection(createMySqlConfig(config));
+    await connection.query(`KILL ${threadId}`);
+  } catch {
+    /* the query has already ended, or MySQL refused the second connection */
+  } finally {
+    connection?.destroy();
+  }
+}
+
 export const executeMySqlQuery = async (
   config: MySqlConnection,
   query: string,
@@ -47,17 +61,21 @@ export const executeMySqlQuery = async (
   try {
     connection = await mysql.createConnection(createMySqlConfig(config));
 
-    if (registerCancel) {
-      registerCancel(() => {
-        try {
-          connection.destroy();
-        } catch {
-          /* empty */
-        }
+    // The driver can still return a result after Stop, so don't wait for it.
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      registerCancel?.(() => {
+        reject(new Error('Query cancelled'));
+        // A host name can point to several servers, so go back to the same one.
+        const host = connection.connection.stream.remoteAddress ?? config.host;
+        connection.destroy();
+        killMySqlQuery({ ...config, host }, connection.threadId);
       });
-    }
+    });
 
-    const [rows, rawFields] = await connection.query(query);
+    const [rows, rawFields] = await Promise.race([
+      connection.query(query),
+      cancelled,
+    ]);
 
     if (Array.isArray(rows)) {
       const data = rows as any[];
