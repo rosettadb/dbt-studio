@@ -44,7 +44,8 @@ async function killMySqlQuery(config: MySqlConnection, threadId: number) {
   let connection: any = null;
   try {
     connection = await mysql.createConnection(createMySqlConfig(config));
-    await connection.query(`KILL ${threadId}`);
+    // Without a time limit, a server that never answers keeps this open forever.
+    await connection.query({ sql: `KILL ${threadId}`, timeout: 5000 });
   } catch (error: any) {
     // "No such thread" only means that the query has already ended.
     if (error?.code !== 'ER_NO_SUCH_THREAD') {

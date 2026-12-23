@@ -199,7 +199,10 @@ describe('mysql routing', () => {
     );
     // Same server as the running query, even if the host name has several
     expect(create.mock.calls[1][0].host).toBe('10.0.0.7');
-    expect(killer.query).toHaveBeenCalledWith('KILL 42');
+    expect(killer.query).toHaveBeenCalledWith({
+      sql: 'KILL 42',
+      timeout: 5000,
+    });
     expect(killer.destroy).toHaveBeenCalledTimes(1);
   });
 
