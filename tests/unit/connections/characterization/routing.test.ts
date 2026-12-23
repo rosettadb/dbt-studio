@@ -202,6 +202,71 @@ describe('mysql routing', () => {
     expect(killer.query).toHaveBeenCalledWith('KILL 42');
     expect(killer.destroy).toHaveBeenCalledTimes(1);
   });
+
+  it('cancelQuery while connecting never runs the query', async () => {
+    let finishConnecting: (connection: any) => void = () => undefined;
+    const late = { query: jest.fn(), end: jest.fn(), destroy: jest.fn() };
+    const create = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          finishConnecting = resolve;
+        }),
+    );
+    (jest.requireActual('mysql2/promise') as any).default.createConnection =
+      create;
+
+    const response = select(
+      clone(FIXTURES.mysql[0].conn),
+      'SELECT 1',
+      'my-connecting',
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    await ConnectorsService.cancelQuery('my-connecting');
+    await expect(response).resolves.toEqual(
+      expect.objectContaining({ success: false, error: 'Query cancelled' }),
+    );
+
+    finishConnecting(late);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(late.query).not.toHaveBeenCalled();
+    expect(late.destroy).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['logs when MySQL could not end the query', 'ER_ACCESS_DENIED_ERROR', 1],
+    ['does not log when the query had already ended', 'ER_NO_SUCH_THREAD', 0],
+  ])('cancelQuery %s', async (_label, code, warnings) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    const running = {
+      threadId: 42,
+      connection: { stream: { remoteAddress: '10.0.0.7' } },
+      query: jest.fn(() => new Promise(() => undefined)),
+      end: jest.fn().mockResolvedValue(undefined),
+      destroy: jest.fn(),
+    };
+    const killer = {
+      query: jest
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('failed'), { code })),
+      destroy: jest.fn(),
+    };
+    (jest.requireActual('mysql2/promise') as any).default.createConnection =
+      jest.fn().mockResolvedValueOnce(running).mockResolvedValueOnce(killer);
+
+    const response = select(
+      clone(FIXTURES.mysql[0].conn),
+      'SELECT SLEEP(60)',
+      'my-log',
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    await ConnectorsService.cancelQuery('my-log');
+    await response;
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(warn).toHaveBeenCalledTimes(warnings);
+    expect(killer.destroy).toHaveBeenCalledTimes(1);
+  });
   void mysql2;
 });
 

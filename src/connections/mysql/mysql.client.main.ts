@@ -45,8 +45,15 @@ async function killMySqlQuery(config: MySqlConnection, threadId: number) {
   try {
     connection = await mysql.createConnection(createMySqlConfig(config));
     await connection.query(`KILL ${threadId}`);
-  } catch {
-    /* the query has already ended, or MySQL refused the second connection */
+  } catch (error: any) {
+    // "No such thread" only means that the query has already ended.
+    if (error?.code !== 'ER_NO_SUCH_THREAD') {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `MySQL: could not end query ${threadId} on ${config.host}, it may still be running:`,
+        error?.message,
+      );
+    }
   } finally {
     connection?.destroy();
   }
@@ -59,18 +66,27 @@ export const executeMySqlQuery = async (
 ): Promise<QueryResponseType> => {
   let connection: any = null;
   try {
-    connection = await mysql.createConnection(createMySqlConfig(config));
+    const connecting = mysql.createConnection(createMySqlConfig(config));
 
     // The driver can still return a result after Stop, so don't wait for it.
     const cancelled = new Promise<never>((_resolve, reject) => {
       registerCancel?.(() => {
         reject(new Error('Query cancelled'));
+        if (!connection) {
+          // Still connecting: no query to end, only a connection to close.
+          connecting
+            .then((lateConnection) => lateConnection.destroy())
+            .catch(() => undefined);
+          return;
+        }
         // A host name can point to several servers, so go back to the same one.
         const host = connection.connection.stream.remoteAddress ?? config.host;
         connection.destroy();
         killMySqlQuery({ ...config, host }, connection.threadId);
       });
     });
+
+    connection = await Promise.race([connecting, cancelled]);
 
     const [rows, rawFields] = await Promise.race([
       connection.query(query),
