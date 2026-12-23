@@ -26,7 +26,7 @@ export const WorkspaceBrand: React.FC<WorkspaceBrandProps> = ({
         noWrap
         sx={{ flexShrink: 0 }}
       >
-        Rosetta AI Workspace
+        Rosetta AI Workbench
       </Typography>
       <Tooltip title={title}>
         <IconButton

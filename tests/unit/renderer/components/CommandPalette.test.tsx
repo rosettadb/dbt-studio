@@ -221,23 +221,23 @@ describe('CommandPalette', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/app/sql');
     });
 
-    it('opens the AI workspace through its sidebar item, listed once', () => {
+    it('opens the AI workbench through its sidebar item, listed once', () => {
       render(<CommandPalette />);
       fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
 
       fireEvent.change(screen.getByRole('combobox', { name: 'Command' }), {
-        target: { value: '>ai workspace' },
+        target: { value: '>ai workbench' },
       });
 
-      expect(screen.getAllByText(/AI workspace/iu)).toHaveLength(1);
-      expect(screen.getByText('Go to AI Workspace')).toBeInTheDocument();
-      expect(screen.queryByText('Open the AI workspace')).toBeNull();
+      expect(screen.getAllByText(/AI workbench/iu)).toHaveLength(1);
+      expect(screen.getByText('Go to AI Workbench')).toBeInTheDocument();
+      expect(screen.queryByText('Open the AI workbench')).toBeNull();
       fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
       // Outside the window of the screens: by its route
       expect(mockNavigate).toHaveBeenCalledWith('/app/ai-workspace');
     });
 
-    it('leaves the AI workspace for the screen behind it, whose route does not change', () => {
+    it('leaves the AI workbench for the screen behind it, whose route does not change', () => {
       mockIsAiWorkspace = true;
       mockPathname = '/app/sql';
       render(<CommandPalette />);
@@ -281,7 +281,7 @@ describe('CommandPalette', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/app/sql');
     });
 
-    it('opens the AI workspace over the screen that is shown, without its route', () => {
+    it('opens the AI workbench over the screen that is shown, without its route', () => {
       const openAiWorkspace = jest.fn();
       render(
         <AppLayoutContext.Provider
@@ -292,7 +292,7 @@ describe('CommandPalette', () => {
       );
       fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
       fireEvent.change(screen.getByRole('combobox', { name: 'Command' }), {
-        target: { value: '>ai workspace' },
+        target: { value: '>ai workbench' },
       });
 
       fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });

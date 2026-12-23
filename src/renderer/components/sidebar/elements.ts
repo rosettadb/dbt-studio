@@ -68,7 +68,7 @@ const coreItems: NavigationItem[] = [
   {
     id: AI_WORKSPACE_ITEM_ID,
     path: AI_WORKSPACE_PATH,
-    label: 'AI Workspace',
+    label: 'AI Workbench',
     description: 'Chat with the assistant across your projects and data',
     icon: Icons.AiWorkspaceIcon,
     testId: 'nav-item-ai-workspace',

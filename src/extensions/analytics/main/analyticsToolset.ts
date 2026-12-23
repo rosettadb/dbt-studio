@@ -78,7 +78,7 @@ export const analyticsPagesToolset: AiToolset = {
     {
       name: 'analytics_page_create',
       description:
-        'Create an Analytics page on a connection (AI workspace only)',
+        'Create an Analytics page on a connection (AI workbench only)',
       readOnly: false,
     },
   ],
