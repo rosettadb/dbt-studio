@@ -173,6 +173,7 @@ export const NewProject: React.FC<NewProjectProps> = ({
       setSelectedConnection('');
       setConnectionType('standard');
     }
+    setNameError(undefined);
     setActiveStep(1);
   };
 
