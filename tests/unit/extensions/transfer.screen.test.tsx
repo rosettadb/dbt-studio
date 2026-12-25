@@ -19,6 +19,65 @@ import {
   type TransferRun,
 } from '../../../src/extensions/transfer/shared/transferTypes';
 
+// React Flow needs a browser that lays things out. This stand-in draws the
+// boxes and lines it is given with the extension's own components, without
+// placing them.
+const mockSetCenter = jest.fn();
+jest.mock('reactflow', () => {
+  // eslint-disable-next-line global-require
+  const ReactInMock = require('react');
+  const Passthrough = ({ children }: { children?: React.ReactNode }) =>
+    ReactInMock.createElement(ReactInMock.Fragment, null, children);
+  return {
+    __esModule: true,
+    default: ({ nodes, edges, nodeTypes, edgeTypes, children }: any) =>
+      ReactInMock.createElement(
+        'div',
+        { 'data-testid': 'flow' },
+        nodes.map((node: any) =>
+          ReactInMock.createElement(nodeTypes[node.type], {
+            key: node.id,
+            id: node.id,
+            data: node.data,
+          }),
+        ),
+        ReactInMock.createElement(
+          'svg',
+          null,
+          edges.map((edge: any) =>
+            ReactInMock.createElement(edgeTypes[edge.type], {
+              key: edge.id,
+              id: edge.id,
+              data: edge.data,
+              sourceX: 0,
+              sourceY: 0,
+              targetX: 100,
+              targetY: 0,
+            }),
+          ),
+        ),
+        children,
+      ),
+    ReactFlowProvider: Passthrough,
+    Panel: Passthrough,
+    EdgeLabelRenderer: Passthrough,
+    Controls: () => null,
+    Background: () => null,
+    MiniMap: () =>
+      ReactInMock.createElement('div', { 'data-testid': 'mini-map' }),
+    Handle: () => null,
+    Position: { Left: 'left', Right: 'right' },
+    BaseEdge: ({ path }: any) => ReactInMock.createElement('path', { d: path }),
+    getStraightPath: () => ['M 0 0 L 100 0', 50, 0],
+    useReactFlow: () => ({
+      setCenter: mockSetCenter,
+      getZoom: () => 1,
+      viewportInitialized: true,
+    }),
+    useStoreApi: () => ({ getState: () => ({ width: 480 }) }),
+  };
+});
+
 // The parts of the Transfer screen, drawn as the window draws them. The
 // main half is a stand-in that answers each channel.
 
@@ -115,6 +174,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   invoke.mockClear();
+  mockSetCenter.mockClear();
   answers = {
     [TRANSFER_CHANNELS.endpoints]: () => endpoints,
     [TRANSFER_CHANNELS.tables]: () => [
@@ -239,21 +299,42 @@ describe('the step before a transfer starts', () => {
   const safeMode = () =>
     screen.getByTestId('transfer-safe-mode') as HTMLInputElement;
 
-  it('shows what will be created, with safe mode on', () => {
+  it('shows what will be copied where, with safe mode on', () => {
     draw(<RunView run={aRun({ plan: plan(0) })} />);
 
-    expect(screen.getByTestId('transfer-plan-tables').textContent).toBe(
-      'public.customer, public.note',
+    expect(screen.getByTestId('transfer-plan-summary').textContent).toBe(
+      '2 tables will be filled on lake',
     );
-    expect(screen.getByTestId('transfer-plan-ddl').textContent).toContain(
-      'CREATE TABLE "public"."customer"',
+    // The diagram is in front: every table of the plan, still waiting.
+    expect(screen.getByTestId('transfer-panel-diagram')).toBeTruthy();
+    expect(
+      screen.getByTestId('transfer-node-source-customer').textContent,
+    ).toContain('customer');
+    const target = screen.getByTestId('transfer-node-target-customer');
+    expect(target.textContent).toContain('public.customer');
+    expect(target.getAttribute('data-status')).toBe('pending');
+    expect(target.getAttribute('data-fill')).toBe('0');
+    expect(screen.getByTestId('transfer-node-target-note')).toBeTruthy();
+    expect(screen.getByTestId('transfer-tab-tables').textContent).toBe(
+      'Tables (2)',
     );
-    expect(screen.queryByTestId('transfer-drop-warning')).toBeNull();
     expect(safeMode().checked).toBe(true);
     expect(screen.getByTestId('transfer-start')).toHaveProperty(
       'disabled',
       false,
     );
+  });
+
+  it('shows the statements that will be run in a tab of their own', () => {
+    draw(<RunView run={aRun({ plan: plan(0) })} />);
+
+    expect(screen.queryByTestId('transfer-plan-ddl')).toBeNull();
+    fireEvent.click(screen.getByTestId('transfer-show-statements'));
+
+    expect(screen.getByTestId('transfer-plan-ddl').textContent).toContain(
+      'CREATE TABLE "public"."customer"',
+    );
+    expect(screen.queryByTestId('transfer-drop-warning')).toBeNull();
   });
 
   it('starts in safe mode unless the user switches it off', async () => {
@@ -292,7 +373,9 @@ describe('the step before a transfer starts', () => {
   it('does not start a transfer that would drop something while safe mode is on', () => {
     draw(<RunView run={aRun({ plan: plan(1) })} />);
 
-    expect(screen.getByTestId('transfer-drop-warning')).toBeTruthy();
+    expect(screen.getByTestId('transfer-plan-changes').textContent).toContain(
+      '1 of the changes drops something that is on lake now.',
+    );
     expect(
       screen.getByText(
         'With safe mode on this transfer will not start: 1 change drops something.',
@@ -308,6 +391,13 @@ describe('the step before a transfer starts', () => {
     expect(screen.getByTestId('transfer-start')).toHaveProperty(
       'disabled',
       false,
+    );
+
+    // What would be dropped is with the statements.
+    fireEvent.click(screen.getByTestId('transfer-tab-statements'));
+    expect(screen.getByTestId('transfer-drop-warning')).toBeTruthy();
+    expect(screen.getByTestId('transfer-plan-ddl').textContent).toContain(
+      'DROP TABLE IF EXISTS "public"."old"',
     );
   });
 
@@ -327,7 +417,7 @@ describe('the step before a transfer starts', () => {
   it('says that nothing has to change when the tables are there already', () => {
     draw(<RunView run={aRun({ plan: { ...plan(0), changes: 0, ddl: '' } })} />);
 
-    expect(screen.queryByTestId('transfer-plan-ddl')).toBeNull();
+    expect(screen.queryByTestId('transfer-tab-statements')).toBeNull();
     expect(
       screen.getByText(/Nothing has to change\s+on the target/),
     ).toBeTruthy();
@@ -352,6 +442,17 @@ describe('a transfer that is running', () => {
     expect(screen.getByTestId('transfer-activity').textContent).toBe(
       'Getting the row count of customer…',
     );
+    // In the diagram: said on the line, and the target box is not filled yet.
+    expect(screen.getByTestId('transfer-line-customer').textContent).toBe(
+      'Counting rows…',
+    );
+    const box = screen.getByTestId('transfer-node-target-customer');
+    expect(box.getAttribute('data-status')).toBe('counting');
+    expect(box.getAttribute('data-fill')).toBe('0');
+    expect(screen.queryByTestId('transfer-line-note')).toBeNull();
+
+    // In the list: the same, in words.
+    fireEvent.click(screen.getByTestId('transfer-tab-tables'));
     const row = screen.getByTestId('transfer-table-customer');
     expect(row.getAttribute('data-status')).toBe('counting');
     expect(within(row).getByText('Counting rows…')).toBeTruthy();
@@ -381,6 +482,31 @@ describe('a transfer that is running', () => {
     expect(screen.getByTestId('transfer-activity').textContent).toBe(
       'Copying note…',
     );
+    // In the diagram: the target box is filled as far as the rows have come,
+    // and a dot runs along the line of the table being copied.
+    const box = screen.getByTestId('transfer-node-target-note');
+    expect(box.getAttribute('data-fill')).toBe('40');
+    expect(within(box).getByText('1,000 of 2,500 rows')).toBeTruthy();
+    expect(screen.getByTestId('transfer-line-note').textContent).toBe(
+      'Copying · 40%',
+    );
+    expect(screen.getByTestId('transfer-pulse-note')).toBeTruthy();
+    expect(
+      screen
+        .getByTestId('transfer-node-target-customer')
+        .getAttribute('data-fill'),
+    ).toBe('100');
+    expect(screen.getByTestId('transfer-line-customer').textContent).toBe(
+      'Copied',
+    );
+    expect(screen.queryByTestId('transfer-pulse-customer')).toBeNull();
+    expect(
+      within(screen.getByTestId('transfer-node-source-note')).getByText(
+        '2,500 rows',
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('transfer-tab-tables'));
     const row = within(screen.getByTestId('transfer-table-note'));
     expect(row.getByText('1,000 of 2,500 rows')).toBeTruthy();
     expect(row.getByRole('progressbar').getAttribute('aria-valuenow')).toBe(
@@ -434,6 +560,14 @@ describe('a transfer that has ended', () => {
     expect(screen.getByTestId('transfer-summary').textContent).toContain(
       '1 table copied (5 rows), 0 skipped, 1 failed.',
     );
+    const failed = screen.getByTestId('transfer-node-target-note');
+    expect(failed.getAttribute('data-status')).toBe('failed');
+    expect(
+      within(failed).getByText('column "body": value too long'),
+    ).toBeTruthy();
+    expect(screen.getByTestId('transfer-line-note').textContent).toBe('Failed');
+
+    fireEvent.click(screen.getByTestId('transfer-tab-tables'));
     expect(
       within(screen.getByTestId('transfer-table-note')).getByText(
         'column "body": value too long',
@@ -489,5 +623,102 @@ describe('a transfer that has ended', () => {
       tables: ['customer'],
     });
     expect(transferStore.getState().selectedRunId).toBeNull();
+  });
+});
+
+describe('the tables of a run as a list', () => {
+  const run = () =>
+    aRun({
+      status: 'completed',
+      step: 'copy',
+      plan: {
+        changes: 0,
+        drops: 0,
+        ddl: '',
+        tables: [
+          'public.customer',
+          'public.customer_address',
+          'public.note',
+          'public.audit',
+        ],
+      },
+      summary: { copied: 2, skipped: 1, failed: 1, rows: 12 },
+      progress: [
+        { name: 'customer', status: 'copied', rows: 5, total: 5 },
+        { name: 'customer_address', status: 'copied', rows: 7, total: 7 },
+        {
+          name: 'note',
+          status: 'skipped',
+          rows: 0,
+          total: null,
+          message: 'the target table already has rows',
+        },
+        {
+          name: 'audit',
+          status: 'failed',
+          rows: 0,
+          total: 3,
+          message: 'value too long',
+        },
+      ],
+    });
+
+  const shownTables = () =>
+    within(screen.getByTestId('transfer-progress-list'))
+      .getAllByTestId(/^transfer-table-(?!show-)/)
+      .map((row) => row.getAttribute('data-testid'));
+
+  it('finds a table by its name and narrows the list down by what happened', () => {
+    draw(<RunView run={run()} />);
+    fireEvent.click(screen.getByTestId('transfer-tab-tables'));
+
+    expect(shownTables()).toEqual([
+      'transfer-table-customer',
+      'transfer-table-customer_address',
+      'transfer-table-note',
+      'transfer-table-audit',
+    ]);
+    expect(screen.getByTestId('transfer-tables-filter-all').textContent).toBe(
+      'All (4)',
+    );
+    expect(
+      screen.getByTestId('transfer-tables-filter-copied').textContent,
+    ).toBe('Copied (2)');
+    // Nothing is waiting or running any more: there is no filter for it.
+    expect(screen.queryByTestId('transfer-tables-filter-waiting')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('transfer-tables-filter-failed'));
+    expect(shownTables()).toEqual(['transfer-table-audit']);
+
+    fireEvent.click(screen.getByTestId('transfer-tables-filter-all'));
+    fireEvent.change(screen.getByTestId('transfer-tables-search'), {
+      target: { value: 'CUSTOMER' },
+    });
+    expect(shownTables()).toEqual([
+      'transfer-table-customer',
+      'transfer-table-customer_address',
+    ]);
+    expect(screen.getByText('2 of 4 shown')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('transfer-tables-search'), {
+      target: { value: 'nothing like it' },
+    });
+    expect(screen.getByText('No table matches.')).toBeTruthy();
+  });
+
+  it('shows a table of the list in the diagram', () => {
+    draw(<RunView run={run()} />);
+    fireEvent.click(screen.getByTestId('transfer-tab-tables'));
+
+    fireEvent.click(screen.getByTestId('transfer-table-show-note'));
+
+    // The diagram is in front again, moved to the row of that table.
+    expect(screen.getByTestId('transfer-panel-diagram')).toBeTruthy();
+    expect(mockSetCenter).toHaveBeenCalledTimes(1);
+    const [, y, options] = mockSetCenter.mock.calls[0];
+    // The third row: two boxes of 56 and two gaps of 18 above it, then half a box.
+    expect(y).toBe(2 * (56 + 18) + 28);
+    // Both columns (640 wide) side by side in a view of 480.
+    expect(options.zoom).toBeCloseTo((480 * 0.94) / 640);
   });
 });

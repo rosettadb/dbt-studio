@@ -6,7 +6,11 @@ import {
   Button,
   Chip,
   CircularProgress,
+  FormControlLabel,
   LinearProgress,
+  Switch,
+  Tab,
+  Tabs,
   Typography,
 } from '@mui/material';
 import ArrowForward from '@mui/icons-material/ArrowForward';
@@ -18,10 +22,20 @@ import { overallProgress } from '../../shared/transferProgress';
 import { isRunActive, type TransferRun } from '../../shared/transferTypes';
 import { cancelTransfer, deleteRun, messageOf } from '../transfer.service';
 import { transferStore } from '../transferStore';
+import {
+  FOLLOWS_FROM,
+  TransferDiagram,
+  type DiagramFocus,
+} from '../diagram/TransferDiagram';
+import {
+  tablesOf,
+  type TransferTableView,
+} from '../diagram/transferDiagramModel';
 import { EndpointLabel } from './EndpointLabel';
 import { PlanReview } from './PlanReview';
 import { RunLog } from './RunLog';
-import { TableProgressList } from './TableProgressList';
+import { StatementsPanel } from './StatementsPanel';
+import { TablesPanel } from './TablesPanel';
 import {
   formatDuration,
   formatRows,
@@ -31,6 +45,9 @@ import {
 } from './statusText';
 
 const SQL_EXTENSION_ID = 'rosetta.sql';
+
+/** The ways to look at a run. */
+type RunTab = 'diagram' | 'tables' | 'statements' | 'log';
 
 const stepColor = (current: boolean, reached: boolean): string => {
   if (current) return 'primary';
@@ -88,7 +105,25 @@ export const RunView: React.FC<{ run: TransferRun }> = ({ run }) => {
   const sqlEditor = useExtensionExports(SQL_EXTENSION_ID);
   const [isConfirmingStop, setIsConfirmingStop] = React.useState(false);
   const [isStopping, setIsStopping] = React.useState(false);
+  const [pickedTab, setPickedTab] = React.useState<RunTab | null>(null);
+  const [focus, setFocus] = React.useState<DiagramFocus | null>(null);
+  const [follows, setFollows] = React.useState(true);
   const active = isRunActive(run);
+
+  const tables = React.useMemo(() => tablesOf(run), [run]);
+  const hasStatements = Boolean(run.plan && run.plan.ddl.trim() !== '');
+  // Until the user picks a tab: the diagram once there are tables to draw,
+  // before that what the CLI prints.
+  const fallbackTab: RunTab = tables.length > 0 ? 'diagram' : 'log';
+  const pickedIsThere =
+    (pickedTab !== 'statements' || hasStatements) &&
+    ((pickedTab !== 'diagram' && pickedTab !== 'tables') || tables.length > 0);
+  const tab: RunTab = pickedTab && pickedIsThere ? pickedTab : fallbackTab;
+
+  const showInDiagram = (table: TransferTableView) => {
+    setFocus({ index: tables.indexOf(table), at: Date.now() });
+    setPickedTab('diagram');
+  };
 
   const stop = async () => {
     setIsConfirmingStop(false);
@@ -144,10 +179,12 @@ export const RunView: React.FC<{ run: TransferRun }> = ({ run }) => {
     <Box
       sx={{
         p: 3,
-        maxWidth: 960,
+        maxWidth: 1280,
+        minHeight: '100%',
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
-        gap: 2.5,
+        gap: 2,
       }}
       data-testid="transfer-run"
       data-status={run.status}
@@ -200,7 +237,11 @@ export const RunView: React.FC<{ run: TransferRun }> = ({ run }) => {
       )}
 
       {run.status === 'ready' && run.plan && (
-        <PlanReview run={run} onDiscard={discard} />
+        <PlanReview
+          run={run}
+          onDiscard={discard}
+          onShowStatements={() => setPickedTab('statements')}
+        />
       )}
 
       {run.status === 'running' && (
@@ -263,13 +304,108 @@ export const RunView: React.FC<{ run: TransferRun }> = ({ run }) => {
         </Alert>
       )}
 
-      {run.progress.length > 0 && <TableProgressList tables={run.progress} />}
-
-      <RunLog
-        key={run.id}
-        runId={run.id}
-        defaultOpen={run.status === 'preparing' || run.status === 'failed'}
-      />
+      <Box>
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            borderBottom: 1,
+            borderColor: 'divider',
+          }}
+        >
+          <Tabs
+            value={tab}
+            onChange={(_, value: RunTab) => setPickedTab(value)}
+            sx={{ minHeight: 36, flex: 1 }}
+          >
+            {tables.length > 0 && (
+              <Tab
+                value="diagram"
+                label="Diagram"
+                sx={{ minHeight: 36, textTransform: 'none' }}
+                data-testid="transfer-tab-diagram"
+              />
+            )}
+            {tables.length > 0 && (
+              <Tab
+                value="tables"
+                label={`Tables (${tables.length})`}
+                sx={{ minHeight: 36, textTransform: 'none' }}
+                data-testid="transfer-tab-tables"
+              />
+            )}
+            {hasStatements && (
+              <Tab
+                value="statements"
+                label="Statements"
+                sx={{ minHeight: 36, textTransform: 'none' }}
+                data-testid="transfer-tab-statements"
+              />
+            )}
+            <Tab
+              value="log"
+              label="Log"
+              sx={{ minHeight: 36, textTransform: 'none' }}
+              data-testid="transfer-tab-log"
+            />
+          </Tabs>
+          {tab === 'diagram' && active && tables.length >= FOLLOWS_FROM && (
+            <FormControlLabel
+              sx={{ m: 0 }}
+              control={
+                <Switch
+                  size="small"
+                  checked={follows}
+                  onChange={(event) => setFollows(event.target.checked)}
+                  inputProps={
+                    {
+                      'data-testid': 'transfer-diagram-follow',
+                    } as React.InputHTMLAttributes<HTMLInputElement>
+                  }
+                />
+              }
+              label="Follow the copy"
+              slotProps={{ typography: { variant: 'caption' } }}
+            />
+          )}
+        </Box>
+        <Box
+          sx={{
+            // As tall as the window leaves room for, and never too small to read.
+            height: 'max(380px, calc(100vh - 470px))',
+            pt: 1.5,
+            boxSizing: 'border-box',
+          }}
+          data-testid={`transfer-panel-${tab}`}
+        >
+          {tab === 'diagram' && (
+            <Box
+              sx={{
+                height: '100%',
+                border: 1,
+                borderColor: 'divider',
+                borderRadius: 1,
+                overflow: 'hidden',
+              }}
+            >
+              <TransferDiagram
+                source={run.source}
+                target={run.target}
+                tables={tables}
+                focus={focus}
+                follows={follows}
+              />
+            </Box>
+          )}
+          {tab === 'tables' && (
+            <TablesPanel tables={tables} onShowInDiagram={showInDiagram} />
+          )}
+          {tab === 'statements' && run.plan && (
+            <StatementsPanel plan={run.plan} targetName={run.target.name} />
+          )}
+          {tab === 'log' && <RunLog key={run.id} runId={run.id} />}
+        </Box>
+      </Box>
 
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
         {active && (

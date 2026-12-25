@@ -16,14 +16,16 @@ import { messageOf, startTransfer } from '../transfer.service';
 import { transferStore } from '../transferStore';
 
 /**
- * What the transfer will do to the target, before it does it: the tables
- * it copies into and the statements that create them. The user decides
- * here whether existing things on the target may be dropped.
+ * The decisions before a transfer starts: whether existing things on the
+ * target may be dropped, and how many rows go at a time. What will be
+ * copied where is in the diagram below it, the statements in their tab.
  */
 export const PlanReview: React.FC<{
   run: TransferRun;
   onDiscard: () => void;
-}> = ({ run, onDiscard }) => {
+  /** Opens the tab with the statements that will be run. */
+  onShowStatements: () => void;
+}> = ({ run, onDiscard, onShowStatements }) => {
   const plan = run.plan!;
   const [options, setOptions] = React.useState<TransferOptions>(run.options);
   const [batchSizeText, setBatchSizeText] = React.useState(
@@ -70,23 +72,16 @@ export const PlanReview: React.FC<{
   });
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <Box>
-        <Typography variant="subtitle2">
+        <Typography variant="subtitle2" data-testid="transfer-plan-summary">
           {plan.tables.length} {plan.tables.length === 1 ? 'table' : 'tables'}{' '}
           will be filled on {run.target.name}
         </Typography>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ wordBreak: 'break-word' }}
-          data-testid="transfer-plan-tables"
-        >
-          {plan.tables.join(', ')}
-        </Typography>
         <Typography variant="caption" color="text.secondary">
           Only empty tables are filled: a table on the target that already has
-          rows is skipped.
+          rows is skipped. The diagram and the list below show which table goes
+          where.
         </Typography>
       </Box>
 
@@ -96,50 +91,39 @@ export const PlanReview: React.FC<{
           on the target before the rows are copied.
         </Alert>
       ) : (
-        <Box>
-          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-            These statements are run on {run.target.name} first
-            {plan.drops > 0
-              ? `: ${plan.drops} of the changes ${
-                  plan.drops === 1 ? 'drops' : 'drop'
-                } something`
-              : ''}
-          </Typography>
-          {plan.drops > 0 && (
-            <Alert
-              severity="warning"
-              sx={{ mb: 1 }}
-              data-testid="transfer-drop-warning"
+        <Alert
+          severity={plan.drops > 0 ? 'warning' : 'info'}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={onShowStatements}
+              sx={{ whiteSpace: 'nowrap' }}
+              data-testid="transfer-show-statements"
             >
-              The Rosetta CLI makes the target match the source: what is in a
-              schema of the same name on the target but not in the source is
-              dropped. Look for DROP in the statements below.
-            </Alert>
-          )}
-          <Box
-            component="pre"
-            sx={{
-              m: 0,
-              p: 1.5,
-              border: 1,
-              borderColor: 'divider',
-              borderRadius: 1,
-              maxHeight: 260,
-              overflow: 'auto',
-              fontFamily: 'monospace',
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-            }}
-            data-testid="transfer-plan-ddl"
-          >
-            {plan.ddl}
-          </Box>
-        </Box>
+              Show statements
+            </Button>
+          }
+          data-testid="transfer-plan-changes"
+        >
+          {plan.drops > 0
+            ? `The target is changed before the rows are copied, and ${plan.drops} of the changes ${
+                plan.drops === 1 ? 'drops' : 'drop'
+              } something that is on ${run.target.name} now.`
+            : `The tables are created on ${run.target.name} before the rows are copied.`}
+        </Alert>
       )}
 
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Box>
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'flex-start',
+          columnGap: 4,
+          rowGap: 1.5,
+        }}
+      >
+        <Box sx={{ flex: 1, minWidth: 320 }}>
           <FormControlLabel
             control={
               <Switch
@@ -184,7 +168,7 @@ export const PlanReview: React.FC<{
             batchSizeError ??
             'Rows read and written at a time. Progress is reported once per batch.'
           }
-          sx={{ maxWidth: 320 }}
+          sx={{ width: 300, mt: 0.5 }}
           inputProps={{
             inputMode: 'numeric',
             'data-testid': 'transfer-batch-size',

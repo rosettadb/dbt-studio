@@ -1,14 +1,25 @@
 import React from 'react';
-import { Box, LinearProgress, Tooltip, Typography } from '@mui/material';
+import {
+  Box,
+  IconButton,
+  LinearProgress,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import AccountTree from '@mui/icons-material/AccountTree';
 import CheckCircle from '@mui/icons-material/CheckCircle';
 import ErrorOutline from '@mui/icons-material/ErrorOutline';
 import HourglassEmpty from '@mui/icons-material/HourglassEmpty';
 import RemoveCircleOutline from '@mui/icons-material/RemoveCircleOutline';
 import Sync from '@mui/icons-material/Sync';
 import type { TransferTableProgress } from '../../shared/transferTypes';
+import type { TransferTableView } from '../diagram/transferDiagramModel';
 import { tableProgressText } from './statusText';
 
-const StatusIcon: React.FC<{ table: TransferTableProgress }> = ({ table }) => {
+/** The sign of what is happening to a table, in the list and in the diagram. */
+export const TableStatusIcon: React.FC<{ table: TransferTableProgress }> = ({
+  table,
+}) => {
   const sx = { fontSize: 16 };
   switch (table.status) {
     case 'copied':
@@ -25,7 +36,10 @@ const StatusIcon: React.FC<{ table: TransferTableProgress }> = ({ table }) => {
   }
 };
 
-const TableRow: React.FC<{ table: TransferTableProgress }> = ({ table }) => {
+const TableRow: React.FC<{
+  table: TransferTableView;
+  onShowInDiagram?: (table: TransferTableView) => void;
+}> = ({ table, onShowInDiagram }) => {
   const isCounting = table.status === 'counting';
   const isCopying = table.status === 'copying';
   // Without a total there is nothing to measure against: the bar only moves.
@@ -40,9 +54,19 @@ const TableRow: React.FC<{ table: TransferTableProgress }> = ({ table }) => {
       data-status={table.status}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <StatusIcon table={table} />
+        <TableStatusIcon table={table} />
         <Typography variant="body2" noWrap sx={{ flex: 1 }}>
           {table.name}
+          {table.targetName !== table.name && (
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+              sx={{ ml: 1 }}
+            >
+              → {table.targetName}
+            </Typography>
+          )}
         </Typography>
         <Tooltip
           title={
@@ -59,6 +83,18 @@ const TableRow: React.FC<{ table: TransferTableProgress }> = ({ table }) => {
             {tableProgressText(table)}
           </Typography>
         </Tooltip>
+        {onShowInDiagram && (
+          <Tooltip title="Show in the diagram">
+            <IconButton
+              size="small"
+              onClick={() => onShowInDiagram(table)}
+              aria-label={`Show ${table.name} in the diagram`}
+              data-testid={`transfer-table-show-${table.name}`}
+            >
+              <AccountTree sx={{ fontSize: 14 }} />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
       {(isCounting || isCopying) && (
         <LinearProgress
@@ -82,21 +118,28 @@ const TableRow: React.FC<{ table: TransferTableProgress }> = ({ table }) => {
 
 /** The tables of a run, each with what is happening to it. */
 export const TableProgressList: React.FC<{
-  tables: TransferTableProgress[];
-}> = ({ tables }) => (
+  tables: TransferTableView[];
+  /** Puts a button on every row that shows the table in the diagram. */
+  onShowInDiagram?: (table: TransferTableView) => void;
+}> = ({ tables, onShowInDiagram }) => (
   <Box
     sx={{
       border: 1,
       borderColor: 'divider',
       borderRadius: 1,
-      maxHeight: 360,
+      flex: 1,
+      minHeight: 0,
       overflow: 'auto',
       '& > :last-child': { borderBottom: 0 },
     }}
     data-testid="transfer-progress-list"
   >
     {tables.map((table) => (
-      <TableRow key={table.name} table={table} />
+      <TableRow
+        key={table.targetName}
+        table={table}
+        onShowInDiagram={onShowInDiagram}
+      />
     ))}
   </Box>
 );
