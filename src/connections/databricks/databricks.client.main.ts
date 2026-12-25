@@ -43,7 +43,7 @@ export const executeDatabricksQuery = async (
   let queryOperation: any;
 
   if (registerCancel) {
-    registerCancel(async () => {
+    const closeAll = async () => {
       try {
         if (queryOperation) await queryOperation.close();
         if (session) await session.close();
@@ -51,6 +51,10 @@ export const executeDatabricksQuery = async (
       } catch (e) {
         // ignore errors during cancellation
       }
+    };
+    // Not returned: Stop must not wait for these network calls
+    registerCancel(() => {
+      closeAll();
     });
   }
 
