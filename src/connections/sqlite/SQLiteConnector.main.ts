@@ -1,7 +1,12 @@
 import path from 'path';
 import type { QueryResponseType, Table } from '../../types/backend';
 import { Connection } from '../core/Connection.main';
-import type { QueryContext, TestResult } from '../core/Connection.main';
+import type {
+  MainConfEntry,
+  QueryContext,
+  RosettaSupport,
+  TestResult,
+} from '../core/Connection.main';
 import { sqliteDescriptor, type SQLiteConnection } from './sqlite.shared';
 import {
   executeSQLiteQuery,
@@ -52,5 +57,23 @@ export class SQLiteConnector extends Connection<SQLiteConnection> {
       path.basename(conn.database_path, path.extname(conn.database_path)) ||
       conn.name
     );
+  }
+
+  rosettaSupport(): RosettaSupport {
+    return { supported: true };
+  }
+
+  /** A SQLite file has no login, no schemas and no database name. */
+  async rosettaConfEntry(
+    conn: SQLiteConnection,
+    entryName: string,
+  ): Promise<MainConfEntry> {
+    return {
+      name: entryName,
+      databaseName: '',
+      schemaName: '',
+      dbType: 'sqlite',
+      url: `jdbc:sqlite:${conn.database_path}`,
+    };
   }
 }

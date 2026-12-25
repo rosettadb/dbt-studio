@@ -10,6 +10,7 @@ import {
   registerConnectionUi,
 } from './core/uiRegistry.renderer';
 import type { ConnectionFormProps, ConnectionUi } from './core/ui.renderer';
+import { defaultEnvFieldValue } from './core/envFields.shared';
 import { postgresUi } from './postgres/postgres.ui';
 import { snowflakeUi } from './snowflake/snowflake.ui';
 import { bigqueryUi } from './bigquery/bigquery.ui';
@@ -71,25 +72,7 @@ export const connectionAccentColor = (
 ): string => getConnectionUi(type)?.accentColor ?? '#666';
 
 /** The fallback values useDbt / useRosettaDBT / useRosettaExtract use today (their `valueMap`). */
-export function defaultEnvFieldValue(
-  conn: Record<string, any>,
-  field: string,
-): string | undefined {
-  const valueMap: Record<string, string | undefined> = {
-    host: conn.host ? String(conn.host) : undefined,
-    port: conn.port ? String(conn.port) : undefined,
-    dbname: conn.database,
-    schema: conn.schema,
-    account: conn.account,
-    warehouse: conn.warehouse,
-    role: conn.role,
-    project: conn.project,
-    dataset: conn.dataset || conn.schema,
-    httppath: conn.httpPath,
-    catalog: conn.database,
-  };
-  return valueMap[field];
-}
+export { defaultEnvFieldValue };
 
 export function envFieldValueFor(
   conn: { type?: string } & Record<string, any>,

@@ -1,22 +1,17 @@
 import type { Project, RosettaConnection } from '../../types/backend';
 import type { ConnectionInput, DBTConnection } from '../registry.shared';
-import { Connection } from './Connection.main';
+import {
+  Connection,
+  type MainConfEntry,
+  type RosettaConfContext,
+  type RosettaSupport,
+} from './Connection.main';
 
 export type ProfileImportContext = {
   /** profiles.yml being imported (DuckDB resolves relative paths against its folder). */
   profilesPath: string;
   /** ConnectorsService.resolveExactEnvVar: `{{ env_var("X") }}` → process.env.X. */
   resolveEnvVar: (value: unknown) => unknown;
-};
-
-/** One entry of main.conf `connections:`. Property order is the file's key order. */
-export type MainConfEntry = {
-  name: string;
-  databaseName: string;
-  schemaName: string;
-  dbType: string;
-  url: string;
-  [key: string]: unknown;
 };
 
 /**
@@ -76,6 +71,25 @@ export abstract class ConnectionDbt<
       url: this.toJdbcUrl(conn),
       ...(await this.mainConfExtras(conn)),
     };
+  }
+
+  /** A dbt connector is reachable by the Rosetta CLI when it has a JDBC URL. */
+  rosettaSupport(conn: T): RosettaSupport {
+    return this.toJdbcUrl(conn)
+      ? { supported: true }
+      : {
+          supported: false,
+          reason: `${this.descriptor.displayName} connections declare no JDBC URL for the Rosetta CLI`,
+        };
+  }
+
+  /** The same entry a dbt project's main.conf gets, under another name. */
+  async rosettaConfEntry(
+    conn: T,
+    entryName: string,
+    _ctx: RosettaConfContext,
+  ): Promise<MainConfEntry> {
+    return this.toMainConfEntry(conn, entryName);
   }
 
   /** What updateMainConf writes into an existing entry. Override only for a declined DIFF. */

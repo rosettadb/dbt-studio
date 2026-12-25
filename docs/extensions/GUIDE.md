@@ -2,7 +2,7 @@
 
 An extension adds to Studio without changing Studio's code: a sidebar item, a screen, components inside existing screens, file handlers, bottom panels, commands, settings pages, backend handlers, a database connection, the AI agent of a screen, tools for the project agent.
 
-This guide covers what the extension system supports. Studio's own SQL Editor, Analytics, Notebooks, Pipelines, dbt, dbt Charts and the Rosetta CLI are extensions built with exactly this API; section 7 says where to find a real example of each point. What is planned and not built yet is in `PLAN.md`.
+This guide covers what the extension system supports. Studio's own SQL Editor, Analytics, Notebooks, Pipelines, dbt, dbt Charts, the Rosetta CLI and Transfer are extensions built with exactly this API; section 7 says where to find a real example of each point. What is planned and not built yet is in `PLAN.md`.
 
 A complete working example is in [`examples/hello`](examples/hello). [`examples/clickhouse`](examples/clickhouse) adds a database connection.
 
@@ -584,6 +584,7 @@ api.connections.register({
 - The two dbt engines differ here. On Python (`v1`) the database can be used once that package is installed. The Rust engine (`v2`) has a fixed set of built-in adapters, so the database can be used there only if `adapterType` is one of them; otherwise Studio says so before a command runs. An extension, or the driver itself, asks with `getExports('rosetta.dbt')?.getConnectionSupport('clickhouse')`: `{ declared, usable, adapterType, adapterPackage, installedPackageVersion, notes }` (section 6.4).
 - The descriptor and the block must agree: `capabilities.dbt: true` without a block, or a block without it, is refused when the extension starts, with the reason. The UI half has no access to the block, so it relies on the descriptor.
 - Without `rosetta.rosetta-cli` the project's `rosetta/main.conf` gets an entry with an empty URL, and the Rosetta layers cannot be generated for that database.
+- `rosetta.rosetta-cli` also works on its own, without `rosetta.dbt`: the database then cannot back a dbt project, but the Rosetta CLI can reach it, which is what the Transfer screen needs. Whether it is then offered as a source or a target is the installed CLI's answer (`rosetta capabilities`), by the database's `type`.
 
 The types are `DbtConnectionSupport` in `src/extensionApi/dbt.ts` and `RosettaConnectionSupport` in `src/extensionApi/rosettaCli.ts`.
 
@@ -926,6 +927,7 @@ exports.activate = (api) => {
 | Tool sets for an agent | `createStudioSqlTools`, `createSqlResultInspectorTools`, `createStudioDuckLakeTools`, `createStudioCloudTools`, `createStudioConnectionsTools`, `createFilesystemTools`. The dbt tools of a project come from the dbt extension (section 6.4). |
 | Connections and data | `ConnectorsService`, `DuckLakeService`, `getConnector`, `agentHintFor`, `databaseStore` (database.json), `MainDatabaseService` (SQLite), `onWillDeleteConnection` |
 | Databases as dbt sees them | `getDbtConnector`, `requireDbtConnector`, `dbtConnectorForAdapter`: the part of a connection that writes and reads its entry in a project's profiles.yml and gives its JDBC URL and `main.conf` entry, for Studio's own databases and those an extension declared dbt support for |
+| Databases as the Rosetta CLI reaches them | `rosettaSupportOf(connection)` (whether it can, and why not), `rosettaConfEntryOf(connection, entryName, { secretFile })` (the connection's entry in a CLI `main.conf`; secrets are `${db-<field>-<connection name>}` references or files, never values) and `rosettaEnvironmentOf(connection, entry)` (what the CLI needs in its environment to read that entry, from the keystore and the connection's settings). For every saved connection, also the ones dbt cannot use (MySQL, Oracle, Spanner, SQLite) |
 | Project files | `createNewFolder` |
 | Settings, installs, processes | `SettingsService`, `ProjectsService`, `TaskManagerService`, `PythonRuntimesService`, `runInstallTask`, `ProcessAdapter`, `broadcastToRenderers`, `emitFileDidSave` |
 | Helpers | `toDisposable`, `extensionIdOf`, `DEFAULT_SECRETS` |
@@ -1120,12 +1122,20 @@ dbt?.addProjectParticipant(participant);    // keep a file of your own in dbt pr
 
 const rosetta = api.extensions.getExports('rosetta.rosetta-cli');
 await rosetta?.getRuntime();                // { installed, version, executablePath }
+await rosetta?.getCapabilities();           // what the installed CLI says it can do, or null (below)
+rosetta?.onDidChangeRuntime(() => {});      // a CLI version was installed or removed; returns the function that stops listening
+const run = await rosetta?.run(['extract', '-s', 'source'], { cwd, env, onLine: (line, stream) => {} });
+await run?.result;                          // { code, stopped, error? }; run.stop() ends it
 
 // UI half
 const runtime = api.extensions.getExports('rosetta.dbt')?.useRuntime();   // a React hook
 ```
 
 The two dbt engines take the same commands but differ in what they can connect to. `v1` is dbt Core on Python: an adapter is a Python package installed next to it, so any database with such a package can be used. `v2` is the Rust engine: its adapters are built in and cannot be added to. That is what `getAdapterSupport` answers: on `v1` an adapter is `supported` (check `getInstalledPackages` for its package), on `v2` only the built-in ones are and the rest are `unsupported` with `canExecute: false`.
+
+**What the installed Rosetta CLI can do.** `getCapabilities()` is the answer of `rosetta capabilities`, the CLI's own description of itself: its version and commands, the options it has (`features.transferProgressJson`, `features.applySafeMode`, ...), per kind of database what is there for it (`databases.postgres.apply`, `translatesTo`), and the pairs of databases it can copy data between (`transfer.pairs`, each with `verified`). The type is `RosettaCliCapabilities` in `src/extensionApi/rosettaCli.ts`; the CLI documents the format in its `docs/markdowns/capabilities.md` and only ever adds to it. It is null without a CLI and for a CLI older than 3.0.0, which has no such command: an extension that needs a feature of the CLI shows it only when the answer says so, and does not compare version numbers. The CLI is asked once per installed binary; `onDidChangeRuntime` says when to ask again. The Transfer extension is built on these three calls (section 7).
+
+`run(args, options)` starts the installed CLI in `options.cwd` (the folder with its `main.conf`) with `options.env` added to Studio's environment, and hands every line it prints to `onLine`. It rejects when no CLI is installed.
 
 - Ask when the answer is needed (inside a handler, a tool or a component), not at the top of `activate`, unless the manifest lists `rosetta.dbt` in `extensionDependencies`: without that the dbt extension may start after yours.
 - `getExports` returns undefined while the extension is not running (it failed to start). Code that can do without dbt checks for that and carries on. An extension that cannot do without it lists it in `extensionDependencies`; Studio then does not start that extension without dbt.
@@ -1394,7 +1404,9 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 
 **dbt** (`src/extensions/dbt/`) is always on. So far it holds dbt projects as a project type (the template files, `profiles.yml` written from the connection and updated when the connection is edited, and how a cloned, imported or unpacked folder becomes a dbt project: `main/project/`), running dbt commands (the project run menu, the model run menu, the dbt SQL view of `.sql` files with its Execute code lenses, run history), the dbt runtime (the versions, switching between the `v1` and `v2` engines, the adapter packages, the checks before a dbt command) with its settings page and its questions in the setup wizard, lineage and the dbt autocomplete, the dbt tools and instructions of the project agent, what the assistant is told about an open dbt file, and its status bar entry. It publishes the contract of section 6.4.
 
-**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them, the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, the Raw, Staging and Incremental layer entries of the project run menu with their dialogs, `rosetta/main.conf` in dbt projects (as a participant, section 6.4), the models the CLI generated (copied into the project, and kept in step with the project's `models/` folder when the user saves one), and where the `rosetta` MCP server is started from.
+**Rosetta CLI** (`src/extensions/rosetta-cli/`) is always on and needs the dbt extension. It holds the CLI's versions, installing and removing them (the Linux package is asked for as `linux-x64` from 3.0.0 on and as `linux_x64` before, the name each release has), what the installed CLI says it can do and a way to run it (section 6.4), the first-run download as a start-up task, the folder a factory reset must delete, its settings page and its status bar entry, the Raw, Staging and Incremental layer entries of the project run menu with their dialogs, `rosetta/main.conf` in dbt projects (as a participant, section 6.4), the models the CLI generated (copied into the project, and kept in step with the project's `models/` folder when the user saves one), and where the `rosetta` MCP server is started from.
+
+**Transfer** (`src/extensions/transfer/`) needs the Rosetta CLI extension and can be switched off. It holds the Transfer screen, which copies tables and their rows from one saved connection into another with `rosetta transfer`: its sidebar entry, Home card and palette command, the form for a new transfer (connections, tables), the review of what will change on the target with the safe mode switch, the live progress per table, and the list of earlier transfers. All of it is there only while the installed CLI says it can transfer: the UI half asks its main half, which asks `getCapabilities()`, and adds or removes its contributions with the answer, again whenever a CLI version is installed or removed. Which connections can be a source or a target is not a list in Studio either: it is the CLI's `transfer.pairs` together with `rosettaSupportOf` for each saved connection. Its main half runs a transfer as CLI commands in a folder of its own under `api.storagePath` (`extract`, `apply --dry-run`, then after the user's go-ahead `apply [--safe-mode]` and `transfer --progress-json`), reports it to the task manager, and stops the CLI in `deactivate()`.
 
 **dbt Charts** (`src/extensions/dbt-charts/`) needs the dbt extension and can be switched off. It holds the board view of files under `charts/`, the board server and its panel, the board icon in the file tree, and the chart tools of the project agent (a toolset for dbt projects). Its `deactivate()` stops the board server.
 
@@ -1433,6 +1445,9 @@ Where to look for a real example of each injection point:
 | The project agent's profile for a project type | `src/extensions/dbt/main/agent/dbtAgentProfile.ts` |
 | The open file as context for an assistant | `src/extensions/dbt/main/selectedFileContext.ts` |
 | Status bar entry, a settings page placed by `order` | `src/extensions/rosetta-cli/renderer/index.ts` |
+| A screen, sidebar entry and Home card that are there only while a tool supports the feature | `src/extensions/transfer/renderer/index.ts` (`show` / `hide`) |
+| A long-running external command with live progress, a task manager entry and Stop | `src/extensions/transfer/main/transferService.ts` |
+| State of a screen that outlives the screen (a run that goes on while the user is elsewhere) | `src/extensions/transfer/renderer/transferStore.ts` |
 | File tree icon | `src/extensions/dbt-charts/renderer/index.ts` |
 | A kind of project | `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts`, `renderer/dbtProjectTypeUi.tsx` |
 | Questions and an install row in the setup wizard | `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` |

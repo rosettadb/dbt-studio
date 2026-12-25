@@ -3,12 +3,16 @@ import type { QueryResponseType, Table } from '../../types/backend';
 import type { ConnectionInput } from '../registry.shared';
 import {
   Connection,
+  type MainConfEntry,
   type QueryContext,
+  type RosettaConfContext,
+  type RosettaSupport,
   type TestResult,
 } from '../core/Connection.main';
 import type { AgentHintContext } from '../core/agentHints.main';
 import { spannerDescriptor, type SpannerConnection } from './spanner.shared';
 import {
+  DEFAULT_SPANNER_EMULATOR_HOST,
   isRawSpannerKey,
   spannerKeyName,
   validateSpannerEmulatorHost,
@@ -84,6 +88,46 @@ export class SpannerConnector extends Connection<SpannerConnection> {
   // eslint-disable-next-line class-methods-use-this
   nameHint(conn: SpannerConnection): string {
     return conn.database;
+  }
+
+  rosettaSupport(): RosettaSupport {
+    return { supported: true };
+  }
+
+  /**
+   * The Spanner JDBC URL. The driver takes a service account key only as
+   * a file, so the key is written through `ctx.secretFile`; application
+   * default credentials need nothing, and the emulator is named by its host.
+   */
+  async rosettaConfEntry(
+    conn: SpannerConnection,
+    entryName: string,
+    ctx: RosettaConfContext,
+  ): Promise<MainConfEntry> {
+    const database = `/projects/${conn.project}/instances/${conn.instance}/databases/${conn.database}`;
+    let url = `jdbc:cloudspanner:${database}`;
+    if (conn.authMethod === 'emulator') {
+      url = `jdbc:cloudspanner://${
+        conn.emulatorHost || DEFAULT_SPANNER_EMULATOR_HOST
+      }${database}?autoConfigEmulator=true`;
+    } else if (conn.authMethod === 'service-account') {
+      const key = isRawSpannerKey(conn.keyfile)
+        ? conn.keyfile
+        : await SecureStorageService.getCredential(spannerKeyName(conn.name));
+      if (!key) {
+        throw new Error(
+          'The service account key of this Spanner connection was not found in the keystore',
+        );
+      }
+      url += `;credentials=${await ctx.secretFile('spanner-key.json', key)}`;
+    }
+    return {
+      name: entryName,
+      databaseName: conn.database,
+      schemaName: conn.schema ?? '',
+      dbType: 'spanner',
+      url,
+    };
   }
 
   /** The client reads `db-spanner-<name>` itself, as Oracle reads its own secrets. */

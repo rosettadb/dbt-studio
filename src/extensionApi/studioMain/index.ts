@@ -41,6 +41,7 @@ export * from './connectorRegistry';
 export { default as ConnectorsService } from './connectorsService';
 export { default as databaseStore } from './database';
 export * from './dbtConnectors';
+export * from './rosettaConnections';
 export { default as DuckLakeService } from './duckLakeService';
 export * from './ducklakeShared';
 export { default as MainDatabaseService } from './mainDatabaseService';

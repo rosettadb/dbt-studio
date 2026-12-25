@@ -102,6 +102,12 @@ describe('pythonNotebooks.ipcHandlers', () => {
       '../../../../src/extensions/notebooks/main/notebookLibrary.tools',
       () => ({ createNotebookLibraryTools: jest.fn() }),
     );
+    // The notebooks guide reads hints from the connection registry, which
+    // pulls in the AWS SDK that jest cannot load; not under test here.
+    jest.doMock(
+      '../../../../src/extensionApi/studioMain/connectionsRegistry',
+      () => ({ agentHintFor: jest.fn(() => '') }),
+    );
     // The SQL notebooks store is not under test here.
     jest.doMock(
       '../../../../src/extensions/notebooks/main/notebooks.service',
