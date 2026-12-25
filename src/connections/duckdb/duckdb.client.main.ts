@@ -255,26 +255,23 @@ export const executeDuckDBQuery = async (
   let instance: any = null;
   let connection: any = null;
 
-  if (registerCancel) {
-    registerCancel(async () => {
-      try {
-        if (connection) {
-          if (typeof connection.close === 'function') await connection.close();
-          else if (typeof connection.closeSync === 'function')
-            connection.closeSync();
-        }
-        if (instance) {
-          if (typeof instance.close === 'function') await instance.close();
-          else if (typeof instance.closeSync === 'function')
-            instance.closeSync();
-          else if (typeof instance.terminate === 'function')
-            await instance.terminate();
-        }
-      } catch (e) {
-        // ignore
-      }
-    });
-  }
+  let cancelled = false;
+  let markClosed: () => void = () => undefined;
+  const closed = new Promise<void>((resolve) => {
+    markClosed = resolve;
+  });
+
+  // Closing the connection here would leave the query running with the file
+  // open, which on Windows blocks the next query. Stop interrupts the query
+  // and waits until the cleanup below has closed the file. DuckDB ignores an
+  // interrupt that arrives just before the query starts, so it is repeated.
+  registerCancel?.(() => {
+    cancelled = true;
+    const interruptQuery = () => connection?.interrupt();
+    interruptQuery();
+    const interruptTimer = setInterval(interruptQuery, 100);
+    return closed.then(() => clearInterval(interruptTimer));
+  });
 
   try {
     instance = await DuckDBInstance.create(config.database_path);
@@ -302,6 +299,11 @@ export const executeDuckDBQuery = async (
       await setSearchPath(connection, config.schema || 'main');
     } catch {
       // Keep DuckDB's default lookup: the connection's schema, then main
+    }
+
+    // Stop was clicked while the file was still opening
+    if (cancelled) {
+      return { success: false, error: 'Query cancelled' };
     }
 
     const result = await connection.run(query);
@@ -333,7 +335,9 @@ export const executeDuckDBQuery = async (
   } catch (error: any) {
     return {
       success: false,
-      error: error?.message || 'Unknown error occurred during query execution',
+      error: cancelled
+        ? 'Query cancelled'
+        : error?.message || 'Unknown error occurred during query execution',
     };
   } finally {
     try {
@@ -361,5 +365,6 @@ export const executeDuckDBQuery = async (
     } catch {
       /* empty */
     }
+    markClosed();
   }
 };

@@ -13,7 +13,7 @@ import type { AiWorkspace } from '../../../../src/renderer/components/aiWorkspac
 import type { ChatSession } from '../../../../src/types/chat';
 
 // The window of Studio: the IDE (its sidebar, top menu and screens), or the
-// AI workspace (its bar, the conversations, and one conversation as the
+// AI workbench (its bar, the conversations, and one conversation as the
 // main area) over the same screens, which stay mounted. The sidebar of the
 // IDE stays next to the workspace; its item under Flows opens it.
 
@@ -42,9 +42,9 @@ jest.mock('../../../../src/renderer/components', () => {
       <nav aria-label="IDE sidebar">
         {/* The real item opens the workspace without going to its route */}
         <button type="button" onClick={onOpenAiWorkspace}>
-          Open AI Workspace
+          Open AI Workbench
         </button>
-        <RouterLink to="/app/ai-workspace">AI Workspace</RouterLink>
+        <RouterLink to="/app/ai-workspace">AI Workbench</RouterLink>
         <RouterLink to="/app/sql">SQL Editor</RouterLink>
         {!isPanelHidden && content}
       </nav>
@@ -60,7 +60,7 @@ jest.mock('../../../../src/renderer/components', () => {
         <div>
           Top menu
           <button type="button" onClick={() => layout?.openAiWorkspace?.()}>
-            Palette: Go to AI Workspace
+            Palette: Go to AI Workbench
           </button>
         </div>
       );
@@ -228,7 +228,7 @@ const route = () => screen.getByLabelText('Route').textContent;
 // Looked up by its label and not by its role: an element that is hidden
 // has no accessible name to be found by.
 const chatArea = () =>
-  document.querySelector('main[aria-label="AI workspace"]') as HTMLElement;
+  document.querySelector('main[aria-label="AI workbench"]') as HTMLElement;
 const screens = () => screen.getByText('Editor screen').closest('main')!;
 /** The bar above the main area of the workspace. */
 const workspaceBar = () =>
@@ -236,7 +236,7 @@ const workspaceBar = () =>
 const ideSidebar = () =>
   screen.getByRole('navigation', { name: 'IDE sidebar' });
 
-describe('AppShell and the AI workspace', () => {
+describe('AppShell and the AI workbench', () => {
   beforeEach(() => {
     localStorage.clear();
     jest.clearAllMocks();
@@ -256,7 +256,7 @@ describe('AppShell and the AI workspace', () => {
       ).toBeVisible();
       expect(screen.queryByText(/^Chat /u)).toBeNull();
       expect(
-        screen.queryByRole('heading', { name: 'Rosetta AI Workspace' }),
+        screen.queryByRole('heading', { name: 'Rosetta AI Workbench' }),
       ).toBeNull();
       expect(
         screen.queryByRole('navigation', { name: 'Conversations' }),
@@ -276,7 +276,7 @@ describe('AppShell and the AI workspace', () => {
     });
   });
 
-  describe('the AI workspace', () => {
+  describe('the AI workbench', () => {
     beforeEach(() => {
       mockAppContext.isAiWorkspace = true;
     });
@@ -305,7 +305,7 @@ describe('AppShell and the AI workspace', () => {
         within(
           screen.getByRole('navigation', { name: 'Conversations' })
             .parentElement!,
-        ).getByRole('heading', { name: 'Rosetta AI Workspace' }),
+        ).getByRole('heading', { name: 'Rosetta AI Workbench' }),
       ).toBeVisible();
       const bar = workspaceBar();
       expect(bar).toBeVisible();
@@ -427,7 +427,7 @@ describe('AppShell and the AI workspace', () => {
     describe('maximized and minimized', () => {
       const maximize = () =>
         fireEvent.click(
-          screen.getByRole('button', { name: 'Maximize the AI workspace' }),
+          screen.getByRole('button', { name: 'Maximize the AI workbench' }),
         );
       const ideSidebarElement = () =>
         document.querySelector('nav[aria-label="IDE sidebar"]');
@@ -456,7 +456,7 @@ describe('AppShell and the AI workspace', () => {
         expect(ideSidebarElement()).not.toBeVisible();
 
         fireEvent.click(
-          screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+          screen.getByRole('button', { name: 'Minimize the AI workbench' }),
         );
         expect(ideSidebar()).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
@@ -660,11 +660,11 @@ describe('AppShell and the AI workspace', () => {
 
         // Its sidebar is there while the workspace is minimized
         fireEvent.click(
-          screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+          screen.getByRole('button', { name: 'Minimize the AI workbench' }),
         );
         fireEvent.click(
           within(ideSidebar()).getByRole('button', {
-            name: 'Open AI Workspace',
+            name: 'Open AI Workbench',
           }),
         );
 
@@ -684,10 +684,10 @@ describe('AppShell and the AI workspace', () => {
 
         // Its sidebar is there while the workspace is minimized
         fireEvent.click(
-          screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+          screen.getByRole('button', { name: 'Minimize the AI workbench' }),
         );
         fireEvent.click(
-          within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+          within(ideSidebar()).getByRole('link', { name: 'AI Workbench' }),
         );
 
         expect(route()).toBe('/app/editor');
@@ -745,7 +745,7 @@ describe('AppShell and the AI workspace', () => {
       renderShell();
 
       fireEvent.click(
-        within(ideSidebar()).getByRole('button', { name: 'Open AI Workspace' }),
+        within(ideSidebar()).getByRole('button', { name: 'Open AI Workbench' }),
       );
 
       expect(mockAppContext.setIsAiWorkspace).toHaveBeenCalledWith(true);
@@ -759,7 +759,7 @@ describe('AppShell and the AI workspace', () => {
 
       fireEvent.click(
         screen.getByRole('button', {
-          name: 'Palette: Go to AI Workspace',
+          name: 'Palette: Go to AI Workbench',
           hidden: true,
         }),
       );
@@ -776,7 +776,7 @@ describe('AppShell and the AI workspace', () => {
       expect(chatArea()).not.toBeVisible();
 
       fireEvent.click(
-        within(ideSidebar()).getByRole('button', { name: 'Open AI Workspace' }),
+        within(ideSidebar()).getByRole('button', { name: 'Open AI Workbench' }),
       );
 
       expect(chatArea()).toBeVisible();
@@ -788,7 +788,7 @@ describe('AppShell and the AI workspace', () => {
       renderShell();
 
       fireEvent.click(
-        within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+        within(ideSidebar()).getByRole('link', { name: 'AI Workbench' }),
       );
 
       expect(route()).toBe('/app/ai-workspace');
@@ -804,7 +804,7 @@ describe('AppShell and the AI workspace', () => {
     it('goes back to the screen before it when the workspace is left in place', () => {
       const view = renderShell();
       fireEvent.click(
-        within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+        within(ideSidebar()).getByRole('link', { name: 'AI Workbench' }),
       );
       mockAppContext.isAiWorkspace = true;
       view.refresh();
@@ -820,7 +820,7 @@ describe('AppShell and the AI workspace', () => {
     it('keeps the screen picked in the sidebar when the workspace is left for it', () => {
       const view = renderShell();
       fireEvent.click(
-        within(ideSidebar()).getByRole('link', { name: 'AI Workspace' }),
+        within(ideSidebar()).getByRole('link', { name: 'AI Workbench' }),
       );
       mockAppContext.isAiWorkspace = true;
       view.refresh();

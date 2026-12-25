@@ -95,10 +95,10 @@ describe('Dashboard Recent Projects', () => {
     });
   });
 
-  it('leaves the AI workspace to its item in the sidebar', () => {
+  it('leaves the AI workbench to its item in the sidebar', () => {
     renderDashboard([]);
 
-    expect(screen.queryByRole('button', { name: /AI workspace/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /AI workbench/i })).toBeNull();
   });
 
   it('shows the database logo for a project with a connection', () => {

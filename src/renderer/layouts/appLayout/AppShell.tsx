@@ -366,7 +366,7 @@ export const AppShell: React.FC = () => {
               // typed in the input is still there afterwards.
               <Box
                 component="main"
-                aria-label="AI workspace"
+                aria-label="AI workbench"
                 sx={{
                   flex: 1,
                   minHeight: 0,

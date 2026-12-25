@@ -190,7 +190,7 @@ test.describe('Sidebar Navigation', () => {
     ).toBeVisible();
   });
 
-  test('should place AI Workspace right under Flows', async ({
+  test('should place AI Workbench right under Flows', async ({
     electronApp,
   }) => {
     const mainWindow = await findStableWindow(electronApp);
@@ -201,25 +201,25 @@ test.describe('Sidebar Navigation', () => {
       nav.aiWorkspaceNavItem.boundingBox(),
     ]);
     expect(aiWorkspaceBox!.y).toBeGreaterThan(flowsBox!.y);
-    // The next item down: nothing between Flows and AI Workspace.
+    // The next item down: nothing between Flows and AI Workbench.
     expect(aiWorkspaceBox!.y - flowsBox!.y).toBeLessThan(
       flowsBox!.height * 1.5,
     );
   });
 
-  test('should open the AI workspace next to the sidebar and leave it from there', async ({
+  test('should open the AI workbench next to the sidebar and leave it from there', async ({
     electronApp,
   }) => {
     const mainWindow = await findStableWindow(electronApp);
     const nav = new NavigationSidebarComponent(mainWindow);
-    const workspace = mainWindow.getByRole('main', { name: 'AI workspace' });
+    const workspace = mainWindow.getByRole('main', { name: 'AI workbench' });
     const sqlScreenMarker = mainWindow.locator(
       '[data-testid="sql-connection-select"]',
     );
     // The screens stay mounted under the workspace, hidden with their area;
     // the picker above sits in the side panel, which is only shrunk to 0.
     const screensArea = mainWindow.locator(
-      'main:not([aria-label="AI workspace"])',
+      'main:not([aria-label="AI workbench"])',
     );
 
     await nav.goToSqlEditor();
@@ -246,17 +246,17 @@ test.describe('Sidebar Navigation', () => {
     await nav.expectNotHighlightedItem('ai-workspace');
   });
 
-  test('should maximize and minimize the AI workspace', async ({
+  test('should maximize and minimize the AI workbench', async ({
     electronApp,
   }) => {
     const mainWindow = await findStableWindow(electronApp);
     const nav = new NavigationSidebarComponent(mainWindow);
-    const workspace = mainWindow.getByRole('main', { name: 'AI workspace' });
+    const workspace = mainWindow.getByRole('main', { name: 'AI workbench' });
     const maximize = mainWindow.getByRole('button', {
-      name: 'Maximize the AI workspace',
+      name: 'Maximize the AI workbench',
     });
     const minimize = mainWindow.getByRole('button', {
-      name: 'Minimize the AI workspace',
+      name: 'Minimize the AI workbench',
     });
     const workspaceSettings = mainWindow
       .getByRole('navigation', { name: 'Conversations' })
@@ -304,7 +304,7 @@ test.describe('Sidebar Navigation', () => {
     await expect(workspace).toBeHidden();
   });
 
-  test('should not offer the AI workspace in the top bar', async ({
+  test('should not offer the AI workbench in the top bar', async ({
     electronApp,
   }) => {
     const mainWindow = await findStableWindow(electronApp);
@@ -315,7 +315,7 @@ test.describe('Sidebar Navigation', () => {
       mainWindow.locator('[data-testid="sql-connection-select"]'),
     ).toBeVisible();
     await expect(
-      mainWindow.getByRole('button', { name: 'Open the AI workspace' }),
+      mainWindow.getByRole('button', { name: 'Open the AI workbench' }),
     ).toHaveCount(0);
   });
 

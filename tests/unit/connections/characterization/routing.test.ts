@@ -154,6 +154,122 @@ describe('mysql routing', () => {
     );
     expect(response).toMatchSnapshot();
   });
+
+  it('cancelQuery ends the query on the server and ignores its late result', async () => {
+    let returnLateResult: () => void = () => undefined;
+    const running = {
+      threadId: 42,
+      connection: { stream: { remoteAddress: '10.0.0.7' } },
+      query: jest.fn(
+        () =>
+          new Promise((resolve) => {
+            returnLateResult = () => resolve([[{ 'SLEEP(60)': 0 }], []]);
+          }),
+      ),
+      end: jest.fn().mockResolvedValue(undefined),
+      destroy: jest.fn(),
+    };
+    const killer = {
+      query: jest.fn().mockResolvedValue([{}, undefined]),
+      destroy: jest.fn(),
+    };
+    const create = jest
+      .fn()
+      .mockResolvedValueOnce(running)
+      .mockResolvedValueOnce(killer);
+    (jest.requireActual('mysql2/promise') as any).default.createConnection =
+      create;
+
+    const response = select(
+      clone(FIXTURES.mysql[0].conn),
+      'SELECT SLEEP(60)',
+      'my-q',
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    await ConnectorsService.cancelQuery('my-q');
+    await new Promise((r) => setTimeout(r, 10));
+    returnLateResult();
+
+    await expect(response).resolves.toEqual(
+      expect.objectContaining({ success: false, error: 'Query cancelled' }),
+    );
+    // Closed first, so the driver doesn't raise an error when MySQL drops it
+    expect(running.destroy.mock.invocationCallOrder[0]).toBeLessThan(
+      killer.query.mock.invocationCallOrder[0],
+    );
+    // Same server as the running query, even if the host name has several
+    expect(create.mock.calls[1][0].host).toBe('10.0.0.7');
+    expect(killer.query).toHaveBeenCalledWith({
+      sql: 'KILL 42',
+      timeout: 5000,
+    });
+    expect(killer.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancelQuery while connecting never runs the query', async () => {
+    let finishConnecting: (connection: any) => void = () => undefined;
+    const late = { query: jest.fn(), end: jest.fn(), destroy: jest.fn() };
+    const create = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          finishConnecting = resolve;
+        }),
+    );
+    (jest.requireActual('mysql2/promise') as any).default.createConnection =
+      create;
+
+    const response = select(
+      clone(FIXTURES.mysql[0].conn),
+      'SELECT 1',
+      'my-connecting',
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    await ConnectorsService.cancelQuery('my-connecting');
+    await expect(response).resolves.toEqual(
+      expect.objectContaining({ success: false, error: 'Query cancelled' }),
+    );
+
+    finishConnecting(late);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(late.query).not.toHaveBeenCalled();
+    expect(late.destroy).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['logs when MySQL could not end the query', 'ER_ACCESS_DENIED_ERROR', 1],
+    ['does not log when the query had already ended', 'ER_NO_SUCH_THREAD', 0],
+  ])('cancelQuery %s', async (_label, code, warnings) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    const running = {
+      threadId: 42,
+      connection: { stream: { remoteAddress: '10.0.0.7' } },
+      query: jest.fn(() => new Promise(() => undefined)),
+      end: jest.fn().mockResolvedValue(undefined),
+      destroy: jest.fn(),
+    };
+    const killer = {
+      query: jest
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('failed'), { code })),
+      destroy: jest.fn(),
+    };
+    (jest.requireActual('mysql2/promise') as any).default.createConnection =
+      jest.fn().mockResolvedValueOnce(running).mockResolvedValueOnce(killer);
+
+    const response = select(
+      clone(FIXTURES.mysql[0].conn),
+      'SELECT SLEEP(60)',
+      'my-log',
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    await ConnectorsService.cancelQuery('my-log');
+    await response;
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(warn).toHaveBeenCalledTimes(warnings);
+    expect(killer.destroy).toHaveBeenCalledTimes(1);
+  });
   void mysql2;
 });
 
@@ -180,6 +296,56 @@ describe('sqlite routing', () => {
     await expect(
       ConnectorsService.cancelQuery('sqlite-q'),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('duckdb routing', () => {
+  it('cancelQuery finishes only once the file is closed', async () => {
+    let failQuery: (error: Error) => void = () => undefined;
+    const interrupt = jest.fn();
+    const closeFile = jest.fn();
+    const instance = {
+      connect: async () => ({
+        run: (sql: string) =>
+          sql === 'SELECT 1'
+            ? new Promise((_resolve, reject) => {
+                failQuery = reject;
+              })
+            : Promise.resolve({ getRows: async () => [] }),
+        interrupt,
+        closeSync: jest.fn(),
+      }),
+      closeSync: closeFile,
+    };
+    [
+      jest.requireMock('@duckdb/node-api'),
+      jest.requireMock('../../../../release/app/node_modules/@duckdb/node-api'),
+    ].forEach((duckdb: any) =>
+      duckdb.DuckDBInstance.create.mockResolvedValue(instance),
+    );
+
+    const running = select(clone(FIXTURES.duckdb[0].conn), 'SELECT 1', 'dk-q');
+    await new Promise((r) => setTimeout(r, 10));
+    let cancelDone = false;
+    const cancelling = ConnectorsService.cancelQuery('dk-q').then(() => {
+      cancelDone = true;
+      return undefined;
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(closeFile).not.toHaveBeenCalled();
+    expect(cancelDone).toBe(false);
+
+    // DuckDB can miss the first interrupt, so Stop repeats it
+    await new Promise((r) => setTimeout(r, 150));
+    expect(interrupt.mock.calls.length).toBeGreaterThan(1);
+
+    failQuery(new Error('INTERRUPT Error: Interrupted!'));
+    await cancelling;
+    expect(closeFile).toHaveBeenCalledTimes(1);
+    await expect(running).resolves.toEqual(
+      expect.objectContaining({ success: false, error: 'Query cancelled' }),
+    );
   });
 });
 

@@ -38,6 +38,28 @@ export async function testMySqlConnection(
   }
 }
 
+// Closing our side of the connection doesn't stop the query, so MySQL has to be
+// told to end it, over a second connection.
+async function killMySqlQuery(config: MySqlConnection, threadId: number) {
+  let connection: any = null;
+  try {
+    connection = await mysql.createConnection(createMySqlConfig(config));
+    // Without a time limit, a server that never answers keeps this open forever.
+    await connection.query({ sql: `KILL ${threadId}`, timeout: 5000 });
+  } catch (error: any) {
+    // "No such thread" only means that the query has already ended.
+    if (error?.code !== 'ER_NO_SUCH_THREAD') {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `MySQL: could not end query ${threadId} on ${config.host}, it may still be running:`,
+        error?.message,
+      );
+    }
+  } finally {
+    connection?.destroy();
+  }
+}
+
 export const executeMySqlQuery = async (
   config: MySqlConnection,
   query: string,
@@ -45,19 +67,32 @@ export const executeMySqlQuery = async (
 ): Promise<QueryResponseType> => {
   let connection: any = null;
   try {
-    connection = await mysql.createConnection(createMySqlConfig(config));
+    const connecting = mysql.createConnection(createMySqlConfig(config));
 
-    if (registerCancel) {
-      registerCancel(() => {
-        try {
-          connection.destroy();
-        } catch {
-          /* empty */
+    // The driver can still return a result after Stop, so don't wait for it.
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      registerCancel?.(() => {
+        reject(new Error('Query cancelled'));
+        if (!connection) {
+          // Still connecting: no query to end, only a connection to close.
+          connecting
+            .then((lateConnection) => lateConnection.destroy())
+            .catch(() => undefined);
+          return;
         }
+        // A host name can point to several servers, so go back to the same one.
+        const host = connection.connection.stream.remoteAddress ?? config.host;
+        connection.destroy();
+        killMySqlQuery({ ...config, host }, connection.threadId);
       });
-    }
+    });
 
-    const [rows, rawFields] = await connection.query(query);
+    connection = await Promise.race([connecting, cancelled]);
+
+    const [rows, rawFields] = await Promise.race([
+      connection.query(query),
+      cancelled,
+    ]);
 
     if (Array.isArray(rows)) {
       const data = rows as any[];

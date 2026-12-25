@@ -138,12 +138,12 @@ const SidebarNavItem: React.FC<SidebarNavItemProps> = ({
             component="span"
             sx={{
               position: 'absolute',
-              top: -2,
-              right: isBarExpanded ? 8 : -4,
-              width: 8,
-              height: 8,
+              top: -3,
+              right: isBarExpanded ? 7 : -5,
+              width: 10,
+              height: 10,
               borderRadius: '50%',
-              bgcolor: 'primary.main',
+              bgcolor: 'error.main',
               border: `2px solid ${theme.palette.background.paper}`,
               transform: 'none !important',
             }}

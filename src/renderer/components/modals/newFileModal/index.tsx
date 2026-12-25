@@ -73,6 +73,7 @@ export const NewFileModal: React.FC<Props> = ({
             },
           }}
           fullWidth
+          autoFocus
         />
         <Button type="submit" variant="outlined" disabled={fileName === ''}>
           Save
