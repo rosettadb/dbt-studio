@@ -123,7 +123,11 @@ export const TransferSidebar: React.FC = () => {
       </Box>
       <Box sx={{ flex: 1, overflow: 'auto' }}>
         {runs.length === 0 ? (
-          <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ p: 2, whiteSpace: 'normal' }}
+          >
             Transfers you run are listed here, with what was copied and what the
             Rosetta CLI printed.
           </Typography>

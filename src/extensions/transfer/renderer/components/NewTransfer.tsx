@@ -258,6 +258,7 @@ export const NewTransfer: React.FC = () => {
               startIcon={
                 isPreparing ? <CircularProgress size={14} /> : undefined
               }
+              sx={{ whiteSpace: 'nowrap' }}
               data-testid="transfer-prepare"
             >
               Prepare transfer
