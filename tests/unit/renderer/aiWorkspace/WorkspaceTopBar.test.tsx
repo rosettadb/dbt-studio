@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { WorkspaceTopBar } from '../../../../src/renderer/components/aiWorkspace/WorkspaceTopBar';
 import { WorkspaceControls } from '../../../../src/renderer/components/aiWorkspace/WorkspaceControls';
 
-// The bar above the main area of the AI workspace, and the controls at its
+// The bar above the main area of the AI workbench, and the controls at its
 // right end.
 
 const renderBar = (
@@ -45,7 +45,7 @@ describe('WorkspaceTopBar', () => {
     });
 
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Rosetta AI Workspace' }),
+      screen.getByRole('heading', { level: 1, name: 'Rosetta AI Workbench' }),
     ).toBeVisible();
     // The logo is the one of the Studio sidebar next to the workspace.
     expect(container.querySelector('img')).toBeNull();
@@ -92,7 +92,7 @@ describe('WorkspaceControls', () => {
     expect(slot).not.toBeVisible();
     // The workspace can be minimized from its other pages too
     expect(
-      screen.getByRole('button', { name: 'Maximize the AI workspace' }),
+      screen.getByRole('button', { name: 'Maximize the AI workbench' }),
     ).toBeVisible();
   });
 
@@ -109,13 +109,13 @@ describe('WorkspaceControls', () => {
     const { rerender } = render(controls(false));
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Maximize the AI workspace' }),
+      screen.getByRole('button', { name: 'Maximize the AI workbench' }),
     );
     expect(onToggleMaximized).toHaveBeenCalledTimes(1);
 
     rerender(controls(true));
     fireEvent.click(
-      screen.getByRole('button', { name: 'Minimize the AI workspace' }),
+      screen.getByRole('button', { name: 'Minimize the AI workbench' }),
     );
     expect(onToggleMaximized).toHaveBeenCalledTimes(2);
   });
@@ -134,7 +134,7 @@ describe('WorkspaceControls', () => {
       .map(([element]) => element)
       .find(Boolean) as HTMLElement;
     const maximize = screen.getByRole('button', {
-      name: 'Maximize the AI workspace',
+      name: 'Maximize the AI workbench',
     });
     expect(maximize.compareDocumentPosition(slot)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,

@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { Sidebar } from '../../../../../src/renderer/components/sidebar';
 
-// The AI workspace is an item of the left sidebar, right under Flows, and
+// The AI workbench is an item of the left sidebar, right under Flows, and
 // the sidebar stays next to it. The icons say where the assistant works.
 
 const mockAppContext = {
@@ -59,7 +59,7 @@ beforeEach(() => {
   mockWithNews = new Map();
 });
 
-describe('the AI Workspace item of the sidebar', () => {
+describe('the AI Workbench item of the sidebar', () => {
   it('is right under Flows, and links to the workspace route', () => {
     renderSidebar();
 
@@ -70,7 +70,7 @@ describe('the AI Workspace item of the sidebar', () => {
       ids.indexOf('nav-item-flows') + 1,
     );
     expect(item('ai-workspace')).toHaveAttribute('href', '/app/ai-workspace');
-    expect(item('ai-workspace')).toHaveAccessibleName('AI Workspace');
+    expect(item('ai-workspace')).toHaveAccessibleName('AI Workbench');
   });
 
   it('counts the workspace as the screen in view while it is shown', () => {

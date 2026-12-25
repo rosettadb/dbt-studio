@@ -29,8 +29,8 @@ export const WorkspaceControls: React.FC<WorkspaceControlsProps> = ({
   onToggleMaximized,
 }) => {
   const title = isMaximized
-    ? 'Minimize the AI workspace'
-    : 'Maximize the AI workspace';
+    ? 'Minimize the AI workbench'
+    : 'Maximize the AI workbench';
   return (
     <Box
       sx={{
