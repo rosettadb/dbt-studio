@@ -67,7 +67,7 @@ jest.mock('../../../../src/renderer/components', () => ({
       >
         Fill name
       </button>
-      <button type="button" onClick={handleAddProject}>
+      <button type="button" onClick={() => handleAddProject()}>
         Create project
       </button>
     </div>

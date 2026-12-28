@@ -1,20 +1,36 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { NewProject } from '../../../../src/renderer/components/newProject';
+import {
+  NewProject,
+  type NewProjectStart,
+} from '../../../../src/renderer/components/newProject';
+import { newProjectSources } from '../../../../src/extensionHost/renderer/contributions.renderer';
+import { hubRenderer } from '../../../../src/extensions/hub/renderer';
 import type { ProjectType } from '../../../../src/types/projectTypes';
 
 jest.mock('../../../../assets', () => ({
   icons: {},
 }));
 
+const invoke = jest.fn();
 const setInclude = jest.fn();
 const setSelectedConnection = jest.fn();
+const handleAddProject = jest.fn();
 
-const Wizard: React.FC = () => {
+// The Hub card reaches the wizard the way the Hub extension adds it.
+beforeAll(() => {
+  hubRenderer.activate({
+    ipc: { invoke, on: jest.fn() },
+    newProject: { addSource: newProjectSources.add },
+  } as any);
+});
+
+const Wizard: React.FC<{ startFrom?: NewProjectStart }> = ({ startFrom }) => {
   const [projectType, setProjectType] = React.useState<ProjectType>('dbt');
   return (
     <NewProject
+      startFrom={startFrom}
       defaultProjectPath="/projects"
       setDefaultProjectPath={jest.fn()}
       newProject={{ name: '', createTemplateFolders: true }}
@@ -34,7 +50,7 @@ const Wizard: React.FC = () => {
       isLoadingDatalakes={false}
       navigate={jest.fn()}
       getFiles={jest.fn()}
-      handleAddProject={jest.fn()}
+      handleAddProject={handleAddProject}
       setIsAddingProject={jest.fn()}
       renderConnectionIcon={() => null}
     />
@@ -108,5 +124,61 @@ describe('NewProject type step', () => {
     );
     expect(screen.getByTestId('project-type-step')).toBeInTheDocument();
     open.mockRestore();
+  });
+});
+
+describe('NewProject opened by a link from the Hub', () => {
+  const titanic = { id: 'phihung-titanic', type: 'dataset', name: 'titanic' };
+  const startFrom = { sourceId: 'hub', selected: titanic };
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('starts on the details of the product, with Create as the last step', () => {
+    render(<Wizard startFrom={startFrom} />);
+
+    expect(screen.getByTestId('project-start-from')).toHaveTextContent(
+      'From the Hub: titanic',
+    );
+    expect(screen.getByTestId('project-name-input')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+  });
+
+  it('has the Hub create the project and blocks the buttons meanwhile', async () => {
+    let finish = () => {};
+    handleAddProject.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<Wizard startFrom={startFrom} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(screen.getByRole('button', { name: 'Creating...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+
+    const [createFromSource] = handleAddProject.mock.calls[0];
+    await createFromSource({ projectPath: '/projects/trip', name: 'trip' });
+    expect(invoke).toHaveBeenCalledWith('hub:create-project', {
+      productId: 'phihung-titanic',
+      projectPath: '/projects/trip',
+      connectionId: undefined,
+    });
+
+    await act(async () => finish());
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+  });
+
+  it('goes back to the cards, where a blank project no longer uses the product', () => {
+    render(<Wizard startFrom={startFrom} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('project-type-step')).toBeInTheDocument();
+
+    fireEvent.click(card(/dbt Project/));
+    expect(screen.queryByTestId('project-start-from')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
   });
 });

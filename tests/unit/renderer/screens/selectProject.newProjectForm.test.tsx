@@ -2,9 +2,12 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 
 import SelectProject from '../../../../src/renderer/screens/selectProject';
+import { newProjectSources } from '../../../../src/extensionHost/renderer/contributions.renderer';
+import { defaultTemplateItems } from '../../../../src/shared/projectTypes';
 
 const mockNavigate = jest.fn();
 const mockUseLocation = jest.fn();
+const mockNewProject = jest.fn();
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
@@ -38,7 +41,10 @@ jest.mock('../../../../src/renderer/components', () => ({
   AddConnectionModal: () => null,
   CloneRepoModal: () => null,
   GetStartedModal: () => null,
-  NewProject: () => 'new project form',
+  NewProject: (props: any) => {
+    mockNewProject(props);
+    return 'new project form';
+  },
   Icon: () => null,
 }));
 
@@ -89,5 +95,36 @@ describe('Projects page new project form on arrival', () => {
     expect(screen.getByText('alpha_project')).toBeInTheDocument();
     expect(screen.queryByText('new project form')).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the form on what a link from a website brought', () => {
+    const source = newProjectSources.add({
+      id: 'hub',
+      projectType: () => 'analytics',
+    } as any);
+    const startFrom = { sourceId: 'hub', selected: { id: 'titanic' } };
+    mockUseLocation.mockReturnValue({
+      pathname: '/app/select-project',
+      key: 'link-1',
+      state: { startFrom },
+    });
+
+    render(<SelectProject />);
+
+    expect(screen.getByText('new project form')).toBeInTheDocument();
+    // The items are those of the product's type: Back leads to a blank
+    // project of it.
+    expect(mockNewProject).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        startFrom: { ...startFrom, key: 'link-1' },
+        projectType: 'analytics',
+        include: defaultTemplateItems('analytics'),
+      }),
+    );
+    expect(mockNavigate).toHaveBeenCalledWith('/app/select-project', {
+      replace: true,
+      state: {},
+    });
+    source.dispose();
   });
 });
