@@ -16,7 +16,10 @@ import {
   FlowfileService,
 } from './services';
 import { copyAssetsToUserData } from './utils/fileHelper';
-import { receiveNewProjectLink } from './utils/newProjectLink';
+import {
+  receiveNewProjectLink,
+  takeNewProjectLink,
+} from './utils/newProjectLink';
 import { MCPClientManager } from './services/ai/mcp/mcpClientManager';
 import { extensionHost } from '../extensionHost/main/index.main';
 import {
@@ -322,7 +325,13 @@ if (!gotTheLock) {
 }
 
 ipcMain.handle('windows:closeSetup', () => {
-  app.relaunch();
+  // A link that came during the setup opens after the restart.
+  const link = takeNewProjectLink();
+  const args = process.argv
+    .slice(1)
+    .filter((arg) => !arg.startsWith('rosetta://'));
+  if (link) args.push(`rosetta://${link.sourceId}/${link.itemId}`);
+  app.relaunch({ args });
   app.quit();
 });
 

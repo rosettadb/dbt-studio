@@ -150,7 +150,7 @@ export default class ProjectsService {
   }
 
   static async addProjectFromVCS({
-    path: projectPath,
+    path: folder,
     name,
     connectionId,
   }: {
@@ -158,9 +158,10 @@ export default class ProjectsService {
     name: string;
     connectionId?: string;
   }) {
-    // A clone with dbt_project.yml is a dbt project (git.service already
-    // points `path` at it); any other repo is an Analytics project
-    const { type } = await ProjectTypesService.detectType(projectPath);
+    // A repository with dbt_project.yml is a dbt project, also when that is
+    // in a subfolder; any other repo is an Analytics project
+    const { type, root: projectPath } =
+      await ProjectTypesService.detectType(folder);
 
     // The type may name the project itself and write the name into its own
     // files (dbt: the repository's name, in dbt_project.yml).

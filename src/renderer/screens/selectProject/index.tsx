@@ -189,7 +189,10 @@ const SelectProject: React.FC = () => {
       ?.startFrom;
     const source = start && newProjectSources.get(start.sourceId);
     if (!source) return;
-    setNewProjectType(source.projectType(start.selected));
+    const type = source.projectType(start.selected);
+    setNewProjectType(type);
+    // For Back, which leads to the blank project types.
+    setNewProjectInclude(defaultTemplateItems(type));
     setSelectedConnection('');
     setConnectionType('standard');
     setStartFrom({ ...start, key: location.key });
