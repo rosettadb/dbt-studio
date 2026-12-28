@@ -180,7 +180,8 @@ export const NewProject: React.FC<NewProjectProps> = ({
     sources.find(({ id }) => id === startFrom?.sourceId),
   );
   const steps = source ? ['Type', source.stepLabel, 'Details'] : STEPS;
-  const detailsStep = steps.indexOf('Details');
+  // The last one: a source may call its own step the same.
+  const detailsStep = steps.lastIndexOf('Details');
   const [activeStep, setActiveStep] = React.useState(source ? detailsStep : 0);
   const [nameError, setNameError] = React.useState<string>();
   const [isCreating, setIsCreating] = React.useState(false);

@@ -71,6 +71,27 @@ describe('NewProjectLinkListener', () => {
     expect(unsubscribe).toHaveBeenCalled();
   });
 
+  it('opens only the newest link when an older product loads slower', async () => {
+    let finishOlder: (value: unknown) => void = () => {};
+    load.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishOlder = resolve;
+      }),
+    );
+    (takeNewProjectLink as jest.Mock)
+      .mockResolvedValueOnce({ sourceId: 'hub', itemId: 'older' })
+      .mockResolvedValueOnce(link);
+    render(<NewProjectLinkListener />);
+    await waitFor(() => expect(load).toHaveBeenCalledWith('older'));
+
+    const [onLink] = (subscribeToNewProjectLinks as jest.Mock).mock.calls[0];
+    await act(async () => onLink());
+    await expectWizard();
+    await act(async () => finishOlder({ id: 'older', name: 'older' }));
+
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves the link waiting during the first setup', () => {
     mockPathname = '/setup';
     render(<NewProjectLinkListener />);

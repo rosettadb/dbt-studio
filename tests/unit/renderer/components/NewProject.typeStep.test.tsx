@@ -171,6 +171,19 @@ describe('NewProject opened by a link from the Hub', () => {
     expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
   });
 
+  it('shows the details last, also when the catalog step has the same name', () => {
+    const source = newProjectSources.add({
+      ...newProjectSources.get('hub')!,
+      id: 'other',
+      stepLabel: 'Details',
+    });
+    render(<Wizard startFrom={{ ...startFrom, sourceId: 'other' }} />);
+
+    expect(screen.getByTestId('project-name-input')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
+    source.dispose();
+  });
+
   it('goes back to the cards, where a blank project no longer uses the product', () => {
     render(<Wizard startFrom={startFrom} />);
 

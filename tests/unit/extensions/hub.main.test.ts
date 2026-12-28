@@ -12,18 +12,27 @@ import { createProjectFromHub } from '../../../src/extensions/hub/main/hubProjec
 import { ProjectsService } from '../../../src/extensionApi/studioMain/projectsService';
 
 jest.mock('../../../src/extensionApi/studioMain/projectsService', () => ({
-  ProjectsService: { addProject: jest.fn(), addProjectFromVCS: jest.fn() },
+  ProjectsService: {
+    addProject: jest.fn(),
+    addProjectFromVCS: jest.fn(),
+    loadProjects: jest.fn(),
+    removeProjectFromList: jest.fn(),
+  },
 }));
 
 const API = 'https://cloud.rosettadb.io/api/products';
 const addProject = ProjectsService.addProject as jest.Mock;
 const addProjectFromVCS = ProjectsService.addProjectFromVCS as jest.Mock;
+const loadProjects = ProjectsService.loadProjects as jest.Mock;
+const removeProjectFromList =
+  ProjectsService.removeProjectFromList as jest.Mock;
 const fetchMock = jest.fn();
 
 // jsdom has no Response: the parts of one that the Hub reads.
-const reply = (body: string | Buffer, status = 200) => ({
-  ok: status < 400,
+const reply = (body: string | Buffer, status = 200, location = '') => ({
+  ok: status < 300,
   status,
+  headers: { get: () => location || null },
   json: async () => JSON.parse(body.toString()),
   text: async () => body.toString(),
   arrayBuffer: async () => Buffer.from(body),
@@ -35,6 +44,7 @@ let answers: Record<string, () => ReturnType<typeof reply>>;
 let root: string;
 let projectPath: string;
 
+const redirect = (location: string) => () => reply('', 302, location);
 const json = (body: unknown) => () => reply(JSON.stringify(body));
 const requested = () => fetchMock.mock.calls.map(([url]) => String(url));
 const read = (...parts: string[]) =>
@@ -75,11 +85,17 @@ const project = {
 beforeEach(() => {
   jest.clearAllMocks();
   answers = {};
-  fetchMock.mockImplementation(async (url: string) => {
-    const answer = answers[url];
-    if (!answer) return reply('', 404);
-    return answer();
-  });
+  fetchMock.mockImplementation(
+    async (url: string, options?: { redirect?: string }) => {
+      const response = answers[url]?.() ?? reply('', 404);
+      const location = response.headers.get();
+      // The real one follows redirects by itself, unless told not to.
+      return location && options?.redirect !== 'manual'
+        ? fetchMock(location)
+        : response;
+    },
+  );
+  loadProjects.mockResolvedValue([]);
   global.fetch = fetchMock;
   // jsdom has its own Uint8Array, so adm-zip would not take a Buffer for one.
   global.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor;
@@ -140,6 +156,50 @@ describe('downloads', () => {
   ])('never asks %s', async (url) => {
     await expect(download(url)).rejects.toThrow(/does not download/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://codeload.github.com/jaffle/zip/abc',
+    'https://us.aws.cdn.hf.co/file',
+    'https://cas-bridge.xethub.hf.co/file',
+    'https://cdn-lfs.huggingface.co/file',
+  ])('follows a redirect to %s', async (target) => {
+    answers['https://github.com/a.zip'] = redirect(target);
+    answers[target] = () => reply('content');
+    const response = await download('https://github.com/a.zip');
+    await expect(response.text()).resolves.toBe('content');
+  });
+
+  it('follows a redirect without a host', async () => {
+    answers['https://huggingface.co/a/b.csv'] = redirect('/c/b.csv');
+    answers['https://huggingface.co/c/b.csv'] = () => reply('content');
+    const response = await download('https://huggingface.co/a/b.csv');
+    await expect(response.text()).resolves.toBe('content');
+  });
+
+  it.each([
+    'http://github.com/file',
+    'https://example.com/file',
+    'http://127.0.0.1/file',
+    'https://cdn.hf.co.example.com/file',
+    'https://fakehf.co/file',
+  ])('never follows a redirect to %s', async (target) => {
+    answers['https://github.com/a.zip'] = redirect(target);
+    answers[target] = () => reply('secret');
+    await expect(download('https://github.com/a.zip')).rejects.toThrow(
+      /does not download/,
+    );
+    expect(requested()).toEqual(['https://github.com/a.zip']);
+  });
+
+  it('gives up on redirects that never end', async () => {
+    answers['https://github.com/a'] = redirect('https://github.com/b');
+    answers['https://github.com/b'] = redirect('https://github.com/a');
+    // The fake one would go round forever without the limit.
+    fetchMock.mockImplementation(async (url: string) => answers[url]());
+    await expect(download('https://github.com/a')).rejects.toThrow(
+      /too many redirects/,
+    );
   });
 
   it('keeps files inside the project', () => {
@@ -231,6 +291,88 @@ describe('creating a project from a product', () => {
       name: 'my_project',
       connectionId: 'pg-1',
     });
+  });
+
+  describe('when it fails halfway', () => {
+    const stale = { id: '0', path: 'the same folder, from before' };
+    const zip = new AdmZip();
+    zip.addFile('jaffle-abc/dbt_project.yml', Buffer.from('name: jaffle\n'));
+
+    beforeEach(() => {
+      stale.path = projectPath;
+      loadProjects.mockResolvedValueOnce([stale]);
+      answers[`${API}/titanic`] = json(dataset);
+      answers['https://huggingface.co/train.csv'] = () => reply('a');
+      answers['https://huggingface.co/test.csv'] = () => reply('b');
+      answers[`${API}/basic-dbt`] = json(pipeline);
+      answers[pipeline.download.url] = () => reply('steps: []');
+      answers[`${API}/jaffle-shop`] = json(project);
+      answers[project.download.url] = () => reply(zip.toBuffer());
+    });
+
+    it.each([
+      ['titanic', 'data'],
+      ['basic-dbt', 'rosetta'],
+    ])(
+      'removes the project of %s, whose files could not be added',
+      async (productId, blocked) => {
+        addProject.mockImplementation(async (folder: string) => {
+          fs.mkdirSync(folder, { recursive: true });
+          // A file where the folder has to come.
+          fs.writeFileSync(path.join(folder, blocked), '');
+          const saved = { id: '1', path: folder };
+          loadProjects.mockResolvedValue([stale, saved]);
+          return saved;
+        });
+
+        await expect(create(productId)).rejects.toThrow();
+
+        expect(fs.readdirSync(root)).toEqual([]);
+        expect(removeProjectFromList.mock.calls).toEqual([['1']]);
+        expect(requested()).not.toContain(`${API}/${productId}/use`);
+      },
+    );
+
+    it('removes a project saved in a subfolder of its repository', async () => {
+      addProjectFromVCS.mockImplementation(async () => {
+        const nested = path.join(projectPath, 'transform');
+        const other = { id: '2', path: `${projectPath}_other` };
+        loadProjects.mockResolvedValue([
+          stale,
+          { id: '1', path: nested },
+          other,
+        ]);
+        throw new Error('no connection');
+      });
+
+      await expect(create('jaffle-shop')).rejects.toThrow('no connection');
+
+      expect(fs.readdirSync(root)).toEqual([]);
+      expect(removeProjectFromList.mock.calls).toEqual([['1']]);
+    });
+
+    it.each([
+      ['titanic', 'https://huggingface.co/train.csv'],
+      ['basic-dbt', pipeline.download.url],
+      ['jaffle-shop', project.download.url],
+    ])(
+      'keeps files that came into the folder while %s was downloading',
+      async (productId, url) => {
+        const answer = answers[url];
+        answers[url] = () => {
+          fs.mkdirSync(projectPath);
+          fs.writeFileSync(path.join(projectPath, 'mine.txt'), 'keep');
+          return answer();
+        };
+
+        await expect(create(productId)).rejects.toThrow(/isn't empty/);
+
+        expect(fs.readdirSync(root)).toEqual(['my_project']);
+        expect(fs.readdirSync(projectPath)).toEqual(['mine.txt']);
+        expect(addProject).not.toHaveBeenCalled();
+        expect(addProjectFromVCS).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('never writes into a folder that has files', async () => {

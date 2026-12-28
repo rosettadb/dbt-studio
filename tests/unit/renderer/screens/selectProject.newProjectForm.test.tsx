@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import SelectProject from '../../../../src/renderer/screens/selectProject';
 import { newProjectSources } from '../../../../src/extensionHost/renderer/contributions.renderer';
@@ -8,6 +8,8 @@ import { defaultTemplateItems } from '../../../../src/shared/projectTypes';
 const mockNavigate = jest.fn();
 const mockUseLocation = jest.fn();
 const mockNewProject = jest.fn();
+const mockSelectProject = jest.fn();
+const mockRefetchProjects = jest.fn();
 
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
@@ -20,13 +22,14 @@ jest.mock('../../../../src/renderer/controllers', () => {
     useDeleteProject: mutation,
     useRemoveProjectFromList: mutation,
     useFilePicker: mutation,
-    useSelectProject: mutation,
+    useSelectProject: () => ({ mutateAsync: mockSelectProject }),
     useUpdateProject: mutation,
     useGetConnections: () => ({ data: [], isLoading: false }),
     useDuckLakeInstances: () => ({ data: [], isLoading: false }),
     useGetSettings: () => ({ data: { projectsDirectory: '/projects' } }),
     useGetProjects: () => ({
       data: [{ id: '1', name: 'alpha_project', path: '/projects/alpha' }],
+      refetch: mockRefetchProjects,
     }),
     useGetProjectGitSummary: () => ({ data: undefined, isLoading: false }),
   };
@@ -125,6 +128,56 @@ describe('Projects page new project form on arrival', () => {
       replace: true,
       state: {},
     });
+    source.dispose();
+  });
+
+  it('stays on a newer link when the project of an older one is ready', async () => {
+    const source = newProjectSources.add({
+      id: 'hub',
+      projectType: () => 'analytics',
+    } as any);
+    const openLink = (key: string) =>
+      mockUseLocation.mockReturnValue({
+        pathname: '/app/select-project',
+        key,
+        state: { startFrom: { sourceId: 'hub', selected: { id: key } } },
+      });
+    const wizard = () => mockNewProject.mock.lastCall[0];
+    openLink('older');
+    const { rerender } = render(<SelectProject />);
+    act(() => wizard().setNewProject({ name: 'older_project' }));
+
+    let finish: (value: unknown) => void = () => {};
+    let creating: Promise<void> | undefined;
+    act(() => {
+      creating = wizard().handleAddProject(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    });
+    openLink('newer');
+    rerender(<SelectProject />);
+    act(() => wizard().setNewProject({ name: 'newer_project' }));
+    await act(async () => {
+      finish({ id: '9', name: 'older_project' });
+      await creating;
+    });
+
+    expect(screen.getByText('new project form')).toBeInTheDocument();
+    expect(wizard()).toMatchObject({
+      startFrom: { key: 'newer' },
+      newProject: { name: 'newer_project' },
+      projectType: 'analytics',
+    });
+    expect(mockSelectProject).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalledWith(
+      '/app/dbt-project',
+      expect.anything(),
+    );
+    // The project list still shows it.
+    expect(mockRefetchProjects).toHaveBeenCalled();
     source.dispose();
   });
 });

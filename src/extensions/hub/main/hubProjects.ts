@@ -23,6 +23,37 @@ const assertNewFolder = async (folder: string): Promise<void> => {
   }
 };
 
+/**
+ * Runs `create`, which fills the folder and saves the project in Studio. When
+ * it fails, neither the folder nor the project stays.
+ */
+const createInNewFolder = async (
+  folder: string,
+  create: () => Promise<Project>,
+): Promise<Project> => {
+  // Again: something may have come into it during the download.
+  await assertNewFolder(folder);
+  const savedBefore = (await ProjectsService.loadProjects()).map(
+    ({ id }) => id,
+  );
+  try {
+    return await create();
+  } catch (error) {
+    // The folder was new or empty, so everything in it is from `create`.
+    await fs.promises
+      .rm(folder, { recursive: true, force: true })
+      .catch(() => {});
+    // A dbt project may be in a subfolder of its repository.
+    const saved = (await ProjectsService.loadProjects()).find(
+      (project) =>
+        !savedBefore.includes(project.id) &&
+        `${project.path}${path.sep}`.startsWith(`${folder}${path.sep}`),
+    );
+    if (saved) await ProjectsService.removeProjectFromList(saved.id);
+    throw error;
+  }
+};
+
 type CreateProject = (
   product: HubProduct,
   projectPath: string,
@@ -43,15 +74,17 @@ const createFromPipeline: CreateProject = async (
   );
   const content = await (await download(product.download.url)).text();
 
-  const project = await ProjectsService.addProject(
-    projectPath,
-    connectionId,
-    true,
-    'dbt',
-  );
-  await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await fs.promises.writeFile(target, content);
-  return project;
+  return createInNewFolder(projectPath, async () => {
+    const project = await ProjectsService.addProject(
+      projectPath,
+      connectionId,
+      true,
+      'dbt',
+    );
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, content);
+    return project;
+  });
 };
 
 const createFromDataset: CreateProject = async (
@@ -77,21 +110,23 @@ const createFromDataset: CreateProject = async (
       await downloadTo(file.url, target);
     }
 
-    const project = await ProjectsService.addProject(
-      projectPath,
-      connectionId,
-      true,
-      'analytics',
-    );
-    // eslint-disable-next-line no-restricted-syntax
-    for (const file of files) {
-      const target = resolveInside(path.join(projectPath, 'data'), file.path);
-      // eslint-disable-next-line no-await-in-loop
-      await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      // eslint-disable-next-line no-await-in-loop
-      await fs.promises.rename(resolveInside(downloaded, file.path), target);
-    }
-    return project;
+    return await createInNewFolder(projectPath, async () => {
+      const project = await ProjectsService.addProject(
+        projectPath,
+        connectionId,
+        true,
+        'analytics',
+      );
+      // eslint-disable-next-line no-restricted-syntax
+      for (const file of files) {
+        const target = resolveInside(path.join(projectPath, 'data'), file.path);
+        // eslint-disable-next-line no-await-in-loop
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        // eslint-disable-next-line no-await-in-loop
+        await fs.promises.rename(resolveInside(downloaded, file.path), target);
+      }
+      return project;
+    });
   } finally {
     await fs.promises.rm(downloaded, { recursive: true, force: true });
   }
@@ -115,7 +150,7 @@ const createFromProject: CreateProject = async (
       entry,
     }));
 
-  try {
+  return createInNewFolder(projectPath, async () => {
     // eslint-disable-next-line no-restricted-syntax
     for (const { target, entry } of files) {
       // eslint-disable-next-line no-await-in-loop
@@ -123,18 +158,14 @@ const createFromProject: CreateProject = async (
       // eslint-disable-next-line no-await-in-loop
       await fs.promises.writeFile(target, entry.getData());
     }
-  } catch (error) {
-    // The folder was new or empty, so everything in it is from the archive.
-    await fs.promises.rm(projectPath, { recursive: true, force: true });
-    throw error;
-  }
 
-  // The same as for a cloned repository: finds out the project's type and
-  // puts its new name into its files.
-  return ProjectsService.addProjectFromVCS({
-    path: projectPath,
-    name: path.basename(projectPath),
-    connectionId,
+    // The same as for a cloned repository: finds out the project's type and
+    // puts its new name into its files.
+    return ProjectsService.addProjectFromVCS({
+      path: projectPath,
+      name: path.basename(projectPath),
+      connectionId,
+    });
   });
 };
 

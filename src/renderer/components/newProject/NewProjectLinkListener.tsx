@@ -19,9 +19,11 @@ export const NewProjectLinkListener: React.FC = () => {
 
   React.useEffect(() => {
     if (isSetup) return undefined;
+    let newestLink: unknown;
     const openWizard = async () => {
       const link = await takeNewProjectLink();
       if (!link) return;
+      newestLink = link;
       const source = newProjectSources.get(link.sourceId);
       if (!source) {
         toast.error(
@@ -31,6 +33,8 @@ export const NewProjectLinkListener: React.FC = () => {
       }
       try {
         const selected = await source.load(link.itemId);
+        // Another one was clicked while this one loaded.
+        if (newestLink !== link) return;
         const startFrom: NewProjectStart = { sourceId: source.id, selected };
         navigate('/app/select-project', { state: { startFrom } });
       } catch (error) {

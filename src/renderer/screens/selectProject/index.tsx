@@ -141,7 +141,7 @@ const SelectProject: React.FC = () => {
 
   const { mutateAsync: selectProject } = useSelectProject();
   const { data: settings } = useGetSettings();
-  const { data: projects = [] } = useGetProjects();
+  const { data: projects = [], refetch: refetchProjects } = useGetProjects();
   const { data: connections = [], isLoading: isLoadingConnections } =
     useGetConnections();
   const { data: datalakeInstances = [], isLoading: isLoadingDatalakes } =
@@ -182,6 +182,7 @@ const SelectProject: React.FC = () => {
   const [startFrom, setStartFrom] = React.useState<
     (NewProjectStart & { key: string }) | null
   >(null);
+  const newestLinkKey = React.useRef<string>();
   const { mutate: getFiles } = useFilePicker();
 
   React.useEffect(() => {
@@ -196,6 +197,7 @@ const SelectProject: React.FC = () => {
     setSelectedConnection('');
     setConnectionType('standard');
     setStartFrom({ ...start, key: location.key });
+    newestLinkKey.current = location.key;
     setIsAddingProject(true);
     navigate(location.pathname, { replace: true, state: {} });
   }, [location.state]);
@@ -381,6 +383,7 @@ const SelectProject: React.FC = () => {
       return;
     }
 
+    const linkKey = newestLinkKey.current;
     try {
       const projectPath = path.join(defaultProjectPath, newProject.name);
 
@@ -434,6 +437,13 @@ const SelectProject: React.FC = () => {
             type: newProjectType,
             include: newProjectInclude,
           });
+
+      // A link opened a new wizard meanwhile: leave that one alone.
+      if (newestLinkKey.current !== linkKey) {
+        toast.success(`Project ${project.name} created successfully!`);
+        refetchProjects();
+        return;
+      }
 
       await selectProject({ projectId: project.id });
 
