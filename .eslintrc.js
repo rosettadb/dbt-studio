@@ -103,6 +103,7 @@ module.exports = {
                 'media',
                 'ai-providers',
                 'voice',
+                'hub',
               ].map((id) => ({
                 target: `./src/extensions/${id}`,
                 from: './src/extensions',

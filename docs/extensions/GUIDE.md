@@ -94,6 +94,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.statusBar.addItem(item)` | An entry at the right end of the status bar |
 | `api.console.addCommand(command)` | A tool the user can run by name from the CONSOLE panel of the project screen |
 | `api.projectTypes.register(definition, ui)` | A kind of project and its icon (section 6.5) |
+| `api.newProject.addSource(source)` | Something to start from in the New Project wizard, next to the project types (section 4.7) |
 | `api.setup.addItem(item)` | Questions and an install row in the first-run setup wizard |
 | `api.projectMenu.addItem(item)` | An entry in the dropdown of the project's Run button, in the top bar |
 | `api.projectMenu.addGroup(group)` | Several such entries that share state, from one component |
@@ -480,6 +481,26 @@ api.console.addCommand({
 `resolve` returns the command line that is actually run: the tool's real path in place of its name, in the folder it must run in.
 
 **A settings page in an existing group.** `order` places a page among the built-in pages of its `category` (in "Plugins": dbt 100, Python 200, Rosetta CLI 300, DuckDB 400, Flowfile 500). A page without an order comes after them.
+
+**Something to start a new project from.** A source is a card next to the project types in the New Project wizard, for a catalog of templates or examples on a website. The card opens the catalog; the link `rosetta://<id of the source>/<id of the item>` on the website brings the user back to Studio, on the Details step:
+
+```tsx
+api.newProject.addSource({
+  id: 'my-templates',                    // the link is rosetta://my-templates/<item>
+  title: 'From my templates',
+  description: 'Start from one of our templates.',
+  Icon: MyIcon,                          // receives { size }
+  openCatalog: () => window.open('https://example.com/templates', '_blank'),
+  stepLabel: 'Template',
+  load: (itemId) => ipc.invoke('mytemplates:get', itemId),
+  nameOf: (template) => template.name,   // shown above the details
+  projectType: (template) => 'dbt',      // decides which connections Details offers
+  create: (template, { projectPath, name, connectionId }) =>
+    ipc.invoke('mytemplates:create', template.id, projectPath, connectionId),
+});
+```
+
+Any website can open such a link, so `load` must look the item up at a place you trust. `create` runs when the user clicks Create: it makes the files, saves the project (`ProjectsService.addProject` or `addProjectFromVCS` in the main half) and returns it; Studio then opens it. An error that either throws is shown to the user. `src/extensions/hub/` is the example.
 
 **The first-run setup wizard.** An item is a few questions and what is then installed for the answers:
 
@@ -1400,6 +1421,8 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 
 **Voice** (`src/extensions/voice/`) has a UI half only and can be switched off. It holds dictation, reading answers aloud and voice mode for the assistant, built on `api.ai.speech` and `api.ai.chat` (section 4.9).
 
+**Rosetta Hub** (`src/extensions/hub/`) can be switched off. It adds "From the Hub" to the New Project wizard, which opens the Hub on Rosetta Cloud. "Open in Studio" there comes back to the wizard, and the main half downloads the product and makes the project from it.
+
 **AI Providers** (`src/extensions/ai-providers/`) is always on. It holds the seven kinds of AI provider Studio ships with (OpenAI, ChatGPT sign-in, Anthropic, Gemini, Ollama, LM Studio, OpenAI-compatible): how each builds, lists and tests its models (`main/providers/`), the whole ChatGPT sign-in with its own channels (`main/chatgpt/`, `renderer/chatgpt/`), and how each kind shows in the dialog, on its card and in the chat (`renderer/providers.ts`).
 
 The first internal extension is **Pipelines** (`src/extensions/pipeline/`): `manifest.shared.ts` is its manifest and `renderer/index.ts` its `activate`, which shows most UI injection points in use. Its main half has the local runner, the pipeline templates, and the pipeline tools of the project agent (`main/pipelineToolset.ts`).
@@ -1435,6 +1458,7 @@ Where to look for a real example of each injection point:
 | Status bar entry, a settings page placed by `order` | `src/extensions/rosetta-cli/renderer/index.ts` |
 | File tree icon | `src/extensions/dbt-charts/renderer/index.ts` |
 | A kind of project | `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts`, `renderer/dbtProjectTypeUi.tsx` |
+| Something to start a new project from | `src/extensions/hub/renderer/index.tsx` |
 | Questions and an install row in the setup wizard | `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` |
 | Start-up task, factory reset target, exports for other extensions, the command of an MCP server, reacting to a saved file | `src/extensions/rosetta-cli/main/index.ts` |
 | Taking part in dbt projects with a file of your own | `src/extensions/rosetta-cli/main/project/mainConfParticipant.ts` |

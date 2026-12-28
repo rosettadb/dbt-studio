@@ -25,6 +25,7 @@ import {
   fileTreeIcons,
   fileTreeRowActions,
   navigationItems,
+  newProjectSources,
   projectMenuGroups,
   projectMenuItems,
   schemaViewRegistry,
@@ -422,6 +423,9 @@ export class ExtensionHostRenderer {
             throw error;
           }
         },
+      },
+      newProject: {
+        addSource: (source) => track(newProjectSources.add(source)),
       },
       setup: {
         addItem: (item) => track(setupItems.add(item)),

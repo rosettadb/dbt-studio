@@ -54,7 +54,15 @@ export type SettingsChannels =
   | 'kisql:uninstall'
   | 'kisql:check';
 
+/** What a `rosetta://<source>/<item>` link starts a new project from. */
+export interface NewProjectLink {
+  sourceId: string;
+  itemId: string;
+}
+
 export type ProjectChannels =
+  | 'project:newProjectLinkReceived' // main → renderer: a link waits, take it
+  | 'project:takeNewProjectLink'
   | 'projects:changed' // main → renderer: the assistant created or selected a project
   | 'project:get'
   | 'project:list'
