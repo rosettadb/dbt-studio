@@ -192,6 +192,19 @@ describe('downloads', () => {
     expect(requested()).toEqual(['https://github.com/a.zip']);
   });
 
+  it.each([404, 503])(
+    'does not follow the address that comes with error %s',
+    async (status) => {
+      answers['https://github.com/a.zip'] = () =>
+        reply('', status, 'https://github.com/error-page');
+      answers['https://github.com/error-page'] = () => reply('sorry');
+      await expect(download('https://github.com/a.zip')).rejects.toThrow(
+        `failed with error ${status}`,
+      );
+      expect(requested()).toEqual(['https://github.com/a.zip']);
+    },
+  );
+
   it('gives up on redirects that never end', async () => {
     answers['https://github.com/a'] = redirect('https://github.com/b');
     answers['https://github.com/b'] = redirect('https://github.com/a');
@@ -290,6 +303,43 @@ describe('creating a project from a product', () => {
       path: projectPath,
       name: 'my_project',
       connectionId: 'pg-1',
+    });
+  });
+
+  describe('when the folder it downloaded to cannot be removed', () => {
+    let log: jest.SpyInstance;
+
+    beforeEach(() => {
+      const { rm } = fs.promises;
+      jest.spyOn(fs.promises, 'rm').mockImplementation(async (...args) => {
+        if (String(args[0]).includes('.rosetta-hub-')) throw new Error('EBUSY');
+        return rm(...args);
+      });
+      log = jest.spyOn(console, 'error').mockImplementation(() => {});
+      answers[`${API}/titanic`] = json(dataset);
+      answers['https://huggingface.co/train.csv'] = () => reply('a');
+      answers['https://huggingface.co/test.csv'] = () => reply('b');
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('still returns the project', async () => {
+      await expect(create('titanic')).resolves.toMatchObject({ id: '1' });
+      expect(read('data', 'train.csv')).toBe('a');
+      expect(log).toHaveBeenCalled();
+    });
+
+    it('still says why the project could not be created', async () => {
+      addProject.mockRejectedValue(new Error('no connection'));
+      await expect(create('titanic')).rejects.toThrow('no connection');
+    });
+
+    it('still says it when the project list cannot be read either', async () => {
+      addProject.mockImplementation(async () => {
+        loadProjects.mockRejectedValue(new Error('no database'));
+        throw new Error('no connection');
+      });
+      await expect(create('titanic')).rejects.toThrow('no connection');
     });
   });
 

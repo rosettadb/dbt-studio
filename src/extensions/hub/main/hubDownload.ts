@@ -41,8 +41,9 @@ export const download = async (url: string): Promise<Response> => {
       );
     }
     if (response.ok) return response;
+    const isRedirect = response.status >= 300 && response.status < 400;
     const location = response.headers.get('location');
-    if (!location) {
+    if (!isRedirect || !location) {
       throw new Error(
         `The download from ${hostname} failed with error ${response.status}.`,
       );

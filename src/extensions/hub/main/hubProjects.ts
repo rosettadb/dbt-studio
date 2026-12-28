@@ -23,6 +23,13 @@ const assertNewFolder = async (folder: string): Promise<void> => {
   }
 };
 
+// What stays behind is logged only: the user has to see how creating the
+// project itself went.
+const logCleanupError = (error: unknown) => {
+  // eslint-disable-next-line no-console
+  console.error('[Hub] Could not clean up:', error);
+};
+
 /**
  * Runs `create`, which fills the folder and saves the project in Studio. When
  * it fails, neither the folder nor the project stays.
@@ -42,14 +49,18 @@ const createInNewFolder = async (
     // The folder was new or empty, so everything in it is from `create`.
     await fs.promises
       .rm(folder, { recursive: true, force: true })
-      .catch(() => {});
-    // A dbt project may be in a subfolder of its repository.
-    const saved = (await ProjectsService.loadProjects()).find(
-      (project) =>
-        !savedBefore.includes(project.id) &&
-        `${project.path}${path.sep}`.startsWith(`${folder}${path.sep}`),
-    );
-    if (saved) await ProjectsService.removeProjectFromList(saved.id);
+      .catch(logCleanupError);
+    try {
+      // A dbt project may be in a subfolder of its repository.
+      const saved = (await ProjectsService.loadProjects()).find(
+        (project) =>
+          !savedBefore.includes(project.id) &&
+          `${project.path}${path.sep}`.startsWith(`${folder}${path.sep}`),
+      );
+      if (saved) await ProjectsService.removeProjectFromList(saved.id);
+    } catch (cleanupError) {
+      logCleanupError(cleanupError);
+    }
     throw error;
   }
 };
@@ -128,7 +139,9 @@ const createFromDataset: CreateProject = async (
       return project;
     });
   } finally {
-    await fs.promises.rm(downloaded, { recursive: true, force: true });
+    await fs.promises
+      .rm(downloaded, { recursive: true, force: true })
+      .catch(logCleanupError);
   }
 };
 
