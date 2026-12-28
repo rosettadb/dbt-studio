@@ -15,3 +15,4 @@ export * from './TaskManagerSettings';
 export * from './SecondBrainTab';
 export * from './BackupSettings';
 export * from './ExtensionsSettings';
+export * from './TelemetrySettings';

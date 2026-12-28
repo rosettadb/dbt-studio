@@ -14,6 +14,8 @@ import type { SetupInstallRow } from '../../components/setupInstallProgress';
 import { flowfileSetupItem } from '../../components/flowfileSetup/flowfileSetupItem';
 import { client } from '../../config/client';
 import { settingsServices } from '../../services';
+import { reportSetup } from '../../services/telemetry.service';
+import type { TelemetrySetupResult } from '../../../types/telemetry';
 import type { SetupChoice, SetupItem } from '../../../extensionApi/renderer';
 import { setupItems } from '../../../extensionHost/renderer/contributions.renderer';
 import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
@@ -119,7 +121,8 @@ const Setup: React.FC = () => {
       null,
     );
 
-  const finishSetup = async () => {
+  const finishSetup = async (result: TelemetrySetupResult) => {
+    reportSetup(result);
     // Load fresh settings: the installs saved new paths and versions that
     // this screen never loaded.
     const latestSettings = await settingsServices.getSettings();
@@ -232,7 +235,7 @@ const Setup: React.FC = () => {
           <Button
             variant="outlined"
             data-testid="setup-skip-btn"
-            onClick={finishSetup}
+            onClick={() => finishSetup('skipped')}
           >
             Skip Setup
           </Button>
@@ -256,7 +259,7 @@ const Setup: React.FC = () => {
               variant="contained"
               data-testid="setup-finish-btn"
               disabled={isInstalling}
-              onClick={finishSetup}
+              onClick={() => finishSetup('finished')}
             >
               Finish
             </Button>

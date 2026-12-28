@@ -3,7 +3,7 @@ import SettingsService from './settings.service';
 import ConnectorsService from './connectors.service';
 import GitService from './git.service';
 import SecureStorageService from './secureStorage.service';
-import AnalyticsService from './analytics.service';
+import TelemetryService from './telemetry.service';
 import UpdateService from './update.service';
 import CloudExplorerService from './cloudExplorer.service';
 import CloudPreviewService from './cloudPreview.service';
@@ -25,7 +25,7 @@ export {
   ConnectorsService,
   GitService,
   SecureStorageService,
-  AnalyticsService,
+  TelemetryService,
   UpdateService,
   CloudExplorerService,
   CloudPreviewService,

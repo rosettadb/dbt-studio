@@ -9,7 +9,7 @@ import { AssetServer } from './utils/assetServer';
 import { setupApplicationIcon } from './utils/iconUtils';
 import {
   SettingsService,
-  AnalyticsService,
+  TelemetryService,
   UpdateService,
   RosettaCloudService,
   DuckLakeConnectionManager,
@@ -33,6 +33,31 @@ const isDebug =
   process.env.NODE_ENV === 'development' || process.env.DEBUG_PROD === 'true';
 
 loadEnvironment(isDebug, isProd);
+
+// Only watches: the error is still handled as before.
+process.on('uncaughtExceptionMonitor', (error) => {
+  TelemetryService.recordError('main', error);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason);
+  TelemetryService.recordError('main', reason);
+});
+app.on('render-process-gone', (_event, _webContents, details) => {
+  if (details.reason === 'clean-exit') return;
+  TelemetryService.recordError(
+    'process',
+    { name: details.reason, code: details.exitCode },
+    'window',
+  );
+});
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason === 'clean-exit') return;
+  TelemetryService.recordError(
+    'process',
+    { name: details.reason, code: details.exitCode },
+    details.type,
+  );
+});
 
 UpdateService.initialize();
 
@@ -157,6 +182,7 @@ if (!gotTheLock) {
   app
     .whenReady()
     .then(async () => {
+      TelemetryService.start();
       windowManager = new WindowManager();
       windowManager.startApplication();
 
@@ -279,8 +305,6 @@ if (!gotTheLock) {
           windowManager.startApplication();
         }
       });
-
-      await AnalyticsService.trackAppUpdate();
     })
     .catch(console.log);
 
@@ -338,6 +362,8 @@ ipcMain.handle('windows:closeSetup', () => {
 // Cleanup DuckLake connections before app quits
 app.on('before-quit', async (event) => {
   event.preventDefault();
+  // Sent while the rest is cleaned up, so closing takes no longer.
+  const telemetrySent = TelemetryService.close();
 
   try {
     // Let extensions stop what they started (processes, kernels, sockets)
@@ -360,6 +386,7 @@ app.on('before-quit', async (event) => {
     // eslint-disable-next-line no-console
     console.error('[App] Error during app cleanup:', error);
   } finally {
+    await telemetrySent;
     // Allow the app to quit
     app.exit(0);
   }

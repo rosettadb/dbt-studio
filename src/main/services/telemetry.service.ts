@@ -1,0 +1,422 @@
+import { app, BrowserWindow, net, powerMonitor } from 'electron';
+import Store from 'electron-store';
+import fs from 'fs-extra';
+import path from 'path';
+import { v4 as uuidV4 } from 'uuid';
+import { gzipSync } from 'zlib';
+import type {
+  TelemetryChoice,
+  TelemetryErrorSource,
+  TelemetrySession,
+  TelemetrySetupResult,
+  TelemetryUsage,
+} from '../../types/telemetry';
+import { registerFactoryResetTargets } from './factoryResetTargets';
+
+// Where telemetry is sent. Empty until there is a server for it: nothing
+// leaves the computer then.
+const TELEMETRY_URL = process.env.ROSETTA_TELEMETRY_URL || '';
+
+const CLOSE_SEND_TIMEOUT_MS = 1_500;
+const OPEN_SEND_TIMEOUT_MS = 10_000;
+const SAVE_TOOL_TIME_EVERY_MS = 5 * 60_000;
+const COMPRESS_FROM_BYTES = 10 * 1024;
+// What is kept on this computer while the server can't be reached.
+const MAX_UNSENT_SESSIONS = 20;
+const MAX_ERRORS_PER_SESSION = 50;
+
+// The sidebar items of Studio. Tools of other extensions count as 'other':
+// their name could say something about the user.
+const KNOWN_TOOLS = [
+  'home',
+  'project',
+  'sql',
+  'notebooks',
+  'analytics',
+  'cloud-explorer',
+  'data-lake',
+  'flows',
+  'ai-workspace',
+  'connections',
+  'settings',
+];
+
+const durationRange = (milliseconds: number): string => {
+  const minutes = milliseconds / 60_000;
+  if (minutes < 1) return 'under 1 min';
+  if (minutes < 5) return '1-5 min';
+  if (minutes < 15) return '5-15 min';
+  return 'over 15 min';
+};
+
+// The place in Studio's own code, never the folders before it: those can
+// hold the name of the user.
+const placeInStudio = (stack: unknown): string | undefined => {
+  if (typeof stack !== 'string') return undefined;
+  const source =
+    /[\\/](src[\\/](?:main|renderer|extensions|extensionHost|extensionApi|connections|shared)[\\/][\w.\\/-]+:\d+)/.exec(
+      stack,
+    );
+  if (source) return source[1].replace(/\\/g, '/');
+  return /[\\/]((?:main|renderer|preload)\.js:\d+:\d+)/.exec(stack)?.[1];
+};
+
+const plainWord = (value: unknown): string | undefined => {
+  const text = String(value ?? '');
+  return /^[\w-]{1,60}$/.test(text) ? text : undefined;
+};
+
+/**
+ * Keeps one small record of each run in a local file, and sends it when
+ * Studio closes. What could not be sent then (a crash, no connection) is
+ * sent the next time it opens. Nothing is recorded before the user agreed.
+ */
+export default class TelemetryService {
+  private static folder = '';
+
+  private static choice: TelemetryChoice | null = null;
+
+  private static session: TelemetrySession | null = null;
+
+  /** Earlier runs that were not sent yet. */
+  private static unsentSessions: TelemetrySession[] = [];
+
+  private static previousVersion = '';
+
+  private static startedAtMs = Date.now();
+
+  private static openTool: string | null = null;
+
+  /** Since when the open tool is counted; null while Studio is not in front. */
+  private static countingSince: number | null = null;
+
+  private static closing: Promise<void> | null = null;
+
+  private static readonly installedExtensionActions = new Set<string>();
+
+  static start(): void {
+    if (process.env.E2E_TESTING === 'true') return;
+    this.folder = path.join(app.getPath('userData'), 'telemetry');
+    registerFactoryResetTargets(() => [
+      { category: 'telemetry', target: this.folder },
+    ]);
+    this.previousVersion = this.replaceStoredVersion();
+
+    try {
+      this.choice = fs.readJsonSync(this.choiceFile);
+    } catch {
+      // Not asked yet.
+    }
+    try {
+      const sessions = fs.readJsonSync(this.unsentFile);
+      if (Array.isArray(sessions)) this.unsentSessions = sessions;
+    } catch {
+      // Everything was sent.
+    }
+
+    app.on('browser-window-blur', () => this.pauseToolTime());
+    app.on('browser-window-focus', () => this.resumeToolTime());
+    powerMonitor.on('suspend', () => this.pauseToolTime());
+    powerMonitor.on('lock-screen', () => this.pauseToolTime());
+    powerMonitor.on('resume', () => this.resumeToolTime());
+    powerMonitor.on('unlock-screen', () => this.resumeToolTime());
+    // Otherwise a crash loses all the time since the last change of tool.
+    setInterval(() => this.saveToolTime(), SAVE_TOOL_TIME_EVERY_MS);
+    // The computer shuts down: Studio is ended without being asked to quit,
+    // which is not a crash. Windows tells the windows, the others the app.
+    app.on('browser-window-created', (_event, window) => {
+      window.on('session-end', () => this.endSession());
+    });
+    powerMonitor.on('shutdown', () => this.endSession());
+
+    this.applyChoiceToSession();
+    this.save();
+    this.sendEarlierSessions();
+  }
+
+  /** Whether the popup has to ask, and what was answered. */
+  static getChoice(): { needsAnswer: boolean; choice: TelemetryChoice } {
+    return {
+      needsAnswer: this.folder !== '' && this.choice === null,
+      choice: this.choice ?? { usage: false, crash: false },
+    };
+  }
+
+  static setChoice(choice: TelemetryChoice): void {
+    if (!this.folder) return;
+    fs.outputJsonSync(this.choiceFile, choice);
+    this.choice = choice;
+    this.applyChoiceToSession();
+    this.save();
+  }
+
+  static setOpenTool(tool: string | null): void {
+    this.pauseToolTime();
+    this.openTool = tool && !KNOWN_TOOLS.includes(tool) ? 'other' : tool;
+    this.resumeToolTime();
+  }
+
+  static recordSetup(result: TelemetrySetupResult): void {
+    if (!this.session?.usage) return;
+    this.session.usage.setup = result;
+    this.save();
+  }
+
+  static recordInstall(
+    type: string,
+    succeeded: boolean,
+    milliseconds: number,
+  ): void {
+    this.session?.usage?.installs.push({
+      type,
+      succeeded,
+      duration: durationRange(milliseconds),
+    });
+    this.save();
+  }
+
+  /** The name of such an action could say something about the user. */
+  static hideActionName(action: string): void {
+    this.installedExtensionActions.add(action);
+  }
+
+  static recordError(
+    source: TelemetryErrorSource,
+    error: unknown,
+    action?: string,
+  ): void {
+    const errors = this.session?.crash?.errors;
+    if (!errors) return;
+    const details = (error ?? {}) as Record<string, unknown>;
+    const name = plainWord(details.name) ?? 'Error';
+    const code = plainWord(details.code);
+    const place =
+      action && this.installedExtensionActions.has(action)
+        ? 'extension'
+        : (action ?? placeInStudio(details.stack));
+    const same = errors.find(
+      (known) =>
+        known.source === source &&
+        known.name === name &&
+        known.code === code &&
+        known.place === place,
+    );
+    if (same) {
+      // Saved with the next change, so an error in a loop does not write
+      // the file again and again.
+      same.count += 1;
+      return;
+    }
+    if (errors.length >= MAX_ERRORS_PER_SESSION) return;
+    errors.push({ source, name, code, place, count: 1 });
+    this.save();
+  }
+
+  /** Marks this run as closed on purpose. It is sent the next time. */
+  static endSession(): void {
+    this.pauseToolTime();
+    if (this.session?.crash) this.session.crash.closedNormally = true;
+    this.save();
+  }
+
+  /** Ends this run and sends it. Quitting asks twice; it is sent once. */
+  static close(): Promise<void> {
+    this.closing ??= this.endAndSend();
+    return this.closing;
+  }
+
+  private static async endAndSend(): Promise<void> {
+    try {
+      this.endSession();
+      const sessions = this.sessionsToSend();
+      if (await this.send(sessions, CLOSE_SEND_TIMEOUT_MS)) {
+        this.session = null;
+        this.unsentSessions = [];
+        this.save();
+      }
+    } catch {
+      // Closing the app never fails because of this.
+    }
+  }
+
+  private static async sendEarlierSessions(): Promise<void> {
+    const sessions = this.sessionsToSend(false);
+    if (await this.send(sessions, OPEN_SEND_TIMEOUT_MS)) {
+      this.unsentSessions = [];
+      this.save();
+    }
+  }
+
+  private static async send(
+    sessions: TelemetrySession[],
+    timeoutMs: number,
+  ): Promise<boolean> {
+    if (!TELEMETRY_URL || sessions.length === 0) return false;
+    try {
+      const json = Buffer.from(JSON.stringify(sessions));
+      const isLarge = json.length > COMPRESS_FROM_BYTES;
+      const response = await net.fetch(TELEMETRY_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(isLarge ? { 'Content-Encoding': 'gzip' } : {}),
+        },
+        body: isLarge ? gzipSync(json) : json,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      // 400: the server will never take these, so they are not kept.
+      return response.ok || response.status === 400;
+    } catch {
+      return false;
+    }
+  }
+
+  private static applyChoiceToSession(): void {
+    this.pauseToolTime();
+    // Turned off also means: what was not sent yet is never sent.
+    this.unsentSessions = this.unsentSessions.map((session) => ({
+      ...session,
+      usage: this.choice?.usage ? session.usage : undefined,
+      crash: this.choice?.crash ? session.crash : undefined,
+    }));
+    if (!this.choice?.usage && !this.choice?.crash) {
+      this.session = null;
+      try {
+        fs.removeSync(this.installationFile);
+      } catch {
+        // It is not sent anymore either way.
+      }
+      return;
+    }
+    if (!this.session) {
+      // Only what comes after the answer counts.
+      this.startedAtMs = Date.now();
+      this.session = {
+        installationId: this.getOrCreateInstallationId(),
+        sessionId: uuidV4(),
+        startedAt: new Date(this.startedAtMs).toISOString(),
+        appVersion: app.getVersion(),
+        os: process.platform,
+        arch: process.arch,
+      };
+    }
+    this.session.usage = this.choice.usage
+      ? (this.session.usage ?? this.newUsage())
+      : undefined;
+    this.session.crash = this.choice.crash
+      ? (this.session.crash ?? { closedNormally: false, errors: [] })
+      : undefined;
+    this.resumeToolTime();
+  }
+
+  // Counts computers instead of runs. Not the id of the old tracker: that
+  // one was sent together with the name of the computer.
+  private static getOrCreateInstallationId(): string {
+    try {
+      return fs.readJsonSync(this.installationFile).installationId;
+    } catch {
+      // The first run after the user agreed.
+    }
+    const installationId = uuidV4();
+    try {
+      fs.writeJsonSync(this.installationFile, { installationId });
+    } catch {
+      // This run counts as a computer of its own then.
+    }
+    return installationId;
+  }
+
+  private static newUsage(): TelemetryUsage {
+    const isUpdate =
+      this.previousVersion !== '' && this.previousVersion !== app.getVersion();
+    return {
+      isNewInstall: this.previousVersion === '',
+      ...(isUpdate ? { updatedFrom: this.previousVersion } : {}),
+      secondsOpen: 0,
+      secondsPerTool: {},
+      installs: [],
+    };
+  }
+
+  private static resumeToolTime(): void {
+    if (this.countingSince !== null || !this.openTool) return;
+    if (BrowserWindow.getFocusedWindow()) this.countingSince = Date.now();
+  }
+
+  /** Writes nothing while Studio is not in front: no time is counted then. */
+  private static saveToolTime(): void {
+    if (this.countingSince === null) return;
+    this.pauseToolTime();
+    this.resumeToolTime();
+  }
+
+  private static pauseToolTime(): void {
+    if (this.countingSince === null) return;
+    const usage = this.session?.usage;
+    if (usage && this.openTool) {
+      const seconds = (Date.now() - this.countingSince) / 1000;
+      usage.secondsPerTool[this.openTool] = Math.round(
+        (usage.secondsPerTool[this.openTool] ?? 0) + seconds,
+      );
+    }
+    this.countingSince = null;
+    this.save();
+  }
+
+  /** The runs that have something to tell, the current one last. */
+  private static sessionsToSend(withCurrent = true): TelemetrySession[] {
+    return [
+      ...this.unsentSessions,
+      ...(withCurrent && this.session ? [this.session] : []),
+    ]
+      .filter(
+        ({ usage, crash }) =>
+          usage || (crash && (!crash.closedNormally || crash.errors.length)),
+      )
+      .slice(-MAX_UNSENT_SESSIONS);
+  }
+
+  private static save(): void {
+    // Made when the user answers, and gone after a factory reset.
+    if (!this.folder || !fs.existsSync(this.folder)) return;
+    if (this.session?.usage) {
+      this.session.usage.secondsOpen = Math.round(
+        (Date.now() - this.startedAtMs) / 1000,
+      );
+    }
+    const sessions = this.sessionsToSend();
+    try {
+      if (sessions.length > 0) fs.writeJsonSync(this.unsentFile, sessions);
+      else fs.removeSync(this.unsentFile);
+    } catch {
+      // A full or locked disk must not get in the way of the user.
+    }
+  }
+
+  // The old tracker kept the last version here, next to an id of the
+  // computer: the version tells an update from a new install, the id goes.
+  private static replaceStoredVersion(): string {
+    try {
+      const store: any = new Store();
+      const previousVersion = store.get('lastVersion') || '';
+      store.delete('clientId');
+      store.delete('clientIdCreatedAt');
+      store.set('lastVersion', app.getVersion());
+      return previousVersion;
+    } catch {
+      return '';
+    }
+  }
+
+  private static get choiceFile(): string {
+    return path.join(this.folder, 'choice.json');
+  }
+
+  private static get installationFile(): string {
+    return path.join(this.folder, 'installation.json');
+  }
+
+  private static get unsentFile(): string {
+    return path.join(this.folder, 'unsent.json');
+  }
+}

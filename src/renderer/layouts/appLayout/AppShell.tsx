@@ -13,10 +13,14 @@ import { WorkspaceBrand } from '../../components/aiWorkspace/WorkspaceBrand';
 import { WorkspaceControls } from '../../components/aiWorkspace/WorkspaceControls';
 import { WorkspaceTopBar } from '../../components/aiWorkspace/WorkspaceTopBar';
 import { StyledToolbar } from '../../components/menu/styles';
-import { AI_WORKSPACE_PATH } from '../../components/sidebar/elements';
+import {
+  AI_WORKSPACE_ITEM_ID,
+  AI_WORKSPACE_PATH,
+} from '../../components/sidebar/elements';
 import { ResizablePane } from '../../components/resizablePane';
 import { useAiWorkspace } from '../../components/aiWorkspace/useAiWorkspace';
 import { useAppContext } from '../../hooks';
+import { useReportOpenTool } from '../../hooks/useReportOpenTool';
 import { STUDIO_CHAT_SCOPE } from '../../../types/agentEvents';
 import { Content, Main, Root, ContentColumn } from './styles';
 import { AppLayoutContext, AppLayoutSlots } from './context';
@@ -243,6 +247,9 @@ export const AppShell: React.FC = () => {
   openAiWorkspaceRef.current = openAiWorkspace;
 
   const isSettingsShown = isAiWorkspace && view === 'settings';
+  useReportOpenTool(
+    isAiWorkspace && !isSettingsShown ? AI_WORKSPACE_ITEM_ID : null,
+  );
   // In the AI workspace the screens stay mounted and are only hidden: what
   // is open in them (unsaved editors, results) is still there on the way
   // back, and the assistant's tools keep reaching the open documents.

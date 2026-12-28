@@ -39,7 +39,7 @@ import {
 } from './context';
 import { QueryClientContextProvider } from './context/QueryClientContext';
 import { themeStorageManager, getStoredThemeMode } from './utils/themeStorage';
-import { ScrollbarStyles, UpdateDialog } from './components';
+import { ScrollbarStyles, TelemetryDialog, UpdateDialog } from './components';
 import Loading from './screens/loading';
 import { CliProvider } from './hooks/useCli';
 import { ExtensionHostProvider } from '../extensionHost/renderer/ExtensionHostProvider.renderer';
@@ -209,6 +209,7 @@ const AppWithProjectProvider: React.FC = () => {
                         <App />
                       </ExtensionHostProvider>
                       <UpdateDialog />
+                      <TelemetryDialog />
                       <ToastContainer
                         position="bottom-right"
                         autoClose={3000}

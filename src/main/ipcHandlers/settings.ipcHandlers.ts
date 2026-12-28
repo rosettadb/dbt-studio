@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog, ipcMain, app } from 'electron';
 import { initializeDataStorage } from '../utils/setupHelpers';
 import { FileDialogProperties, SettingsType } from '../../types/backend';
-import { SettingsService } from '../services';
+import { SettingsService, TelemetryService } from '../services';
 import { SettingsChannels } from '../../types/ipc';
 import { removeQueuedInstalls, runInstallTask } from '../utils/installTask';
 import { MANAGED_ENVIRONMENT_INSTALL_TYPES } from '../../shared/installTasks';
@@ -126,6 +126,7 @@ const registerSettingsHandlers = (mainWindow: BrowserWindow) => {
   });
 
   ipcMain.handle('settings:restart', async () => {
+    TelemetryService.endSession();
     app.relaunch();
     app.exit(0);
   });

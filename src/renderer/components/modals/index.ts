@@ -8,6 +8,7 @@ export * from './newBranchModal';
 export * from './cloneRepoModal';
 export * from './noAiSetModal';
 export * from './updateDialog';
+export * from './telemetryDialog';
 export * from './resetFactoryModal';
 export * from './aiPromptModal';
 export * from './pushToCloudModal';
