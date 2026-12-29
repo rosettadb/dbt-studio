@@ -284,6 +284,39 @@ describe('the entry of a connection in a Rosetta CLI config', () => {
     ).rejects.toThrow('was not found in the keystore');
   });
 
+  it('Kinetica: the database name its JDBC driver lists tables under, whatever the connection calls it', async () => {
+    const entry = await rosettaConfEntryOf(
+      {
+        type: 'kinetica',
+        name: 'gpu',
+        host: 'kinetica.example.com',
+        port: 9191,
+        // What the connection form fills in.
+        database: 'public',
+        schema: '',
+        username: '',
+        password: '',
+      } as any,
+      'source',
+      ctx,
+    );
+    expect(entry).toEqual({
+      name: 'source',
+      databaseName: 'kinetica',
+      schemaName: '${db-schema-gpu}',
+      dbType: 'kinetica',
+      url: 'jdbc:kinetica:URL=http://kinetica.example.com:9191',
+      userName: '${db-user-gpu}',
+      password: '${db-password-gpu}',
+    });
+    // The file keeps the order the CLI's own examples have.
+    expect(Object.keys(entry).slice(0, 3)).toEqual([
+      'name',
+      'databaseName',
+      'schemaName',
+    ]);
+  });
+
   it('a database dbt projects use gets the entry its project main.conf gets, under the given name', async () => {
     const entry = await rosettaConfEntryOf(
       {

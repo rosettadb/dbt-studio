@@ -6,7 +6,11 @@ import {
   Button,
   Chip,
   CircularProgress,
+  FormControl,
   IconButton,
+  InputLabel,
+  MenuItem,
+  Select,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -77,6 +81,25 @@ export const NewTransfer: React.FC = () => {
     { enabled: Boolean(source?.source.allowed), retry: false },
   );
 
+  // One schema of the source is read: the tables that are listed are the
+  // tables of that schema, and it is the schema the CLI is told to read.
+  const sourceTables = tablesQuery.data?.tables;
+  const schemas = Array.from(
+    new Set(
+      (sourceTables ?? [])
+        .map((table) => table.schema)
+        .filter((name): name is string => Boolean(name)),
+    ),
+  ).sort((first, second) => first.localeCompare(second));
+  const schema =
+    draft.schema && schemas.includes(draft.schema)
+      ? draft.schema
+      : (tablesQuery.data?.defaultSchema ?? null);
+  const listedTables =
+    sourceTables && schema
+      ? sourceTables.filter((table) => table.schema === schema)
+      : sourceTables;
+
   const noTablesPicked = draft.tables !== null && draft.tables.length === 0;
   let blocked: string | null = null;
   if (!source) blocked = 'Pick the connection to copy from.';
@@ -93,6 +116,7 @@ export const NewTransfer: React.FC = () => {
       const run = await prepareTransfer({
         sourceConnectionId: source.connectionId,
         targetConnectionId: target.connectionId,
+        schema: schema ?? undefined,
         tables: draft.tables ?? [],
       });
       transferStore.applyRun(run);
@@ -135,6 +159,7 @@ export const NewTransfer: React.FC = () => {
     transferStore.setDraft({
       sourceId: draft.targetId,
       targetId: draft.sourceId,
+      schema: null,
       tables: null,
     });
   const hint = destinationHint(source, target);
@@ -174,7 +199,7 @@ export const NewTransfer: React.FC = () => {
             value={draft.sourceId}
             otherId={draft.targetId}
             onChange={(sourceId) =>
-              transferStore.setDraft({ sourceId, tables: null })
+              transferStore.setDraft({ sourceId, schema: null, tables: null })
             }
           />
         </Box>
@@ -238,8 +263,35 @@ export const NewTransfer: React.FC = () => {
           <Typography variant="subtitle2" sx={{ mb: 1 }}>
             Tables to copy
           </Typography>
+          {schema && (
+            <FormControl size="small" sx={{ mb: 1.5, minWidth: 240 }}>
+              <InputLabel id="transfer-schema-label">Schema</InputLabel>
+              <Select
+                labelId="transfer-schema-label"
+                label="Schema"
+                value={schema}
+                onChange={(event) =>
+                  transferStore.setDraft({
+                    schema: String(event.target.value),
+                    tables: null,
+                  })
+                }
+                data-testid="transfer-schema-select"
+              >
+                {schemas.map((name) => (
+                  <MenuItem
+                    key={name}
+                    value={name}
+                    data-testid={`transfer-schema-option-${name}`}
+                  >
+                    {name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
           <TablePicker
-            tables={tablesQuery.data}
+            tables={listedTables}
             isLoading={tablesQuery.isLoading}
             error={tablesQuery.isError ? messageOf(tablesQuery.error) : null}
             value={draft.tables}

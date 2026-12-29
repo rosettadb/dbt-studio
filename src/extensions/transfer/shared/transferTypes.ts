@@ -47,6 +47,19 @@ export interface TransferTable {
   columns: number;
 }
 
+/**
+ * The tables of a source connection, of every schema. A transfer reads one
+ * schema: the one that is picked from these is what the CLI is told to read.
+ */
+export interface TransferSourceTables {
+  tables: TransferTable[];
+  /**
+   * The schema a new transfer starts with: the connection's own when it has
+   * tables, else the first one that has. Null when the tables have no schema.
+   */
+  defaultSchema: string | null;
+}
+
 export interface TransferOptions {
   /**
    * Refuse to change the target when that would drop a table or a column
@@ -65,7 +78,12 @@ export const DEFAULT_TRANSFER_OPTIONS: TransferOptions = {
 export interface TransferRequest {
   sourceConnectionId: string;
   targetConnectionId: string;
-  /** Names of the source tables to copy. Empty: every table. */
+  /**
+   * The schema of the source to read, one of those its tables are in. Left
+   * out: the default one (`TransferSourceTables.defaultSchema`).
+   */
+  schema?: string;
+  /** Names of the source tables to copy. Empty: every table of the schema. */
   tables: string[];
 }
 
@@ -141,7 +159,19 @@ export interface TransferRun {
   finishedAt?: number;
   source: TransferRunEndpoint;
   target: TransferRunEndpoint;
-  /** The tables that were picked. Empty: every table. */
+  /**
+   * The schema of the source the CLI reads, as the source names it. Not
+   * there when the source's tables have no schema, and on runs made before
+   * a schema could be picked.
+   */
+  sourceSchema?: string;
+  /**
+   * The schema the tables are created in on the target, read from the model
+   * the CLI wrote for it. Not there when the target has no schemas, and
+   * until the source was read.
+   */
+  targetSchema?: string;
+  /** The tables that were picked. Empty: every table of the schema. */
   tables: string[];
   options: TransferOptions;
   status: TransferRunStatus;

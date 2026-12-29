@@ -30,6 +30,7 @@ import {
   type TransferRequest,
   type TransferRun,
   type TransferRunEndpoint,
+  type TransferSourceTables,
   type TransferTable,
 } from '../shared/transferTypes';
 import { TransferFailure } from './transferFailure';
@@ -140,6 +141,16 @@ const endpointOf = (
   return { connectionId, name: endpoint.name, type: endpoint.type };
 };
 
+/** The schemas a list of tables is in, each once, in alphabetical order. */
+const schemasOf = (tables: TransferTable[]): string[] =>
+  Array.from(
+    new Set(
+      tables
+        .map((table) => table.schema)
+        .filter((schema): schema is string => Boolean(schema)),
+    ),
+  ).sort((first, second) => first.localeCompare(second));
+
 /** Stops a run: the CLI command that is running, and the ones that would follow. */
 const stopActive = (active: ActiveRun): void => {
   // eslint-disable-next-line no-param-reassign
@@ -235,24 +246,18 @@ export class TransferService {
   }
 
   /**
-   * The tables of a connection that can be picked: the ones the CLI will
-   * read, which are those of the connection's own schema when it names one.
+   * The tables of a connection that can be picked, of every schema, and the
+   * schema a transfer starts with. A transfer reads one schema, and the CLI
+   * is told to read the one that was picked (`writeConfig`): what is listed
+   * for a schema is what the CLI reads.
    */
-  async tables(connectionId: string): Promise<TransferTable[]> {
+  async tables(connectionId: string): Promise<TransferSourceTables> {
     const saved = await this.deps.connections.get(connectionId);
     if (!saved) throw new Error('The connection no longer exists.');
     const { schema } = saved.connection as { schema?: string };
     const { tables } = await this.deps.connections.tables(connectionId);
-    const wanted = (tables ?? []).filter(
-      (table) =>
-        String(table.type ?? 'TABLE').toUpperCase() !== 'VIEW' &&
-        (!schema ||
-          !table.schema ||
-          String(table.schema).toLowerCase() === schema.toLowerCase()),
-    );
-    // A connection whose schema matches none of its tables shows them all.
-    const listed = wanted.length > 0 || !schema ? wanted : (tables ?? []);
-    return listed
+    const listed = (tables ?? [])
+      .filter((table) => String(table.type ?? 'TABLE').toUpperCase() !== 'VIEW')
       .map(
         (table): TransferTable => ({
           name: table.name,
@@ -261,6 +266,31 @@ export class TransferService {
         }),
       )
       .sort((first, second) => first.name.localeCompare(second.name));
+    const schemas = schemasOf(listed);
+    // The connection's schema as the source writes it: `Public` is `public`.
+    const own = schema
+      ? schemas.find((name) => name.toLowerCase() === schema.toLowerCase())
+      : undefined;
+    return { tables: listed, defaultSchema: own ?? schemas[0] ?? null };
+  }
+
+  /**
+   * The schema of the source a new transfer reads: the one asked for, which
+   * has to be one the source's tables are in, or else the default one.
+   * Undefined when the source's tables have no schema.
+   */
+  private async sourceSchemaOf(
+    connectionId: string,
+    asked: string | undefined,
+  ): Promise<string | undefined> {
+    const { tables, defaultSchema } = await this.tables(connectionId);
+    if (!asked) return defaultSchema ?? undefined;
+    if (!schemasOf(tables).includes(asked)) {
+      throw new Error(
+        `The source connection has no tables in the schema "${asked}".`,
+      );
+    }
+    return asked;
   }
 
   /** The run as the window should see it: one that Studio was closed on has ended. */
@@ -342,11 +372,17 @@ export class TransferService {
       );
     }
 
+    const sourceSchema = await this.sourceSchemaOf(
+      request.sourceConnectionId,
+      request.schema,
+    );
+
     const run: TransferRun = {
       id: newRunId(),
       createdAt: Date.now(),
       source,
       target,
+      ...(sourceSchema ? { sourceSchema } : {}),
       tables: Array.from(new Set(request.tables ?? [])),
       options: { ...DEFAULT_TRANSFER_OPTIONS },
       status: 'preparing',
@@ -528,8 +564,17 @@ export class TransferService {
       });
       const driver = driverFor(connection.type, capabilities);
       if (driver) entry.driver = driver;
-      if (entryName === SOURCE && run.tables.length > 0) {
-        entry.tables = run.tables;
+      if (entryName === SOURCE) {
+        // The schema that was picked, by its name: the CLI reads the tables
+        // the window listed, whatever schema the connection itself is set to.
+        if (run.sourceSchema) entry.schemaName = run.sourceSchema;
+        if (run.tables.length > 0) entry.tables = run.tables;
+      }
+      // The CLI looks for the tables that are on the target already in the
+      // schema of its entry. They are in the schema the model creates them
+      // in, which is not the one the target connection is set to.
+      if (entryName === TARGET && run.targetSchema) {
+        entry.schemaName = run.targetSchema;
       }
       // eslint-disable-next-line no-await-in-loop
       Object.assign(env, await connections.environmentOf(connection, entry));
@@ -606,11 +651,11 @@ export class TransferService {
     }
   }
 
-  /** The tables of a model the CLI wrote, as `schema.table`; empty when there is none. */
-  private async modelTables(
+  /** The tables of a model the CLI wrote; empty when there is none. */
+  private async modelOf(
     run: TransferRun,
     entryName: string,
-  ): Promise<string[]> {
+  ): Promise<Array<{ name: string; schema?: string }>> {
     try {
       const text = await fs.promises.readFile(
         path.join(this.deps.store.dirOf(run.id), entryName, MODEL_FILE),
@@ -621,12 +666,38 @@ export class TransferService {
       };
       return (model?.tables ?? [])
         .filter((table) => table?.name)
-        .map((table) =>
-          table.schema ? `${table.schema}.${table.name}` : String(table.name),
-        );
+        .map((table) => ({
+          name: String(table.name),
+          schema: table.schema || undefined,
+        }));
     } catch {
       return [];
     }
+  }
+
+  /** The tables of a model the CLI wrote, as `schema.table`; empty when there is none. */
+  private async modelTables(
+    run: TransferRun,
+    entryName: string,
+  ): Promise<string[]> {
+    return (await this.modelOf(run, entryName)).map((table) =>
+      table.schema ? `${table.schema}.${table.name}` : table.name,
+    );
+  }
+
+  /**
+   * The schema the tables of a model are in, when they are all in the same
+   * one. Undefined for a model without schemas (SQLite) or with several.
+   */
+  private async modelSchema(
+    run: TransferRun,
+    entryName: string,
+  ): Promise<string | undefined> {
+    const schemas = new Set(
+      (await this.modelOf(run, entryName)).map((table) => table.schema ?? ''),
+    );
+    const [only] = Array.from(schemas);
+    return schemas.size === 1 && only ? only : undefined;
   }
 
   private async runPrepare(
@@ -635,7 +706,7 @@ export class TransferService {
   ): Promise<void> {
     let run = initial;
     try {
-      const env = await this.writeConfig(run);
+      let env = await this.writeConfig(run);
 
       const extract = await this.cli(
         run,
@@ -659,6 +730,14 @@ export class TransferService {
             ? 'None of the picked tables was found in the source connection.'
             : 'The source connection has no tables to transfer.',
         );
+      }
+
+      // From here on the CLI works on the target: it has to look for the
+      // tables that are there already where the model creates them.
+      const targetSchema = await this.modelSchema(run, TARGET);
+      if (targetSchema) {
+        run = { ...run, targetSchema };
+        env = await this.writeConfig(run);
       }
 
       run = { ...run, step: 'plan' };

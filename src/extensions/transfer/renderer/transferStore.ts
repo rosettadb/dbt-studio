@@ -12,7 +12,9 @@ import type {
 export interface TransferDraft {
   sourceId: string | null;
   targetId: string | null;
-  /** Names of the picked source tables. Null: every table. */
+  /** The schema of the source to read. Null: the source's default one. */
+  schema: string | null;
+  /** Names of the picked source tables. Null: every table of the schema. */
   tables: string[] | null;
 }
 
@@ -33,6 +35,7 @@ const MAX_LOG_LINES = 5000;
 const emptyDraft: TransferDraft = {
   sourceId: null,
   targetId: null,
+  schema: null,
   tables: null,
 };
 

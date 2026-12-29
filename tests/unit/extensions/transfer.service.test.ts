@@ -336,6 +336,8 @@ describe('preparing a transfer', () => {
       step: 'plan',
       source: { connectionId: 'pg', name: 'shop', type: 'postgres' },
       target: { connectionId: 'duck', name: 'lake', type: 'duckdb' },
+      // No schema was asked for: the connection's own, which has tables.
+      sourceSchema: 'public',
       tables: ['customer'],
       options: { safeMode: true, batchSize: 1000 },
       plan: {
@@ -380,7 +382,8 @@ describe('preparing a transfer', () => {
       {
         name: 'target',
         databaseName: 'db-of-lake',
-        schemaName: '',
+        // Where the model creates the tables, not what the connection says.
+        schemaName: 'public',
         dbType: 'duckdb',
         url: 'jdbc:duckdb://${db-host-lake}',
         password: '${db-password-lake}',
@@ -467,11 +470,129 @@ describe('preparing a transfer', () => {
     expect(calls).toEqual([]);
   });
 
-  it('lists the tables the CLI will read: those of the connection own schema, without views', async () => {
-    expect(await service.tables('pg')).toEqual([
-      { name: 'customer', schema: 'public', columns: 1 },
-      { name: 'note', schema: 'public', columns: 2 },
-    ]);
+  it('lists the tables of every schema without views, and the schema a transfer starts with', async () => {
+    expect(await service.tables('pg')).toEqual({
+      tables: [
+        { name: 'audit', schema: 'internal', columns: 0 },
+        { name: 'customer', schema: 'public', columns: 1 },
+        { name: 'note', schema: 'public', columns: 2 },
+      ],
+      defaultSchema: 'public',
+    });
+  });
+
+  it('starts with the connection schema as the source writes it, or else with the first schema that has tables', async () => {
+    const { connection } = savedConnections[0];
+    try {
+      connection.schema = 'PUBLIC';
+      expect((await service.tables('pg')).defaultSchema).toBe('public');
+      // The connection names a schema none of its tables is in.
+      connection.schema = 'sales';
+      expect((await service.tables('pg')).defaultSchema).toBe('internal');
+      // The connection names no schema.
+      connection.schema = '';
+      expect((await service.tables('pg')).defaultSchema).toBe('internal');
+    } finally {
+      connection.schema = 'public';
+    }
+  });
+
+  it('tells the CLI to read the schema that was picked, not the one the connection is set to', async () => {
+    const ready = reached('ready');
+    await service.prepare({
+      sourceConnectionId: 'pg',
+      targetConnectionId: 'duck',
+      schema: 'internal',
+      tables: [],
+    });
+    const run = await ready;
+
+    expect(run.sourceSchema).toBe('internal');
+    const config = yaml.load(
+      fs.readFileSync(path.join(root, run.id, 'main.conf'), 'utf8'),
+    ) as { connections: Array<Record<string, unknown>> };
+    expect(config.connections[0]).toMatchObject({
+      name: 'source',
+      schemaName: 'internal',
+    });
+  });
+
+  it('tells the CLI to look for the tables of the target in the schema they are created in', async () => {
+    const run = await prepared();
+
+    // The target connection names no schema; the model puts them in `public`.
+    expect(run.targetSchema).toBe('public');
+    const targetOf = () =>
+      (
+        yaml.load(
+          fs.readFileSync(path.join(root, run.id, 'main.conf'), 'utf8'),
+        ) as { connections: Array<Record<string, unknown>> }
+      ).connections[1];
+    expect(targetOf()).toMatchObject({ name: 'target', schemaName: 'public' });
+
+    // The config is written again for the copy, with the same schema.
+    const completed = reached('completed');
+    await service.start(run.id);
+    expect((await completed).targetSchema).toBe('public');
+    expect(targetOf()).toMatchObject({ name: 'target', schemaName: 'public' });
+  });
+
+  it('leaves the target entry as it is when the target has no schemas', async () => {
+    commands.extract = (options) => {
+      writeModels(options.cwd);
+      // What the CLI writes for a target like SQLite: the tables by name.
+      fs.writeFileSync(
+        path.join(options.cwd, 'target', 'model.yaml'),
+        yaml.dump({
+          databaseType: 'sqlite',
+          tables: [{ name: 'customer' }, { name: 'note' }],
+        }),
+      );
+      return 0;
+    };
+    const run = await prepared();
+
+    expect(run.targetSchema).toBeUndefined();
+    const config = yaml.load(
+      fs.readFileSync(path.join(root, run.id, 'main.conf'), 'utf8'),
+    ) as { connections: Array<Record<string, unknown>> };
+    expect(config.connections[1]).toMatchObject({
+      name: 'target',
+      schemaName: '',
+    });
+    expect(run.plan?.tables).toEqual(['customer', 'note']);
+  });
+
+  it('reads the schema the tables are in when the connection is set to another', async () => {
+    const { connection } = savedConnections[0];
+    try {
+      connection.schema = 'sales';
+      const run = await prepared();
+
+      expect(run.sourceSchema).toBe('internal');
+      const config = yaml.load(
+        fs.readFileSync(path.join(root, run.id, 'main.conf'), 'utf8'),
+      ) as { connections: Array<Record<string, unknown>> };
+      expect(config.connections[0].schemaName).toBe('internal');
+    } finally {
+      connection.schema = 'public';
+    }
+  });
+
+  it('refuses a schema the source has no tables in before anything is run', async () => {
+    await expect(
+      service.prepare({
+        sourceConnectionId: 'pg',
+        targetConnectionId: 'duck',
+        schema: 'sales',
+        tables: [],
+      }),
+    ).rejects.toThrow(
+      'The source connection has no tables in the schema "sales".',
+    );
+    expect(calls).toEqual([]);
+    // Nothing is left behind: the next transfer can be prepared.
+    expect((await prepared()).status).toBe('ready');
   });
 });
 

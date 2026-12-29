@@ -177,10 +177,14 @@ beforeEach(() => {
   mockSetCenter.mockClear();
   answers = {
     [TRANSFER_CHANNELS.endpoints]: () => endpoints,
-    [TRANSFER_CHANNELS.tables]: () => [
-      { name: 'customer', schema: 'public', columns: 4 },
-      { name: 'note', schema: 'public', columns: 2 },
-    ],
+    [TRANSFER_CHANNELS.tables]: () => ({
+      tables: [
+        { name: 'audit', schema: 'internal', columns: 3 },
+        { name: 'customer', schema: 'public', columns: 4 },
+        { name: 'note', schema: 'public', columns: 2 },
+      ],
+      defaultSchema: 'public',
+    }),
     [TRANSFER_CHANNELS.log]: () => [],
   };
   ipc.bind({ invoke: invoke as any, on: () => ({ dispose: () => undefined }) });
@@ -264,6 +268,8 @@ describe('the form for a new transfer', () => {
 
     const button = await screen.findByTestId('transfer-prepare');
     await waitFor(() => expect(button).toHaveProperty('disabled', false));
+    // The tables are there: the schema they are listed for is known.
+    await screen.findByTestId('transfer-table-list');
     fireEvent.click(button);
 
     await waitFor(() =>
@@ -274,11 +280,44 @@ describe('the form for a new transfer', () => {
         {
           sourceConnectionId: 'pg',
           targetConnectionId: 'duck',
+          schema: 'public',
           tables: ['customer'],
         },
       ],
     ]);
     expect(transferStore.getState().runs).toEqual([prepared]);
+  });
+
+  it('lists the tables of one schema and asks for that schema to be read', async () => {
+    const prepared = aRun({ status: 'preparing', step: 'extract' });
+    answers[TRANSFER_CHANNELS.prepare] = () => prepared;
+    act(() => transferStore.setDraft({ sourceId: 'pg', targetId: 'duck' }));
+    draw(<NewTransfer />);
+
+    // The schema the source starts with.
+    const list = await screen.findByTestId('transfer-table-list');
+    expect(list.textContent).toContain('customer');
+    expect(list.textContent).toContain('note');
+    expect(list.textContent).not.toContain('audit');
+
+    act(() => transferStore.setDraft({ schema: 'internal', tables: null }));
+    expect(list.textContent).toContain('audit');
+    expect(list.textContent).not.toContain('customer');
+
+    fireEvent.click(screen.getByTestId('transfer-prepare'));
+    await waitFor(() =>
+      expect(transferStore.getState().selectedRunId).toBe(prepared.id),
+    );
+    expect(callsTo(TRANSFER_CHANNELS.prepare)).toEqual([
+      [
+        {
+          sourceConnectionId: 'pg',
+          targetConnectionId: 'duck',
+          schema: 'internal',
+          tables: [],
+        },
+      ],
+    ]);
   });
 
   it('does not prepare a second transfer while one is running', async () => {
@@ -602,10 +641,11 @@ describe('a transfer that has ended', () => {
     );
   });
 
-  it('fills the form with the same connections and tables for another go', () => {
+  it('fills the form with the same connections, schema and tables for another go', () => {
     const run = aRun({
       status: 'completed',
       step: 'copy',
+      sourceSchema: 'public',
       tables: ['customer'],
       summary: { copied: 1, skipped: 0, failed: 0, rows: 5 },
     });
@@ -620,6 +660,7 @@ describe('a transfer that has ended', () => {
     expect(transferStore.getState().draft).toEqual({
       sourceId: 'pg',
       targetId: 'duck',
+      schema: 'public',
       tables: ['customer'],
     });
     expect(transferStore.getState().selectedRunId).toBeNull();

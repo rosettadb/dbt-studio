@@ -150,6 +150,7 @@ export const RunView: React.FC<{ run: TransferRun }> = ({ run }) => {
     transferStore.setDraft({
       sourceId: run.source.connectionId,
       targetId: run.target.connectionId,
+      schema: run.sourceSchema ?? null,
       tables: run.tables.length > 0 ? run.tables : null,
     });
     transferStore.select(null);

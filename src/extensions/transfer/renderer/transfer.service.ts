@@ -5,7 +5,7 @@ import {
   type TransferOptions,
   type TransferRequest,
   type TransferRun,
-  type TransferTable,
+  type TransferSourceTables,
 } from '../shared/transferTypes';
 import { ipc } from './ipc';
 
@@ -33,7 +33,7 @@ export const getEndpoints = () =>
   call<TransferEndpoints>(TRANSFER_CHANNELS.endpoints);
 
 export const getTables = (connectionId: string) =>
-  call<TransferTable[]>(TRANSFER_CHANNELS.tables, connectionId);
+  call<TransferSourceTables>(TRANSFER_CHANNELS.tables, connectionId);
 
 export const prepareTransfer = (request: TransferRequest) =>
   call<TransferRun>(TRANSFER_CHANNELS.prepare, request);
