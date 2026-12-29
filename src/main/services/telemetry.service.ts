@@ -2,7 +2,7 @@ import { app, BrowserWindow, net, powerMonitor } from 'electron';
 import Store from 'electron-store';
 import fs from 'fs-extra';
 import path from 'path';
-import { v4 as uuidV4 } from 'uuid';
+import { v4 as uuidV4, validate as isUuid } from 'uuid';
 import { gzipSync } from 'zlib';
 import type {
   TelemetryChoice,
@@ -11,6 +11,7 @@ import type {
   TelemetrySetupResult,
   TelemetryUsage,
 } from '../../types/telemetry';
+import { getErrorStackFrames } from '../../shared/errorStackFrames';
 import { registerFactoryResetTargets } from './factoryResetTargets';
 
 // Where telemetry is sent. Empty until there is a server for it: nothing
@@ -65,11 +66,10 @@ const durationRange = (milliseconds: number): string => {
 };
 
 // The place in Studio's own code, never the folders before it: those can
-// hold the name of the user. The message of the error is part of the stack
-// too, so it is taken out and only lines like "at save (file.ts:12:3)" count.
+// hold the name of the user.
 const placeInStudio = (error: Record<string, unknown>): string | undefined => {
-  if (typeof error.stack !== 'string') return undefined;
-  const stack = error.stack.replace(String(error.message ?? ''), '');
+  const stack = getErrorStackFrames(error);
+  if (!stack) return undefined;
   const source =
     /^ +at .*[\\/](src[\\/](?:main|renderer|extensions|extensionHost|extensionApi|connections|shared)[\\/][\w.\\/-]+\.[jt]sx?:\d+):\d+\)?$/m.exec(
       stack,
@@ -116,6 +116,8 @@ export default class TelemetryService {
   private static countingSince: number | null = null;
 
   private static closing: Promise<void> | null = null;
+
+  private static isSendingEarlierSessions = false;
 
   private static readonly installedExtensionActions = new Set<string>();
 
@@ -257,10 +259,14 @@ export default class TelemetryService {
   private static async endAndSend(): Promise<void> {
     try {
       this.endSession();
-      const sessions = this.sessionsToSend();
+      // Closed right after the start: the earlier ones are still on their way.
+      const isOnlyCurrent = this.isSendingEarlierSessions;
+      const sessions = this.sessionsToSend().filter(
+        (session) => !isOnlyCurrent || session === this.session,
+      );
       if (await this.send(sessions, CLOSE_SEND_TIMEOUT_MS)) {
         this.session = null;
-        this.unsentSessions = [];
+        if (!isOnlyCurrent) this.unsentSessions = [];
         this.save();
       }
     } catch {
@@ -269,8 +275,13 @@ export default class TelemetryService {
   }
 
   private static async sendEarlierSessions(): Promise<void> {
-    const sessions = this.sessionsToSend(false);
-    if (await this.send(sessions, OPEN_SEND_TIMEOUT_MS)) {
+    this.isSendingEarlierSessions = true;
+    const wereSent = await this.send(
+      this.sessionsToSend(false),
+      OPEN_SEND_TIMEOUT_MS,
+    );
+    this.isSendingEarlierSessions = false;
+    if (wereSent) {
       this.unsentSessions = [];
       this.save();
     }
@@ -344,7 +355,8 @@ export default class TelemetryService {
   // one was sent together with the name of the computer.
   private static getOrCreateInstallationId(): string {
     try {
-      return fs.readJsonSync(this.installationFile).installationId;
+      const saved = fs.readJsonSync(this.installationFile).installationId;
+      if (isUuid(saved)) return saved;
     } catch {
       // The first run after the user agreed.
     }
@@ -416,9 +428,17 @@ export default class TelemetryService {
       );
     }
     const sessions = this.sessionsToSend();
+    const newFile = `${this.unsentFile}.new`;
     try {
-      if (sessions.length > 0) fs.writeJsonSync(this.unsentFile, sessions);
-      else fs.removeSync(this.unsentFile);
+      if (sessions.length > 0) {
+        // Replaced in one step: a write that is cut off must not cost the
+        // sessions that were saved before.
+        fs.writeJsonSync(newFile, sessions);
+        fs.renameSync(newFile, this.unsentFile);
+      } else {
+        fs.removeSync(newFile);
+        fs.removeSync(this.unsentFile);
+      }
     } catch {
       // A full or locked disk must not get in the way of the user.
     }

@@ -64,6 +64,8 @@ const startStudio = (url = serverUrl): Service => {
       getFocusedWindow: () => (isStudioInFront ? {} : null),
     },
   }));
+  // The same one as here, so a test can let a write fail.
+  jest.doMock('fs-extra', () => fs);
   jest.doMock('electron-store', () => ({
     __esModule: true,
     // The map has the get, set and delete of the real store.
@@ -239,16 +241,19 @@ describe('the installation id', () => {
     expect(unsent()[0].installationId).not.toBe(before);
   });
 
-  it('is made again when its file is broken', () => {
-    startStudio('').setChoice({ usage: true, crash: true });
-    fs.writeFileSync(idFile(), '{"half');
-    startStudio('');
-    const [, latest] = unsent();
-    expect(latest.installationId).toBeTruthy();
-    expect(fs.readJsonSync(idFile()).installationId).toBe(
-      latest.installationId,
-    );
-  });
+  it.each(['{"half', '{}', '{"installationId":""}', 'null'])(
+    'is made again when its file is broken: %s',
+    (content) => {
+      startStudio('').setChoice({ usage: true, crash: true });
+      fs.writeFileSync(idFile(), content);
+      startStudio('');
+      const [, latest] = unsent();
+      expect(latest.installationId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(fs.readJsonSync(idFile()).installationId).toBe(
+        latest.installationId,
+      );
+    },
+  );
 });
 
 describe('what is recorded', () => {
@@ -371,6 +376,7 @@ describe('what is recorded', () => {
   ])('finds the place in Studio: %s', (line, place) => {
     service.recordError('window', {
       name: 'Error',
+      message: 'x',
       stack: `Error: x\n    at open (node:fs:1:2)\n    ${line}\n    at z (node:a:1:2)`,
     });
     expect(unsent()[0].crash?.errors[0].place).toBe(place);
@@ -503,6 +509,46 @@ describe('sending', () => {
     expect(received[0].sessions).toHaveLength(1);
     expect(received[0].sessions[0].crash?.closedNormally).toBe(false);
     expect(unsent()[0].sessionId).not.toBe(received[0].sessions[0].sessionId);
+  });
+
+  it('does not send the earlier ones twice when closed right away', async () => {
+    agree();
+    const [earlier] = unsent();
+    isAnswering = false;
+    const service = startStudio();
+    await until(() => received.length === 1);
+    isAnswering = true;
+    await service.close();
+    expect(received).toHaveLength(2);
+    const idsOf = ({ sessions }: Received) =>
+      sessions.map(({ sessionId }) => sessionId);
+    expect(idsOf(received[0])).toEqual([earlier.sessionId]);
+    expect(idsOf(received[1])).toHaveLength(1);
+    expect(idsOf(received[1])).not.toContain(earlier.sessionId);
+    // Nobody answered for it yet, so it is kept.
+    expect(unsent().map(({ sessionId }) => sessionId)).toEqual([
+      earlier.sessionId,
+    ]);
+  });
+
+  it('keeps the saved sessions when a write is cut off', () => {
+    const service = agree();
+    const before = unsent();
+    const write = jest.spyOn(fs, 'writeJsonSync').mockImplementation((file) => {
+      fs.writeFileSync(file, '[{"half');
+      throw new Error('ENOSPC');
+    });
+    service.recordInstall('install:dbt', true, 1);
+    expect(write).toHaveBeenCalled();
+    expect(unsent()).toEqual(before);
+    write.mockRestore();
+    service.recordInstall('install:dbt', true, 1);
+    expect(unsent()[0].usage?.installs).toHaveLength(2);
+
+    service.setChoice({ usage: false, crash: false });
+    expect(fs.readdirSync(path.join(userData, 'telemetry'))).toEqual([
+      'choice.json',
+    ]);
   });
 
   it('compresses a lot of data', async () => {

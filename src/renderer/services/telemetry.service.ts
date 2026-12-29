@@ -1,4 +1,5 @@
 import { client } from '../config/client';
+import { getErrorStackFrames } from '../../shared/errorStackFrames';
 import type {
   TelemetryChoice,
   TelemetrySetupResult,
@@ -25,12 +26,11 @@ export const reportSetup = (result: TelemetrySetupResult) =>
 
 const reportError = (error: unknown) => {
   if (!(error instanceof Error)) return;
-  const { name, message } = error;
+  const { name } = error;
   // Work that was stopped on purpose, by the code editor for example.
   if (name === 'Canceled' || name === 'AbortError') return;
   const { code } = error as { code?: string | number };
-  // The stack starts with the message, which can hold names of the user.
-  const stack = error.stack?.replace(message, '');
+  const stack = getErrorStackFrames(error);
   const details: TelemetryWindowError = { name, code, stack };
   window.electron.ipcRenderer.sendMessage('telemetry:error', details);
 };

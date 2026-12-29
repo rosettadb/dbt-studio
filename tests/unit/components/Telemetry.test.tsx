@@ -115,6 +115,13 @@ it('reports window errors without their message', () => {
   expect(ipcRenderer.sendMessage).toHaveBeenCalledWith('telemetry:error', {
     name: 'TypeError',
     code: undefined,
-    stack: expect.not.stringContaining('salaries'),
+    // Only the lines that say where it happened.
+    stack: expect.stringMatching(/^(\n +at .+)+$/),
+  });
+  failWith(Object.assign(new RangeError('salaries'), { stack: 5 }));
+  expect(ipcRenderer.sendMessage).toHaveBeenLastCalledWith('telemetry:error', {
+    name: 'RangeError',
+    code: undefined,
+    stack: undefined,
   });
 });
