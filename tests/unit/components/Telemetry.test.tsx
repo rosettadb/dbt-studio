@@ -115,6 +115,6 @@ it('reports window errors without their message', () => {
   expect(ipcRenderer.sendMessage).toHaveBeenCalledWith('telemetry:error', {
     name: 'TypeError',
     code: undefined,
-    stack: expect.any(String),
+    stack: expect.not.stringContaining('salaries'),
   });
 });

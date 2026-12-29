@@ -41,6 +41,21 @@ const KNOWN_TOOLS = [
   'settings',
 ];
 
+// What Studio installs. Others count as 'other', like the tools.
+const KNOWN_INSTALLS = [
+  'install:app-update',
+  'install:dbt',
+  'install:dbt-charts',
+  'install:flowfile',
+  'install:notebook',
+  'install:pyiceberg',
+  'install:pyspark',
+  'install:python',
+  'install:rosetta',
+  'install:runner',
+  'install:sqlglot',
+];
+
 const durationRange = (milliseconds: number): string => {
   const minutes = milliseconds / 60_000;
   if (minutes < 1) return 'under 1 min';
@@ -50,16 +65,25 @@ const durationRange = (milliseconds: number): string => {
 };
 
 // The place in Studio's own code, never the folders before it: those can
-// hold the name of the user.
-const placeInStudio = (stack: unknown): string | undefined => {
-  if (typeof stack !== 'string') return undefined;
+// hold the name of the user. The message of the error is part of the stack
+// too, so it is taken out and only lines like "at save (file.ts:12:3)" count.
+const placeInStudio = (error: Record<string, unknown>): string | undefined => {
+  if (typeof error.stack !== 'string') return undefined;
+  const stack = error.stack.replace(String(error.message ?? ''), '');
   const source =
-    /[\\/](src[\\/](?:main|renderer|extensions|extensionHost|extensionApi|connections|shared)[\\/][\w.\\/-]+:\d+)/.exec(
+    /^ +at .*[\\/](src[\\/](?:main|renderer|extensions|extensionHost|extensionApi|connections|shared)[\\/][\w.\\/-]+\.[jt]sx?:\d+):\d+\)?$/m.exec(
       stack,
     );
   if (source) return source[1].replace(/\\/g, '/');
-  return /[\\/]((?:main|renderer|preload)\.js:\d+:\d+)/.exec(stack)?.[1];
+  return /^ +at .*[\\/]((?:main|renderer|preload)\.js:\d+:\d+)\)?$/m.exec(
+    stack,
+  )?.[1];
 };
+
+// A damaged file must not keep Studio from starting.
+const isWholeSession = (session: any): session is TelemetrySession =>
+  typeof session?.sessionId === 'string' &&
+  (!session.crash || Array.isArray(session.crash.errors));
 
 const plainWord = (value: unknown): string | undefined => {
   const text = String(value ?? '');
@@ -83,7 +107,8 @@ export default class TelemetryService {
 
   private static previousVersion = '';
 
-  private static startedAtMs = Date.now();
+  /** Later than the start of the session if usage was turned on later. */
+  private static usageStartedAtMs = 0;
 
   private static openTool: string | null = null;
 
@@ -100,16 +125,19 @@ export default class TelemetryService {
     registerFactoryResetTargets(() => [
       { category: 'telemetry', target: this.folder },
     ]);
-    this.previousVersion = this.replaceStoredVersion();
+    this.previousVersion = this.readPreviousVersion();
 
     try {
       this.choice = fs.readJsonSync(this.choiceFile);
+      this.rememberVersion();
     } catch {
       // Not asked yet.
     }
     try {
       const sessions = fs.readJsonSync(this.unsentFile);
-      if (Array.isArray(sessions)) this.unsentSessions = sessions;
+      if (Array.isArray(sessions)) {
+        this.unsentSessions = sessions.filter(isWholeSession);
+      }
     } catch {
       // Everything was sent.
     }
@@ -146,6 +174,7 @@ export default class TelemetryService {
     if (!this.folder) return;
     fs.outputJsonSync(this.choiceFile, choice);
     this.choice = choice;
+    this.rememberVersion();
     this.applyChoiceToSession();
     this.save();
   }
@@ -168,7 +197,7 @@ export default class TelemetryService {
     milliseconds: number,
   ): void {
     this.session?.usage?.installs.push({
-      type,
+      type: KNOWN_INSTALLS.includes(type) ? type : 'other',
       succeeded,
       duration: durationRange(milliseconds),
     });
@@ -193,7 +222,7 @@ export default class TelemetryService {
     const place =
       action && this.installedExtensionActions.has(action)
         ? 'extension'
-        : (action ?? placeInStudio(details.stack));
+        : (action ?? placeInStudio(details));
     const same = errors.find(
       (known) =>
         known.source === source &&
@@ -290,19 +319,21 @@ export default class TelemetryService {
     }
     if (!this.session) {
       // Only what comes after the answer counts.
-      this.startedAtMs = Date.now();
       this.session = {
         installationId: this.getOrCreateInstallationId(),
         sessionId: uuidV4(),
-        startedAt: new Date(this.startedAtMs).toISOString(),
+        startedAt: new Date().toISOString(),
         appVersion: app.getVersion(),
         os: process.platform,
         arch: process.arch,
       };
     }
-    this.session.usage = this.choice.usage
-      ? (this.session.usage ?? this.newUsage())
-      : undefined;
+    if (!this.choice.usage) {
+      this.session.usage = undefined;
+    } else if (!this.session.usage) {
+      this.usageStartedAtMs = Date.now();
+      this.session.usage = this.newUsage();
+    }
     this.session.crash = this.choice.crash
       ? (this.session.crash ?? { closedNormally: false, errors: [] })
       : undefined;
@@ -381,7 +412,7 @@ export default class TelemetryService {
     if (!this.folder || !fs.existsSync(this.folder)) return;
     if (this.session?.usage) {
       this.session.usage.secondsOpen = Math.round(
-        (Date.now() - this.startedAtMs) / 1000,
+        (Date.now() - this.usageStartedAtMs) / 1000,
       );
     }
     const sessions = this.sessionsToSend();
@@ -395,16 +426,25 @@ export default class TelemetryService {
 
   // The old tracker kept the last version here, next to an id of the
   // computer: the version tells an update from a new install, the id goes.
-  private static replaceStoredVersion(): string {
+  private static readPreviousVersion(): string {
     try {
       const store: any = new Store();
-      const previousVersion = store.get('lastVersion') || '';
       store.delete('clientId');
       store.delete('clientIdCreatedAt');
-      store.set('lastVersion', app.getVersion());
-      return previousVersion;
+      return store.get('lastVersion') || '';
     } catch {
       return '';
+    }
+  }
+
+  // Only once the user answered: until then, the next start is still the
+  // first one of a new install or an update.
+  private static rememberVersion(): void {
+    try {
+      const store: any = new Store();
+      store.set('lastVersion', app.getVersion());
+    } catch {
+      // Counted again the next time then.
     }
   }
 

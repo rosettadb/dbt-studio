@@ -332,6 +332,71 @@ describe('what is recorded', () => {
     ]);
   });
 
+  it.each([
+    'Error: no file /work/src/main/salaries.csv:42\n    at open (node:fs:1:2)',
+    'Error: bad\n/work/src/main/salaries.ts:42:1\n    at open (node:fs:1:2)',
+    'Error: bad\n    at /work/src/main/salaries.csv:42:1',
+    'Error: no file /salaries/main.js:1:2\n    at open (node:fs:1:2)',
+  ])('takes no place from the message of an error: %j', (stack) => {
+    service.recordError('window', { name: 'Error', stack });
+    service.endSession();
+    expect(unsent()[0].crash?.errors).toEqual([
+      { source: 'window', name: 'Error', count: 1 },
+    ]);
+  });
+
+  it('takes no place from a message that looks like a stack', () => {
+    service.recordError(
+      'main',
+      new Error('bad\n    at /work/src/main/salaries.ts:42:1\n'),
+    );
+    service.endSession();
+    expect(JSON.stringify(unsent())).not.toContain('salaries');
+  });
+
+  it.each([
+    [
+      'at async Git.pull (C:\\Users\\Pat Doe\\src\\main\\services\\git.service.ts:12:3)',
+      'src/main/services/git.service.ts:12',
+    ],
+    ['at /home/pat/src/main/main.ts:7:1', 'src/main/main.ts:7'],
+    [
+      'at App (webpack-internal:///./src/renderer/App.tsx:5:9)',
+      'src/renderer/App.tsx:5',
+    ],
+    [
+      'at a (file:///C:/Users/Pat/app.asar/dist/renderer/renderer.js:2:48211)',
+      'renderer.js:2:48211',
+    ],
+  ])('finds the place in Studio: %s', (line, place) => {
+    service.recordError('window', {
+      name: 'Error',
+      stack: `Error: x\n    at open (node:fs:1:2)\n    ${line}\n    at z (node:a:1:2)`,
+    });
+    expect(unsent()[0].crash?.errors[0].place).toBe(place);
+  });
+
+  it('counts the time from when usage is turned on', () => {
+    service.setChoice({ usage: false, crash: true });
+    const { startedAt } = unsent()[0];
+    pass(600);
+    service.setChoice({ usage: true, crash: true });
+    expect(unsent()[0].usage?.secondsOpen).toBe(0);
+    pass(30);
+    service.endSession();
+    expect(unsent()[0].usage?.secondsOpen).toBe(30);
+    expect(unsent()[0].startedAt).toBe(startedAt);
+  });
+
+  it('does not keep the name of an install it does not know', () => {
+    service.recordInstall('install:acme-payroll', true, 1);
+    service.recordInstall('install:dbt-charts', true, 1);
+    expect(unsent()[0].usage?.installs.map(({ type }) => type)).toEqual([
+      'other',
+      'install:dbt-charts',
+    ]);
+  });
+
   it('records the setup and installs', () => {
     service.recordSetup('skipped');
     service.recordInstall('install:dbt', false, 6 * 60_000);
@@ -372,6 +437,36 @@ describe('versions', () => {
     fs.removeSync(path.join(userData, 'telemetry'));
     startStudio('').setChoice({ usage: true, crash: false });
     expect(unsent()[0].usage?.isNewInstall).toBe(true);
+  });
+
+  it.each([
+    ['a new install', undefined, { isNewInstall: true }],
+    ['an update', '1.9.0', { isNewInstall: false, updatedFrom: '1.9.0' }],
+  ])(
+    'still counts %s when the first start ended without an answer',
+    async (_name, lastVersion, expected) => {
+      storedValues = new Map(lastVersion ? [['lastVersion', lastVersion]] : []);
+      await startStudio('').close();
+      startStudio('').setChoice({ usage: true, crash: false });
+      expect(unsent()[0].usage).toMatchObject(expected);
+
+      startStudio('');
+      const latest = unsent().at(-1)?.usage;
+      expect(latest?.isNewInstall).toBe(false);
+      expect(latest?.updatedFrom).toBeUndefined();
+    },
+  );
+
+  it('counts an update once the user has answered before', () => {
+    startStudio('').setChoice({ usage: true, crash: false });
+    storedValues.set('lastVersion', '1.9.0');
+    startStudio('');
+    startStudio('');
+    expect(unsent().map(({ usage }) => usage?.updatedFrom)).toEqual([
+      undefined,
+      '1.9.0',
+      undefined,
+    ]);
   });
 });
 
@@ -455,6 +550,21 @@ describe('sending', () => {
       await startStudio('').close();
     }
     expect(unsent()).toHaveLength(20);
+  });
+
+  it('throws away only the damaged sessions', () => {
+    agree();
+    const [whole] = unsent();
+    fs.writeJsonSync(unsentFile(), [
+      null,
+      'text',
+      { crash: { closedNormally: true, errors: null } },
+      { ...whole, crash: { closedNormally: true, errors: null } },
+      whole,
+    ]);
+    startStudio('');
+    expect(unsent()).toHaveLength(2);
+    expect(unsent()[0]).toEqual(whole);
   });
 
   it.each(['null', '{}', '{"half'])(
