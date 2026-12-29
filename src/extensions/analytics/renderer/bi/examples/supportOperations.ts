@@ -21,7 +21,7 @@ title: Support Operations
 ---
 
 <Alert status="info" title="Example dashboard (read-only)">
-Built-in sample data. Read the markdown on the left to see how it's built, or click **Duplicate to my pages** to edit a copy.
+Built-in sample data. Click **View Markdown** in the toolbar to see how it's built, or click **Duplicate to my pages** to edit a copy.
 </Alert>
 
 <Dropdown name="channels" title="Channels" multiple defaultValue={['Email', 'Chat', 'Phone']}>

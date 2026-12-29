@@ -8,7 +8,6 @@ import {
 } from '../../controllers';
 import { useGetRepoInfo } from '../../controllers/git.controller';
 import { useTaskManager } from '../../context';
-import { useAppContext } from '../../hooks';
 import { Icon } from '../icon';
 import { icons } from '../../../../assets';
 import { PythonMonoIcon } from '../icon/PythonMonoIcon';
@@ -129,9 +128,6 @@ statusBarItems.add({ id: 'flowfile', order: 500, Component: FlowfileStatus });
 
 export const StatusBar: React.FC = () => {
   const navigate = useNavigate();
-  // In the AI workspace the bar sits under a soft, borderless layout: a
-  // hairline instead of the thick divider.
-  const { isAiWorkspace = false } = useAppContext();
   const { data: project } = useGetSelectedProject();
   const { data: repoInfo } = useGetRepoInfo(project?.path ?? '', {
     enabled: !!project?.path,
@@ -154,15 +150,8 @@ export const StatusBar: React.FC = () => {
         alignItems: 'center',
         px: 1,
         bgcolor: 'background.paper',
-        ...(isAiWorkspace
-          ? {
-              borderTop: '1px solid',
-              borderColor: (theme) =>
-                theme.palette.mode === 'dark'
-                  ? 'rgba(255, 255, 255, 0.06)'
-                  : 'rgba(16, 24, 40, 0.06)',
-            }
-          : { borderTop: '2px solid', borderColor: 'divider' }),
+        borderTop: '2px solid',
+        borderColor: 'divider',
         flexShrink: 0,
         overflow: 'hidden',
         gap: 0.25,

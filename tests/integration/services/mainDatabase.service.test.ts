@@ -269,6 +269,25 @@ describeBetterSqlite('MainDatabaseService Integration', () => {
       expect(conversations[0].title).toBeDefined();
     });
 
+    it('says for each conversation whether a message of it was saved', async () => {
+      const draft = await MainDatabaseService.createConversation('Draft', 1);
+      const asked = await MainDatabaseService.createConversation('Asked', 1);
+      // The chat saves its messages this way, which does not change when
+      // the conversation was last used
+      await MainDatabaseService.addMessageWithContext(
+        asked.id,
+        { role: 'user', content: 'Hello' },
+        [],
+      );
+
+      const conversations = await MainDatabaseService.getConversations(1);
+      const byTitle = Object.fromEntries(
+        conversations.map((item) => [item.title, item.hasMessages]),
+      );
+      expect(byTitle).toEqual({ Draft: false, Asked: true });
+      expect(draft.id).not.toBe(asked.id);
+    });
+
     it('should list all conversations without projectId filter', async () => {
       await MainDatabaseService.createConversation('Chat 1', 1);
       await MainDatabaseService.createConversation('Chat 2', 2);

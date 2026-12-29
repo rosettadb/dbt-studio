@@ -38,6 +38,7 @@ export const oracleDescriptor: ConnectionDescriptor<
   ],
   sql: {
     rules: { quote: 'double', folding: 'upper', limit: 'fetch' },
+    renameView: null,
   },
   lineageDialect: 'oracle',
 };

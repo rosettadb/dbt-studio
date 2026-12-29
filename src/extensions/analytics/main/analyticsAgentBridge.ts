@@ -93,3 +93,17 @@ export const notifyAnalyticsPagesChanged = (
 ): void => {
   api?.ipc.send(ANALYTICS_PAGES_CHANGED_CHANNEL, { connectionId, pageId });
 };
+
+/** Sent to the windows after the agent created, changed or ran a page. */
+export const ANALYTICS_AGENT_WORK_CHANNEL = 'analytics:agent:worked';
+
+/**
+ * Tells the windows the page the agent just created, changed or ran, so the
+ * Analytics entry of the sidebar opens it there.
+ */
+export const reportAnalyticsPageWork = (
+  connectionId: string,
+  pageId: string,
+): void => {
+  api?.ipc.send(ANALYTICS_AGENT_WORK_CHANNEL, { connectionId, pageId });
+};

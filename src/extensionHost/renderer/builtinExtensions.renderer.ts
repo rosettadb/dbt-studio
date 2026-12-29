@@ -7,6 +7,10 @@ import { dbtManifest } from '../../extensions/dbt/manifest.shared';
 import { dbtRenderer } from '../../extensions/dbt/renderer';
 import { dbtChartsManifest } from '../../extensions/dbt-charts/manifest.shared';
 import { dbtChartsRenderer } from '../../extensions/dbt-charts/renderer';
+import { erDiagramManifest } from '../../extensions/er-diagram/manifest.shared';
+import { erDiagramRenderer } from '../../extensions/er-diagram/renderer';
+import { hubManifest } from '../../extensions/hub/manifest.shared';
+import { hubRenderer } from '../../extensions/hub/renderer';
 import { mediaManifest } from '../../extensions/media/manifest.shared';
 import { mediaRenderer } from '../../extensions/media/renderer';
 import { notebooksManifest } from '../../extensions/notebooks/manifest.shared';
@@ -41,8 +45,10 @@ export const builtinRendererExtensions: BuiltinRendererExtension[] = [
   // pipeline tools.
   { manifest: dbtChartsManifest, module: dbtChartsRenderer },
   { manifest: sqlManifest, module: sqlRenderer },
+  { manifest: erDiagramManifest, module: erDiagramRenderer },
   { manifest: analyticsManifest, module: analyticsRenderer },
   { manifest: notebooksManifest, module: notebooksRenderer },
   { manifest: mediaManifest, module: mediaRenderer },
+  { manifest: hubManifest, module: hubRenderer },
   { manifest: voiceManifest, module: voiceRenderer },
 ];

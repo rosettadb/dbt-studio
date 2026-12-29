@@ -38,12 +38,38 @@ const studioCliRunDbtInputSchema = z.object({
 
 type StudioCliRunDbtInput = z.infer<typeof studioCliRunDbtInputSchema>;
 
+// The Studio agent (AI workspace, which has Autopilot) also gets build; the
+// project agent keeps PHASE_19_ALLOWED_COMMANDS as it is.
+const STUDIO_AGENT_EXTRA_COMMANDS = ['build'];
+const STUDIO_AGENT_COMMAND_DESCRIPTION =
+  'Allowed dbt command: build, run, test, compile, deps, seed, debug, docs generate, or source freshness. Pass only the subcommand ("build", not "dbt build").';
+
+const studioAgentCliRunDbtInputSchema = studioCliRunDbtInputSchema.extend({
+  command: z
+    .string()
+    .refine(
+      (command) =>
+        [...PHASE_19_ALLOWED_COMMANDS, ...STUDIO_AGENT_EXTRA_COMMANDS].includes(
+          command.trim().replace(/^dbt\s+/i, ''),
+        ),
+      { message: STUDIO_AGENT_COMMAND_DESCRIPTION },
+    )
+    .describe(STUDIO_AGENT_COMMAND_DESCRIPTION),
+});
+
 export function createStudioCliTools(options: {
   projectPath?: string;
   conversationId?: number;
   mainWindow?: BrowserWindow;
+  /** The tools of the AI workspace (see executeDbtCommand). */
+  studioAgent?: boolean;
 }): Record<string, any> {
-  const { projectPath, conversationId, mainWindow } = options;
+  const {
+    projectPath,
+    conversationId,
+    mainWindow,
+    studioAgent = false,
+  } = options;
   const cliEnabled = isToolEnabled(STUDIO_CLI_RUN_DBT_FLAG);
 
   if (!cliEnabled || !projectPath) {
@@ -52,9 +78,12 @@ export function createStudioCliTools(options: {
 
   return {
     studio_cli_run_dbt: tool({
-      description:
-        'Run an approved dbt CLI command for the active project. Always requires explicit user approval before execution.',
-      inputSchema: studioCliRunDbtInputSchema as any,
+      description: studioAgent
+        ? 'Run an approved dbt CLI command for the active project: build, run, test, compile, deps, seed, debug, docs generate or source freshness. Always requires explicit user approval before execution.'
+        : 'Run an approved dbt CLI command for the active project. Always requires explicit user approval before execution.',
+      inputSchema: (studioAgent
+        ? studioAgentCliRunDbtInputSchema
+        : studioCliRunDbtInputSchema) as any,
       execute: async ({ command, select, extraArgs }: StudioCliRunDbtInput) => {
         const startedAt = Date.now();
 
@@ -70,6 +99,7 @@ export function createStudioCliTools(options: {
             requireApproval: true,
             strictApproval: true,
             allowedCommands: PHASE_19_ALLOWED_COMMANDS,
+            studioAgent,
           });
 
           if (!result?.ok) {

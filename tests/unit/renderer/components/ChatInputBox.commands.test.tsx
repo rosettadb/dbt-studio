@@ -124,9 +124,9 @@ jest.mock('../../../../src/renderer/components/chat/ContextTabs', () => ({
 jest.mock('../../../../src/renderer/components/chat/ImageLightbox', () => ({
   ImageLightbox: () => null,
 }));
-// The Autopilot switch has its own tests (AutopilotToggle.test.tsx).
-jest.mock('../../../../src/renderer/components/chat/AutopilotToggle', () => ({
-  AutopilotToggle: () => null,
+// The mode picker has its own tests (ChatModePicker.test.tsx).
+jest.mock('../../../../src/renderer/components/chat/ChatModePicker', () => ({
+  ChatModePicker: () => null,
 }));
 
 const chat = {

@@ -76,12 +76,12 @@ export interface PythonNotebookPromptInput {
   mcpToolsList: string;
 }
 
-const NOTEBOOK_MODEL = `## How This Notebook Works
+export const NOTEBOOK_MODEL = `## How This Notebook Works
 - Cells are \`code\` (Python), \`sql\` and \`markdown\`.
 - A SQL cell runs on the active connection inside the app. Its result lands in a pandas DataFrame named by the cell's variable (\`df\`, \`df_2\`, …), which Python cells can use.
 - Kernel memory persists between runs and may not match cell order. A variable exists only after the cell that defines it has run in the current kernel session.`;
 
-const DATA_ACCESS = `## Data Access
+export const DATA_ACCESS = `## Data Access
 - Query the connection only through SQL cells. Never open database connections, import database drivers or write credentials, hosts or tokens in Python cells.
 - Write one SQL statement per SQL cell, in the connection's dialect.
 - \`LIMIT\` is kept as written. Results are capped at 100,000 rows, so aggregate or filter in SQL for large tables.
@@ -175,3 +175,25 @@ ${DATA_ACCESS}
 - Refer to cells by position and variable, for example "cell 4 (\`df_2\`)".
 `;
 }
+
+/**
+ * What the Studio agent (the full-window AI workspace) reads when it
+ * switches on the Notebooks toolset. It shares the notebook model and the
+ * data access rules with the Notebooks agent's prompt.
+ */
+export const studioNotebooksGuide = `${NOTEBOOK_MODEL}
+
+${DATA_ACCESS}
+
+## Working on a notebook
+1. Find the notebook with \`notebooks_list\`, or create a Python notebook with \`notebooks_create\` when the user asks for a new one. Pass its \`notebookId\` (and \`connectionId\`) to the other notebook tools.
+2. \`notebooks_get_state\` shows the cells. Use the SQL schema tools before writing SQL against tables you haven't seen.
+3. Add a cell with \`notebooks_cell_add\`: \`cellType\` is \`code\` (Python), \`sql\` or \`markdown\`, \`source\` is its text. Run it with \`notebooks_cell_run\`, read the result, fix the cell in place with \`notebooks_cell_update\`.
+4. Call \`notebooks_variables\` before guessing column names or types.
+
+## Packages
+- Never use \`!pip\` or \`%pip\` in a cell. Install with \`notebooks_packages_install\`; \`packages\` is a list of pip specs, such as ["pandas"].
+- A \`sql_without_pandas\` output means pandas is missing from the notebook environment. Install it, then run the SQL cell again so its variable is a DataFrame.
+
+## Errors
+- Read the traceback, fix the cell and run it again. After 3 failed attempts on the same error, stop and report it.`;

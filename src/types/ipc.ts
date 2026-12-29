@@ -54,7 +54,15 @@ export type SettingsChannels =
   | 'kisql:uninstall'
   | 'kisql:check';
 
+/** What a `rosetta://<source>/<item>` link starts a new project from. */
+export interface NewProjectLink {
+  sourceId: string;
+  itemId: string;
+}
+
 export type ProjectChannels =
+  | 'project:newProjectLinkReceived' // main → renderer: a link waits, take it
+  | 'project:takeNewProjectLink'
   | 'projects:changed' // main → renderer: the assistant created or selected a project
   | 'project:get'
   | 'project:list'
@@ -183,6 +191,10 @@ export type AIChannels =
   | 'chat:conversation:update'
   | 'chat:conversation:delete'
   | 'chat:conversation:cleanup-orphaned'
+  | 'chat:folder:list'
+  | 'chat:folder:create'
+  | 'chat:folder:rename'
+  | 'chat:folder:delete'
   | 'chat:message:list'
   | 'chat:message:list-with-context'
   | 'chat:message:get-with-context'
@@ -579,7 +591,10 @@ export type StaticSiteChannels =
   | 'analytics:static-site:pick-folder'
   | 'analytics:static-site:get-default-path'
   | 'analytics:static-site:folder-exists'
-  | 'analytics:static-site:delete-build';
+  | 'analytics:static-site:delete-build'
+  | 'analytics:static-site:get-published'
+  | 'analytics:static-site:publish'
+  | 'analytics:static-site:open-published';
 
 export type FlowfileChannels =
   | 'flowfile:install'

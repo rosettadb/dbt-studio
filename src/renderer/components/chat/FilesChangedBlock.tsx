@@ -26,6 +26,11 @@ interface FilesChangedBlockProps {
   onOpenFile: (path: string) => void;
   onDismiss: () => void;
   onDiscard?: () => void;
+  /**
+   * Keep also opens the files (true by default). Not in the AI workspace,
+   * where opening one goes to the project screen, away from the chat.
+   */
+  opensFilesOnKeep?: boolean;
 }
 
 export const FilesChangedBlock: React.FC<FilesChangedBlockProps> = ({
@@ -33,6 +38,7 @@ export const FilesChangedBlock: React.FC<FilesChangedBlockProps> = ({
   onOpenFile,
   onDismiss,
   onDiscard,
+  opensFilesOnKeep = true,
 }) => {
   const [expanded, setExpanded] = React.useState(true);
 
@@ -97,7 +103,7 @@ export const FilesChangedBlock: React.FC<FilesChangedBlockProps> = ({
             sx={{ fontSize: '11px', py: 0, minWidth: 'unset', px: 0.75 }}
             onClick={(e) => {
               e.stopPropagation();
-              files.forEach((f) => onOpenFile(f.path));
+              if (opensFilesOnKeep) files.forEach((f) => onOpenFile(f.path));
               onDismiss();
             }}
           >
@@ -112,8 +118,17 @@ export const FilesChangedBlock: React.FC<FilesChangedBlockProps> = ({
       </Box>
 
       <Collapse in={expanded}>
+        {/* A long list scrolls by itself: Keep and Discard above it stay in
+            view, also over the input of the AI workspace. */}
         <Box
-          sx={{ p: 0.5, display: 'flex', flexDirection: 'column', gap: 0.25 }}
+          sx={{
+            p: 0.5,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0.25,
+            maxHeight: 160,
+            overflowY: 'auto',
+          }}
         >
           {files.map((file) => (
             <Box

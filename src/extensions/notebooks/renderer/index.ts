@@ -3,6 +3,7 @@ import type {
   ExtensionRendererModule,
 } from '../../../extensionApi/renderer';
 import NotebooksScreen from './NotebooksScreen';
+import { listenToNotebookAgentWork } from './agentNotebookWork';
 import {
   notebooksDashboardCard,
   notebooksNavigationItem,
@@ -40,7 +41,10 @@ const activate = (api: ExtensionRendererApi): void => {
   api.ai.chat.addScope(notebooksChatScope);
   // How the chat shows the calls of the notebook tools.
   notebookToolCalls.forEach((renderer) =>
-    api.ai.chat.renderers.addToolCall(renderer),
+    api.ai.chat.renderers.addToolCall({
+      ...renderer,
+      navigationItemId: notebooksNavigationItem.id,
+    }),
   );
   // In the full-window chat a cell is a card under its call: its source,
   // "Run cell", its output, and the way to it in the Notebooks screen.
@@ -54,6 +58,9 @@ const activate = (api: ExtensionRendererApi): void => {
   // A notebook the AI assistant created shows up in the notebook list
   // (`api.ipc` removes the listener when the extension is switched off).
   pythonNotebooksService.onListChanged(notePythonNotebookListChanged);
+  // A notebook the AI assistant created or worked on is where the sidebar
+  // entry opens next, until the user opened it.
+  listenToNotebookAgentWork();
 };
 
 export const notebooksRenderer: ExtensionRendererModule = { activate };

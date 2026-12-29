@@ -33,7 +33,11 @@ export type TreeItemRootProps = React.HTMLAttributes<HTMLDivElement> & {
   [dataAttribute: `data-${string}`]: string | undefined;
 };
 
-type LabelProps = ItemProps & { rootProps?: TreeItemRootProps };
+type LabelProps = ItemProps & {
+  rootProps?: TreeItemRootProps;
+  /** Buttons at the far right of the row (schema rows only). */
+  actions?: React.ReactNode;
+};
 
 const getColumnIcon = (
   typeName?: string,
@@ -123,13 +127,18 @@ export const TreeItems = {
       </StyledColumnLabel>
     </StyledTreeItem>
   ),
-  Schema: ({ label, rootProps }: LabelProps) => (
+  Schema: ({ label, rootProps, actions }: LabelProps) => (
     // eslint-disable-next-line react/jsx-props-no-spreading
-    <StyledTreeItem {...rootProps}>
+    <StyledTreeItem {...rootProps} sx={actions ? { width: '100%' } : undefined}>
       <SchemaIcon sx={{ color: '#5f89f4', width: 14, height: 14 }} />
-      <StyledLabel variant="caption">
+      <StyledLabel
+        variant="caption"
+        // With buttons the name takes the room up to them.
+        sx={actions ? { flex: 1, minWidth: 0, width: 'auto' } : undefined}
+      >
         <OverflowTip placement="right">{label}</OverflowTip>
       </StyledLabel>
+      {actions}
     </StyledTreeItem>
   ),
   Table: ({ label, rootProps }: LabelProps) => (

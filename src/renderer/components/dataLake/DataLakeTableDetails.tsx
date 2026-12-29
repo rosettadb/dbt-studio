@@ -3,7 +3,7 @@
  * Displays comprehensive table metadata from DuckLake catalog
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -46,7 +46,7 @@ import { TableDataFilesTab } from './tableDetails/TableDataFilesTab';
 import { TablePartitionsTab } from './tableDetails/TablePartitionsTab';
 import { TableHistoryTab } from './tableDetails/TableHistoryTab';
 import { TableTagsTab } from './tableDetails/TableTagsTab';
-import { TableErDiagramTab } from './tableDetails/TableErDiagramTab';
+import { Slot, STUDIO_SLOTS, useSlot } from '../../../extensionApi/renderer';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -85,6 +85,29 @@ export const DataLakeTableDetails: React.FC = () => {
     isLoading,
     error,
   } = useDuckLakeTableDetails(instanceId || '', tableName || '');
+
+  // The ER Diagram tab comes from an extension; without one that shows for
+  // this table it isn't shown.
+  const erDiagramProps = {
+    instanceId: instanceId || '',
+    schemaName: tableDetails?.schemaName,
+    tableName: tableDetails?.tableName,
+  };
+  const erDiagramContributions = useSlot<Record<string, unknown>>(
+    STUDIO_SLOTS.dataLakeTableErDiagram,
+  );
+  // Their `when` is asked only once the table is loaded, so it never gets a
+  // missing schema or table name.
+  const hasErDiagram = tableDetails
+    ? erDiagramContributions.some(
+        (contribution) =>
+          !contribution.when || contribution.when(erDiagramProps),
+      )
+    : erDiagramContributions.length > 0;
+  // Its extension switched off while it is shown: back to the first tab.
+  useEffect(() => {
+    if (!hasErDiagram && currentTab === 8) setCurrentTab(0);
+  }, [hasErDiagram, currentTab]);
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
     setCurrentTab(newValue);
@@ -183,7 +206,9 @@ export const DataLakeTableDetails: React.FC = () => {
         <Tab icon={<Splitscreen />} label="Partitions" iconPosition="start" />
         <Tab icon={<History />} label="History" iconPosition="start" />
         <Tab icon={<Label />} label="Tags" iconPosition="start" />
-        <Tab icon={<AccountTree />} label="ER Diagram" iconPosition="start" />
+        {hasErDiagram && (
+          <Tab icon={<AccountTree />} label="ER Diagram" iconPosition="start" />
+        )}
       </Tabs>
 
       {/* Tab Panels */}
@@ -227,11 +252,7 @@ export const DataLakeTableDetails: React.FC = () => {
       </TabPanel>
 
       <TabPanel value={currentTab} index={8}>
-        <TableErDiagramTab
-          instanceId={instanceId || ''}
-          schemaName={tableDetails.schemaName}
-          tableName={tableDetails.tableName}
-        />
+        <Slot id={STUDIO_SLOTS.dataLakeTableErDiagram} props={erDiagramProps} />
       </TabPanel>
     </Box>
   );

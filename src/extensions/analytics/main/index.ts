@@ -11,6 +11,10 @@ import { bindAnalyticsBridge } from './analyticsAgentBridge';
 import { clearStoredPageRuns } from './analyticsPageRun';
 import { bindDbtTools } from './dbtTools';
 import { analyticsPagesToolset } from './analyticsToolset';
+import {
+  analyticsLibraryRoot,
+  stopWatchingLibraries,
+} from './analyticsPages.service';
 
 /**
  * Main-process half of the Analytics extension: the Analytics pages of each
@@ -25,6 +29,15 @@ const activate = (api: ExtensionMainApi): void => {
 
   registerAnalyticsPagesHandlers(api);
   registerStaticSiteHandlers(api);
+  // The pages are files under userData/analytics: a factory reset deletes
+  // them, and the folder watchers stop with the extension.
+  api.subscriptions.push(
+    api.factoryReset.addTargets(() => {
+      stopWatchingLibraries();
+      return [{ category: 'Analytics pages', target: analyticsLibraryRoot() }];
+    }),
+    toDisposable(stopWatchingLibraries),
+  );
 
   // The assistant of the Analytics screen, and its tools for the pages
   // (which Studio's other agents can be given too).

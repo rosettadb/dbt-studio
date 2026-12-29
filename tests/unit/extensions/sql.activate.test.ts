@@ -130,6 +130,16 @@ describe('SQL Editor extension', () => {
     expect(chatToolCallRenderers.get('sql.editor-read')?.tools).toEqual([
       'studio_monaco_read',
     ]);
+    // Their icon in the sidebar gets the dot of new work: writing into the
+    // editor is news, reading it is not.
+    expect(chatToolCallRenderers.get('sql.editor-update')?.kind).toBe('write');
+    expect(chatToolCallRenderers.get('sql.editor-read')?.kind).toBe('read');
+    expect(
+      chatToolCallRenderers.get('sql.editor-update')?.navigationItemId,
+    ).toBe('sql');
+    expect(chatToolCallRenderers.get('sql.editor-read')?.navigationItemId).toBe(
+      'sql',
+    );
 
     // In the full-window chat a query is a card with Run and "Open in SQL
     // Editor": under the calls of the query tools, and for the SQL an

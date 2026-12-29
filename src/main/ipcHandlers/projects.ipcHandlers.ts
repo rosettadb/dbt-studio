@@ -3,12 +3,15 @@ import { ProjectsService } from '../services';
 import { AIProviderManager } from '../services/ai/providerManager.service';
 import { Project } from '../../types/backend';
 import type { ProjectType } from '../../types/projectTypes';
+import { takeNewProjectLink } from '../utils/newProjectLink';
 import {
   CompletionResponse,
   JSONSchema,
 } from '../services/ai/types/completion.types';
 
 const registerProjectHandlers = () => {
+  ipcMain.handle('project:takeNewProjectLink', () => takeNewProjectLink());
+
   ipcMain.handle('project:list', async () => {
     return ProjectsService.loadProjects();
   });

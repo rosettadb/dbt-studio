@@ -1,13 +1,14 @@
 /* eslint-disable react/prop-types */
 import React from 'react';
 import { TreeItem } from '@mui/x-tree-view';
-import { Box, CircularProgress } from '@mui/material';
+import { Box, CircularProgress, IconButton, Tooltip } from '@mui/material';
 import { connectionIcon } from '../../../connections/registry.renderer';
 import { RenderTree, useTreeRowProps } from './RenderTree';
 import { dedupeTables } from './dedupeTables';
 import { schemaTreeKey, tableTreeKey } from './treeIds';
 import { Container, NoDataMessage, StyledTreeView } from './styles';
 import type { SchemaTreeDragContext, SchemaTreeNodeRef } from './types';
+import type { SchemaTreeSchemaAction } from './SchemaTreeContextMenu';
 import { SupportedConnectionTypes, Table } from '../../../types/backend';
 import { TreeItems } from './TreeItems';
 import { defaultIcon } from '../../../../assets/connectionIcons';
@@ -43,6 +44,11 @@ type Props = {
     event: React.MouseEvent<HTMLDivElement>,
     node: SchemaTreeNodeRef,
   ) => void;
+  /**
+   * Buttons at the far right of every schema row, in this order. Clicking
+   * one does not expand or collapse the schema. None when omitted.
+   */
+  schemaActions?: ReadonlyArray<SchemaTreeSchemaAction>;
 };
 
 /**
@@ -63,6 +69,7 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
     connectionId,
     draggable = false,
     onContextMenu,
+    schemaActions,
   }) => {
     const [expandedItems, setExpandedItems] = React.useState<string[]>([
       databaseName,
@@ -185,6 +192,31 @@ export const SchemaTreeViewerWithSchema: React.FC<Props> = React.memo(
                           databaseName,
                           schema: schemaName,
                         })}
+                        actions={
+                          schemaActions && schemaActions.length > 0
+                            ? schemaActions.map((action) => (
+                                <Tooltip key={action.id} title={action.label}>
+                                  <IconButton
+                                    size="small"
+                                    data-testid={`schema-tree-row-action-${action.id}`}
+                                    aria-label={`${action.label}: ${schemaLabel(schemaName)}`}
+                                    // Kept from the row: no expand or collapse.
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      action.onSelect(schemaName);
+                                    }}
+                                    // Enter and Space press the button only.
+                                    onKeyDown={(event) =>
+                                      event.stopPropagation()
+                                    }
+                                    sx={{ p: 0.25, color: 'text.secondary' }}
+                                  >
+                                    <action.icon sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              ))
+                            : undefined
+                        }
                       />
                     }
                   >

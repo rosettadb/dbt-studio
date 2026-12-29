@@ -46,6 +46,7 @@ export const bigqueryDescriptor: ConnectionDescriptor<
   secrets: DEFAULT_SECRETS,
   sql: {
     rules: { quote: 'backtick', folding: 'none', limit: 'limit' },
+    renameView: null,
   },
   lineageDialect: 'bigquery',
 };

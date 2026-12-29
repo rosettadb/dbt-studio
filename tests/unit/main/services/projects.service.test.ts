@@ -321,6 +321,26 @@ describe('ProjectsService (main)', () => {
       );
     });
 
+    it('opens a dbt project in a subfolder of a repo at that subfolder', async () => {
+      const nested = path.join(root, 'transform');
+      fs.mkdirSync(nested);
+      fs.writeFileSync(path.join(nested, 'dbt_project.yml'), 'name: shop\n');
+      const project = await ProjectsService.addProjectFromVCS({
+        path: root,
+        name: 'shop-repo',
+      });
+      expect(project).toEqual(
+        expect.objectContaining({
+          type: 'dbt',
+          name: 'shop_repo',
+          path: nested,
+        }),
+      );
+      expect(copyMainConf).toHaveBeenCalledWith(
+        expect.objectContaining({ projectPath: nested, source: 'clone' }),
+      );
+    });
+
     it('imports a folder without dbt_project.yml as Analytics, without asking', async () => {
       (dialog.showOpenDialog as jest.Mock).mockResolvedValue({
         canceled: false,

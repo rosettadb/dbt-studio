@@ -16,6 +16,10 @@ import {
   FlowfileService,
 } from './services';
 import { copyAssetsToUserData } from './utils/fileHelper';
+import {
+  receiveNewProjectLink,
+  takeNewProjectLink,
+} from './utils/newProjectLink';
 import { MCPClientManager } from './services/ai/mcp/mcpClientManager';
 import { extensionHost } from '../extensionHost/main/index.main';
 import {
@@ -73,6 +77,12 @@ setupApplicationIcon();
 
 let windowManager: WindowManager | null = null;
 async function handleDeepLink(url: string) {
+  if (receiveNewProjectLink(url)) {
+    windowManager
+      ?.getMainWindow()
+      ?.webContents.send('project:newProjectLinkReceived');
+    return;
+  }
   try {
     const parsedUrl = new URL(url);
     if (
@@ -131,11 +141,11 @@ const gotTheLock = app.requestSingleInstanceLock();
 
 // Register custom protocol for deep linking
 if (process.defaultApp) {
-  if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('rosetta', process.execPath, [
-      process.argv[1],
-    ]);
-  }
+  // The app's folder, not argv[1]: that is a flag under electronmon
+  // (`npm start`), which would take the link for its value.
+  app.setAsDefaultProtocolClient('rosetta', process.execPath, [
+    app.getAppPath(),
+  ]);
 } else {
   app.setAsDefaultProtocolClient('rosetta');
 }
@@ -283,7 +293,11 @@ if (!gotTheLock) {
       handleDeepLink(url);
     }
 
-    const activeWindow = windowManager.getMainWindow();
+    // Without a main window Studio is still starting, or in its first setup.
+    const activeWindow =
+      windowManager.getMainWindow() ??
+      windowManager.getSetupWindow() ??
+      windowManager.getSplash();
 
     if (activeWindow) {
       if (activeWindow.isMinimized()) activeWindow.restore();
@@ -311,7 +325,13 @@ if (!gotTheLock) {
 }
 
 ipcMain.handle('windows:closeSetup', () => {
-  app.relaunch();
+  // A link that came during the setup opens after the restart.
+  const link = takeNewProjectLink();
+  const args = process.argv
+    .slice(1)
+    .filter((arg) => !arg.startsWith('rosetta://'));
+  if (link) args.push(`rosetta://${link.sourceId}/${link.itemId}`);
+  app.relaunch({ args });
   app.quit();
 });
 

@@ -99,3 +99,51 @@ describe('executeDuckDBQuery result values', () => {
     ]);
   });
 });
+
+describe('stopping a DuckDB query', () => {
+  const LONG_QUERY =
+    'SELECT count(*) FROM range(60000) a, range(60000) b WHERE (a.range * b.range) % 7 = 3';
+
+  // Runs the long query and returns its Stop function with its pending result
+  const startLongQuery = () => {
+    let stop: () => void | Promise<void> = () => undefined;
+    const stopped = executeDuckDBQuery(connection, LONG_QUERY, (cancel) => {
+      stop = cancel;
+    });
+    return { stop: () => stop(), stopped };
+  };
+
+  beforeAll(async () => {
+    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+    fs.mkdirSync(TEST_DIR, { recursive: true });
+    await executeDuckDBQuery(
+      connection,
+      'CREATE TABLE orders AS SELECT 1 AS id',
+    );
+  });
+
+  afterAll(() => {
+    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['while it is running', 500],
+    ['while the file is still opening', 0],
+  ])('ends the query and frees the file %s', async (_when, delay) => {
+    const { stop, stopped } = startLongQuery();
+    if (delay) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, delay);
+      });
+    }
+    await stop();
+
+    const next = await executeDuckDBQuery(connection, 'SELECT * FROM orders');
+    expect(next.error).toBeUndefined();
+    expect(next.data).toEqual([{ id: 1 }]);
+    expect(await stopped).toEqual({
+      success: false,
+      error: 'Query cancelled',
+    });
+  });
+});

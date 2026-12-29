@@ -3,9 +3,13 @@ import { useQuery, useQueryClient } from 'react-query';
 import { toast } from 'react-toastify';
 import { QUERY_KEYS } from '../../config/constants';
 import {
+  useCreateChatFolder,
   useCreateChatSession,
+  useDeleteChatFolder,
   useDeleteChatSession,
+  useGetChatFolders,
   useGetChatSessions,
+  useRenameChatFolder,
   useUpdateChatSession,
 } from '../../controllers/chat.controller';
 import {
@@ -16,19 +20,21 @@ import { useRunningConversationIds } from '../../hooks/useAgentStream';
 import { gitServices, projectsServices } from '../../services';
 import { setSessionModel } from '../../services/sessionModels.store';
 import { STUDIO_CHAT_SCOPE } from '../../../types/agentEvents';
-import type { ChatSession } from '../../../types/chat';
+import type { ChatFolder, ChatSession } from '../../../types/chat';
 import {
   NEW_CONVERSATION_TITLE,
   isUntouchedSession,
   isWorkspaceGroupBy,
   repoLabelOfUrl,
   sortSessions,
+  type SessionMove,
   type WorkspaceGroupBy,
   type WorkspaceProject,
 } from './workspaceSessions';
 
 const SELECTED_SESSION_KEY = 'aiWorkspace:selectedSession';
 const GROUP_BY_KEY = 'aiWorkspace:groupBy';
+const UNSEEN_KEY = 'aiWorkspace:unseenAnswers';
 
 const readStoredNumber = (key: string): number | undefined => {
   try {
@@ -48,6 +54,15 @@ const readStoredGroupBy = (): WorkspaceGroupBy => {
   }
 };
 
+const readStoredIds = (key: string): number[] => {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(value) ? value.filter(Number.isInteger) : [];
+  } catch {
+    return [];
+  }
+};
+
 const store = (key: string, value: unknown) => {
   try {
     if (value === undefined) localStorage.removeItem(key);
@@ -64,6 +79,8 @@ const projectIdOf = (project?: { id: string | number } | null) => {
   return Number.isFinite(id) ? id : undefined;
 };
 
+const NO_FOLDERS: ChatFolder[] = [];
+
 export interface AiWorkspace {
   /** Every conversation of the workspace, most recently used first. */
   sessions: ChatSession[];
@@ -72,17 +89,31 @@ export interface AiWorkspace {
   selectedSession: ChatSession | undefined;
   selectSession: (sessionId: number) => void;
   /**
-   * Starts a conversation in a project: the given one, the project that is
-   * selected in Studio when none is given, or no project at all for `null`
-   * (a global conversation). A conversation nothing was done with yet is
-   * shown again instead of starting another.
+   * Starts a conversation in a project, in a folder, or (without either) in
+   * Recents. One that was started there and not used yet is shown again
+   * instead of starting another.
    */
-  startConversation: (projectId?: number | null) => void;
+  startConversation: (target?: {
+    projectId?: number;
+    folderId?: number;
+  }) => void;
   isStarting: boolean;
   renameSession: (sessionId: number, title: string) => void;
   deleteSession: (sessionId: number) => void;
+  /** Puts a conversation somewhere else in the list, or pins it. */
+  moveSession: (sessionId: number, move: SessionMove) => void;
+  /** Makes it a plain conversation: no section, no project of its own, in Recents. */
+  makePlainSession: (sessionId: number) => void;
+  /** The folders the user made, by name. */
+  folders: ChatFolder[];
+  createFolder: (name: string) => void;
+  renameFolder: (folderId: number, name: string) => void;
+  /** Deletes a folder; its conversations move to Recents. */
+  deleteFolder: (folderId: number) => void;
   /** The conversations the assistant is working on right now. */
   runningIds: ReadonlyArray<number>;
+  /** The conversations whose answer ended while another one was shown. */
+  unseenIds: ReadonlyArray<number>;
   /** The projects, with their repository once that was looked up. */
   projects: WorkspaceProject[];
   groupBy: WorkspaceGroupBy;
@@ -98,8 +129,13 @@ export interface AiWorkspace {
  * The conversations of the AI workspace: which there are, which one is
  * shown, and starting, renaming and deleting them. `active` is false while
  * the workspace is not on screen; nothing is loaded or created then.
+ * `isChatShown` is false while the workspace shows its settings or plugins
+ * over the chat: the answer of the chosen conversation is not seen then.
  */
-export const useAiWorkspace = (active: boolean): AiWorkspace => {
+export const useAiWorkspace = (
+  active: boolean,
+  isChatShown: boolean = active,
+): AiWorkspace => {
   const queryClient = useQueryClient();
   const { data: loadedSessions, isLoading: isLoadingSessions } =
     useGetChatSessions({ scope: STUDIO_CHAT_SCOPE }, { enabled: active });
@@ -108,8 +144,10 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
     [loadedSessions],
   );
   const { data: loadedProjects } = useGetProjects({ enabled: active });
-  const { data: selectedProject, isLoading: isLoadingSelectedProject } =
-    useGetSelectedProject();
+  const { data: folders = NO_FOLDERS } = useGetChatFolders({
+    enabled: active,
+  });
+  const { data: selectedProject } = useGetSelectedProject();
   const runningIds = useRunningConversationIds();
 
   const [selectedId, setSelectedId] = React.useState<number | undefined>(() =>
@@ -119,6 +157,34 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
     setSelectedId(sessionId);
     store(SELECTED_SESSION_KEY, sessionId);
   }, []);
+
+  // An answer that ended (well or not) is unseen until its conversation is
+  // shown. Also kept track of while the IDE is on screen.
+  const [unseenIds, setUnseenIds] = React.useState(() =>
+    readStoredIds(UNSEEN_KEY),
+  );
+  const lastRunningIdsRef = React.useRef(runningIds);
+  React.useEffect(() => {
+    const ended = lastRunningIdsRef.current.filter(
+      (id) => !runningIds.includes(id),
+    );
+    lastRunningIdsRef.current = runningIds;
+    if (ended.length === 0) return;
+    setUnseenIds((ids) => [...new Set([...ids, ...ended])]);
+  }, [runningIds]);
+  React.useEffect(() => {
+    if (!active || !loadedSessions) return;
+    // A deleted one is forgotten; the one that is shown is seen.
+    setUnseenIds((ids) => {
+      const left = ids.filter(
+        (id) =>
+          (id !== selectedId || !isChatShown) &&
+          loadedSessions.some((session) => session.id === id),
+      );
+      return left.length === ids.length ? ids : left;
+    });
+  }, [active, isChatShown, loadedSessions, selectedId, unseenIds]);
+  React.useEffect(() => store(UNSEEN_KEY, unseenIds), [unseenIds]);
 
   const [groupBy, setGroupByState] =
     React.useState<WorkspaceGroupBy>(readStoredGroupBy);
@@ -201,8 +267,9 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
     },
   );
   const { mutate: updateSession } = useUpdateChatSession({
-    onError: (error) => {
-      toast.error(`Failed to rename the conversation: ${error.message}`);
+    onError: (error, { updates }) => {
+      const action = updates.title === undefined ? 'move' : 'rename';
+      toast.error(`Failed to ${action} the conversation: ${error.message}`);
     },
   });
   const { mutate: removeSession } = useDeleteChatSession({
@@ -215,17 +282,42 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
     },
   });
 
+  const { mutate: addFolder } = useCreateChatFolder({
+    onError: (error) => {
+      toast.error(`Failed to create the section: ${error.message}`);
+    },
+  });
+  const { mutate: updateFolder } = useRenameChatFolder({
+    onError: (error) => {
+      toast.error(`Failed to rename the section: ${error.message}`);
+    },
+  });
+  const { mutate: deleteFolder } = useDeleteChatFolder({
+    onError: (error) => {
+      toast.error(`Failed to delete the section: ${error.message}`);
+    },
+  });
+
   const selectedProjectId = projectIdOf(selectedProject);
 
   const startConversation = React.useCallback(
-    (projectId?: number | null) => {
+    ({
+      projectId,
+      folderId,
+    }: { projectId?: number; folderId?: number } = {}) => {
       if (isStarting) return;
-      const targetProjectId =
-        projectId === null ? undefined : (projectId ?? selectedProjectId);
+      // It stays where it was started, also when the assistant gives it a
+      // project later.
+      const inRecents = projectId === undefined;
       const untouched = sessions.find(
         (session) =>
           isUntouchedSession(session) &&
-          (session.projectId ?? undefined) === targetProjectId,
+          !runningIds.includes(session.id) &&
+          (session.projectId ?? undefined) === projectId &&
+          (session.folderId ?? undefined) === folderId &&
+          // A draft without a project from before Recents existed is not
+          // marked as in Recents, and is reused all the same.
+          (session.inRecents === inRecents || projectId === undefined),
       );
       if (untouched) {
         selectSession(untouched.id);
@@ -233,20 +325,18 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
       }
       createSession({
         title: NEW_CONVERSATION_TITLE,
-        projectId: targetProjectId,
+        projectId,
+        folderId,
+        inRecents,
         scope: STUDIO_CHAT_SCOPE,
       });
     },
-    [isStarting, selectedProjectId, sessions, selectSession, createSession],
+    [isStarting, sessions, runningIds, selectSession, createSession],
   );
 
   // A conversation is always shown: the one that was shown last, else the
   // one used last, else a first one.
-  const isReady =
-    active &&
-    !isLoadingSessions &&
-    loadedSessions !== undefined &&
-    !isLoadingSelectedProject;
+  const isReady = active && !isLoadingSessions && loadedSessions !== undefined;
   const isFirstCreatedRef = React.useRef(false);
   React.useEffect(() => {
     if (!isReady || isStarting) return;
@@ -266,18 +356,10 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
     isFirstCreatedRef.current = true;
     createSession({
       title: NEW_CONVERSATION_TITLE,
-      projectId: selectedProjectId,
+      inRecents: true,
       scope: STUDIO_CHAT_SCOPE,
     });
-  }, [
-    isReady,
-    isStarting,
-    sessions,
-    selectedId,
-    selectedProjectId,
-    selectSession,
-    createSession,
-  ]);
+  }, [isReady, isStarting, sessions, selectedId, selectSession, createSession]);
 
   const renameSession = React.useCallback(
     (sessionId: number, title: string) => {
@@ -287,6 +369,39 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
       updateSession({ sessionId, updates: { title: next } });
     },
     [sessions, updateSession],
+  );
+
+  const moveSession = React.useCallback(
+    (sessionId: number, move: SessionMove) =>
+      updateSession({ sessionId, updates: move }),
+    [updateSession],
+  );
+
+  const makePlainSession = React.useCallback(
+    (sessionId: number) =>
+      updateSession({
+        sessionId,
+        updates: { folderId: null, projectId: null, inRecents: true },
+      }),
+    [updateSession],
+  );
+
+  const createFolder = React.useCallback(
+    (name: string) => {
+      const next = name.trim();
+      if (next) addFolder(next);
+    },
+    [addFolder],
+  );
+
+  const renameFolder = React.useCallback(
+    (folderId: number, name: string) => {
+      const next = name.trim();
+      const folder = folders.find((item) => item.id === folderId);
+      if (!next || !folder || folder.name === next) return;
+      updateFolder({ id: folderId, name: next });
+    },
+    [folders, updateFolder],
   );
 
   const deleteSession = React.useCallback(
@@ -322,7 +437,14 @@ export const useAiWorkspace = (active: boolean): AiWorkspace => {
     isStarting,
     renameSession,
     deleteSession,
+    moveSession,
+    makePlainSession,
+    folders,
+    createFolder,
+    renameFolder,
+    deleteFolder,
     runningIds,
+    unseenIds,
     projects,
     groupBy,
     setGroupBy,

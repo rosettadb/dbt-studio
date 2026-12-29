@@ -40,6 +40,14 @@ const pickAnalyticsConnection = async (window: Page): Promise<void> => {
     .click();
 };
 
+// The project's Data section loads the schema when the project opens, before
+// createTable(), and the Data tab shares that cached list; Refresh reads it
+// again with the new table.
+const openDataTabWithFreshSchema = async (window: Page): Promise<void> => {
+  await window.getByRole('tab', { name: 'Data' }).click();
+  await window.getByRole('button', { name: 'Refresh schema' }).click();
+};
+
 test.describe('Analytics', () => {
   test('should show the Analytics and Data tabs after picking a connection', async ({
     electronApp,
@@ -60,7 +68,7 @@ test.describe('Analytics', () => {
       window.getByRole('tab', { name: 'Analytics', selected: true }),
     ).toBeVisible();
     await expect(
-      window.getByRole('button', { name: 'Build Static Site' }),
+      window.getByRole('button', { name: 'Create Page' }),
     ).toBeVisible();
 
     await window.getByRole('tab', { name: 'Data' }).click();
@@ -71,7 +79,7 @@ test.describe('Analytics', () => {
       window.getByPlaceholder('Search tables, columns...'),
     ).toBeVisible();
     await expect(
-      window.getByRole('button', { name: 'Build Static Site' }),
+      window.getByRole('button', { name: 'Create Page' }),
     ).toBeHidden();
   });
 
@@ -89,7 +97,7 @@ test.describe('Analytics', () => {
 
     await nav.goToAnalytics();
     await pickAnalyticsConnection(window);
-    await window.getByRole('tab', { name: 'Data' }).click();
+    await openDataTabWithFreshSchema(window);
 
     const tree = new SchemaTreeComponent(window);
     await tree.expandSchema('main');
@@ -121,10 +129,17 @@ test.describe('Analytics', () => {
     await window.getByLabel('Title').fill('Drop Page');
     await window.getByRole('button', { name: 'Create', exact: true }).click();
     await window.getByText('Drop Page').first().click();
+    // A page opens as a canvas in Preview; the Markdown source only opens
+    // in Edit
+    await window
+      .getByRole('group', { name: 'Page mode' })
+      .getByRole('button', { name: 'Edit' })
+      .click();
+    await window.getByRole('button', { name: 'Show Markdown source' }).click();
     const editorLines = window.locator('.monaco-editor .view-lines').first();
     await expect(editorLines).toBeVisible({ timeout: 15000 });
 
-    await window.getByRole('tab', { name: 'Data' }).click();
+    await openDataTabWithFreshSchema(window);
     const tree = new SchemaTreeComponent(window);
     await tree.expandSchema('main');
     await tree.tableRow(TABLE).dragTo(editorLines);

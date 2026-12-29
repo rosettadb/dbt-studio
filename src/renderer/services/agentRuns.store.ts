@@ -24,10 +24,25 @@ import {
   isToolResultFailure,
 } from '../../shared/toolResult';
 import type { ChatImageAttachment } from '../../types/chatAttachments';
+import { STUDIO_CHAT_SCOPE } from '../../types/agentEvents';
 import type {
   AgentTerminalConfirmPayload,
   ChatStreamChunkPayload,
 } from '../../types/agentEvents';
+
+/** The text of a tool error the AI SDK sent as an Error or another value. */
+export const toolErrorText = (error: unknown): string => {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message || error.name;
+  if (error && typeof error === 'object' && 'message' in error) {
+    return String((error as { message: unknown }).message);
+  }
+  try {
+    return JSON.stringify(error) ?? String(error);
+  } catch {
+    return String(error);
+  }
+};
 
 // ---------------------------------------------------------------------------
 // Content part types — ordered interleaved stream units (Kiro/Claude style)
@@ -205,6 +220,8 @@ const appendText = (
 type Listener = () => void;
 
 const states = new Map<number, AgentStreamState>();
+/** The scope each conversation's latest run was started with. */
+const runScopes = new Map<number, string | undefined>();
 const listeners = new Map<number, Set<Listener>>();
 /** Told when any conversation starts or stops running. */
 const runningListeners = new Set<Listener>();
@@ -327,12 +344,26 @@ const applyStreamChunk = (data: ChatStreamChunkPayload) => {
 
     case 'tool-error': {
       const errorToolCallId = (chunk as any).toolCallId as string;
-      const errorDetail = (chunk as any).error || (chunk as any).message;
+      const rawError = (chunk as any).error || (chunk as any).message;
+      // The row shows it as text: an error object would crash the chat.
+      const errorDetail =
+        rawError instanceof Error ? rawError.message : String(rawError ?? '');
       setState(id, (prev) =>
         withParts(prev, (parts) =>
           parts.map((p) =>
             p.type === 'tool-call' && p.toolCallId === errorToolCallId
-              ? { ...p, error: errorDetail, status: 'error' as const }
+              ? {
+                  ...p,
+                  // The AI SDK sends an Error object here (a tool that
+                  // threw, arguments that failed validation). Rendered
+                  // as-is it crashes the window ("Objects are not valid as
+                  // a React child"), so the AI workspace keeps its text.
+                  error:
+                    runScopes.get(id) === STUDIO_CHAT_SCOPE
+                      ? toolErrorText(errorDetail)
+                      : errorDetail,
+                  status: 'error' as const,
+                }
               : p,
           ),
         ),
@@ -430,6 +461,13 @@ export const subscribeToAgentRun = (
   };
 };
 
+/**
+ * The scope of the chat the last run of a conversation was started in
+ * (`studio` for the AI workspace); undefined for a run not started here.
+ */
+export const getAgentRunScope = (conversationId: number): string | undefined =>
+  runScopes.get(conversationId);
+
 /** The conversations the assistant is working on right now. */
 export const getRunningConversationIds = (): ReadonlyArray<number> =>
   runningIds;
@@ -466,6 +504,7 @@ export const startAgentRun = async (
   // One run per conversation: a second one would take over the first one's
   // Stop button and mix both answers.
   if (getAgentRunState(conversationId).isStreaming) return false;
+  runScopes.set(conversationId, run.scope);
 
   const msgKey = messagesKeyOf(conversationId);
   const { content, contextItems, imageAttachments } = run;
@@ -616,6 +655,7 @@ export const resetAgentRunStore = (): void => {
   unsubscribeFromMain?.();
   unsubscribeFromMain = undefined;
   states.clear();
+  runScopes.clear();
   listeners.clear();
   runningListeners.clear();
   runningIds = [];

@@ -57,6 +57,26 @@ export const analyticsToolCalls: ChatToolCallRenderer[] = [
     }),
   },
   {
+    // A new page, made by the Studio agent (AI workspace).
+    id: 'analytics.page-create',
+    tools: ['analytics_page_create'],
+    kind: 'write',
+    summary: (call) => {
+      const title =
+        typeof call.args.title === 'string' && call.args.title.trim()
+          ? ` ${call.args.title.trim()}`
+          : '';
+      return {
+        icon: pageIcon,
+        label: toolCallLabel(call, {
+          done: `Created Analytics page${title}`,
+          error: `Failed creating Analytics page${title}`,
+          running: `Creating Analytics page${title}`,
+        }),
+      };
+    },
+  },
+  {
     id: 'analytics.page-write',
     tools: ['analytics_active_page_write'],
     kind: 'write',

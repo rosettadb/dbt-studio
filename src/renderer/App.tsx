@@ -45,6 +45,7 @@ import { CliProvider } from './hooks/useCli';
 import { ExtensionHostProvider } from '../extensionHost/renderer/ExtensionHostProvider.renderer';
 import { screens as screenRegistry } from '../extensionHost/renderer/contributions.renderer';
 import { useRegistry } from '../extensionHost/renderer/registry.renderer';
+import { NewProjectLinkListener } from './components/newProject/NewProjectLinkListener';
 import {
   registerSharedModule,
   STUDIO_API_MODULE,
@@ -53,8 +54,6 @@ import { extensionHostRenderer } from '../extensionHost/renderer/index.renderer'
 import { builtinRendererExtensions } from '../extensionHost/renderer/builtinExtensions.renderer';
 // Studio's own databases, registered before any extension adds one.
 import '../connections/registry.renderer';
-// Studio's own schema view of the SQL Editor (the ER diagram).
-import './components/erDiagram/ErDiagramSchemaView';
 import * as studioApiShared from '../extensionApi/shared';
 import * as studioApiRenderer from '../extensionApi/renderer';
 import * as studioApiStudio from '../extensionApi/studio';
@@ -79,6 +78,7 @@ const App: React.FC = () => {
   return (
     <Router>
       <ScrollbarStyles />
+      <NewProjectLinkListener />
       <Routes>
         <Route path="/" element={<SelectProjectLayout />}>
           <Route index element={<Navigate to="/app" replace />} />
@@ -160,6 +160,8 @@ const App: React.FC = () => {
             element={<DataLake />}
           />
           <Route path="flows" element={<Flows />} />
+          {/* The AI workspace covers the screens: the route has none. */}
+          <Route path="ai-workspace" element={null} />
           <Route path="loading" element={<Loading />} />
           {extensionScreens.flatMap((screen) => [
             ...screen.paths.map((path) => (

@@ -15,6 +15,26 @@ export const ANALYTICS_PAGES_KEYS = {
   details: () => [...ANALYTICS_PAGES_KEYS.all, 'detail'] as const,
   detail: (connectionId: string, pageId: string) =>
     [...ANALYTICS_PAGES_KEYS.details(), connectionId, pageId] as const,
+  folders: (connectionId: string) =>
+    [...ANALYTICS_PAGES_KEYS.all, 'folders', connectionId] as const,
+  storage: (connectionId: string) =>
+    [...ANALYTICS_PAGES_KEYS.all, 'storage', connectionId] as const,
+};
+
+/** Pages, folders and storage state of a connection are read again. */
+const invalidateLibrary = (
+  queryClient: ReturnType<typeof useQueryClient>,
+  connectionId: string,
+) => {
+  queryClient.invalidateQueries({
+    queryKey: ANALYTICS_PAGES_KEYS.list(connectionId),
+  });
+  queryClient.invalidateQueries({
+    queryKey: ANALYTICS_PAGES_KEYS.folders(connectionId),
+  });
+  queryClient.invalidateQueries({
+    queryKey: ANALYTICS_PAGES_KEYS.storage(connectionId),
+  });
 };
 
 export const useGetAnalyticsPages = (connectionId?: string) => {
@@ -26,9 +46,7 @@ export const useGetAnalyticsPages = (connectionId?: string) => {
     if (!connectionId) return undefined;
     return AnalyticsPagesService.onChanged((change) => {
       if (change?.connectionId !== connectionId) return;
-      queryClient.invalidateQueries({
-        queryKey: ANALYTICS_PAGES_KEYS.list(connectionId),
-      });
+      invalidateLibrary(queryClient, connectionId);
     });
   }, [connectionId, queryClient]);
 
@@ -80,9 +98,7 @@ export const useUpdateAnalyticsPage = () => {
       updates: UpdateAnalyticsPage;
     }) => AnalyticsPagesService.update(connectionId, pageId, updates),
     onSuccess: (data: AnalyticsPage, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ANALYTICS_PAGES_KEYS.list(variables.connectionId),
-      });
+      invalidateLibrary(queryClient, variables.connectionId);
       queryClient.invalidateQueries({
         queryKey: ANALYTICS_PAGES_KEYS.detail(
           variables.connectionId,
@@ -109,5 +125,72 @@ export const useDeleteAnalyticsPage = () => {
         queryKey: ANALYTICS_PAGES_KEYS.list(variables.connectionId),
       });
     },
+  });
+};
+
+// ─── Folders (Plan 101a) ──────────────────────────────────────────────────
+
+export const useGetAnalyticsFolders = (connectionId?: string) =>
+  useQuery({
+    queryKey: ANALYTICS_PAGES_KEYS.folders(connectionId!),
+    queryFn: () => AnalyticsPagesService.listFolders(connectionId!),
+    enabled: !!connectionId,
+  });
+
+export const useAnalyticsStorageInfo = (connectionId?: string) =>
+  useQuery({
+    queryKey: ANALYTICS_PAGES_KEYS.storage(connectionId!),
+    queryFn: () => AnalyticsPagesService.storageInfo(connectionId!),
+    enabled: !!connectionId,
+  });
+
+export const useCreateAnalyticsFolder = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      connectionId,
+      path,
+      title,
+    }: {
+      connectionId: string;
+      path: string;
+      title?: string;
+    }) => AnalyticsPagesService.createFolder(connectionId, path, title),
+    onSuccess: (_data, variables) =>
+      invalidateLibrary(queryClient, variables.connectionId),
+  });
+};
+
+export const useRenameAnalyticsFolder = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      connectionId,
+      from,
+      to,
+      title,
+    }: {
+      connectionId: string;
+      from: string;
+      to: string;
+      title?: string;
+    }) => AnalyticsPagesService.renameFolder(connectionId, from, to, title),
+    onSuccess: (_data, variables) =>
+      invalidateLibrary(queryClient, variables.connectionId),
+  });
+};
+
+export const useDeleteAnalyticsFolder = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      connectionId,
+      path,
+    }: {
+      connectionId: string;
+      path: string;
+    }) => AnalyticsPagesService.deleteFolder(connectionId, path),
+    onSuccess: (_data, variables) =>
+      invalidateLibrary(queryClient, variables.connectionId),
   });
 };

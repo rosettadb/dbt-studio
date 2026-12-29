@@ -21,6 +21,8 @@ import {
   ne,
   asc,
   gt,
+  exists,
+  getTableColumns,
   sql as drizzleSql,
 } from 'drizzle-orm';
 import * as schema from '../schemas/mainDatabase.schema';
@@ -29,6 +31,7 @@ import {
   AIProvider,
   NewAIProvider,
   ChatConversation,
+  ChatFolder,
   NewChatConversation,
   ChatMessage,
   NewChatMessage,
@@ -45,7 +48,7 @@ import {
   NewAIUsageLog,
   ChatConversationWithMessages,
 } from '../schemas/mainDatabase.schema';
-import type { AgentScope } from '../../types/agentEvents';
+import { STUDIO_CHAT_SCOPE, type AgentScope } from '../../types/agentEvents';
 import {
   AnalyticsPage,
   NewAnalyticsPage,
@@ -182,6 +185,14 @@ export default class MainDatabaseService {
         updated_at TEXT DEFAULT (datetime('now'))
       );
 
+      -- Folders of the AI workspace
+      CREATE TABLE IF NOT EXISTS chat_folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now'))
+      );
+
       -- Chat Conversations table
       CREATE TABLE IF NOT EXISTS chat_conversations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,9 +203,13 @@ export default class MainDatabaseService {
         connection_id TEXT,
         notebook_id TEXT,
         page_id TEXT,
+        folder_id INTEGER,
+        in_recents INTEGER NOT NULL DEFAULT 0,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),
-        FOREIGN KEY (provider_id) REFERENCES ai_providers(id) ON DELETE SET NULL
+        FOREIGN KEY (provider_id) REFERENCES ai_providers(id) ON DELETE SET NULL,
+        FOREIGN KEY (folder_id) REFERENCES chat_folders(id) ON DELETE SET NULL
       );
 
       -- Chat Messages table - Enhanced with Continue.dev features
@@ -368,6 +383,11 @@ export default class MainDatabaseService {
         last_build_page_count INTEGER NOT NULL DEFAULT 0,
         last_build_query_count INTEGER NOT NULL DEFAULT 0
       );
+
+      CREATE TABLE IF NOT EXISTS analytics_published_sites (
+        connection_id TEXT PRIMARY KEY,
+        site_id TEXT NOT NULL
+      );
     `;
 
     this.sqlite.exec(createTablesSQL);
@@ -433,6 +453,24 @@ export default class MainDatabaseService {
         );
       }
 
+      if (!chatConvCols.has('folder_id')) {
+        alterStatements.push(
+          'ALTER TABLE chat_conversations ADD COLUMN folder_id INTEGER REFERENCES chat_folders(id) ON DELETE SET NULL;',
+        );
+      }
+
+      if (!chatConvCols.has('in_recents')) {
+        alterStatements.push(
+          'ALTER TABLE chat_conversations ADD COLUMN in_recents INTEGER NOT NULL DEFAULT 0;',
+        );
+      }
+
+      if (!chatConvCols.has('is_pinned')) {
+        alterStatements.push(
+          'ALTER TABLE chat_conversations ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;',
+        );
+      }
+
       // Ensure indexes exist for chat_conversations (safe with CREATE INDEX IF NOT EXISTS if columns exist)
       // We run these after potentially adding columns above
       alterStatements.push(
@@ -452,6 +490,9 @@ export default class MainDatabaseService {
       );
       alterStatements.push(
         'CREATE INDEX IF NOT EXISTS chat_conversations_provider_idx ON chat_conversations(provider_id);',
+      );
+      alterStatements.push(
+        'CREATE INDEX IF NOT EXISTS chat_conversations_folder_idx ON chat_conversations(folder_id);',
       );
       alterStatements.push(
         'CREATE INDEX IF NOT EXISTS chat_conversations_created_at_idx ON chat_conversations(created_at);',
@@ -584,6 +625,16 @@ export default class MainDatabaseService {
             last_build_at TEXT NOT NULL,
             last_build_page_count INTEGER NOT NULL DEFAULT 0,
             last_build_query_count INTEGER NOT NULL DEFAULT 0
+          );
+        `);
+      }
+
+      // analytics_published_sites table might be missing
+      if (!tableNames.has('analytics_published_sites')) {
+        this.sqlite.exec(`
+          CREATE TABLE IF NOT EXISTS analytics_published_sites (
+            connection_id TEXT PRIMARY KEY,
+            site_id TEXT NOT NULL
           );
         `);
       }
@@ -754,6 +805,8 @@ export default class MainDatabaseService {
     connectionId?: string,
     notebookId?: string,
     pageId?: string,
+    folderId?: number,
+    inRecents?: boolean,
   ): Promise<ChatConversation> {
     const db = await this.getDatabase();
 
@@ -768,6 +821,8 @@ export default class MainDatabaseService {
           connectionId,
           notebookId,
           pageId,
+          folderId,
+          inRecents,
         })
         .returning();
 
@@ -782,9 +837,13 @@ export default class MainDatabaseService {
     }
   }
 
+  /**
+   * The conversations, each with `hasMessages`: whether a message of it was
+   * saved (a conversation without any is a draft).
+   */
   static async getConversations(
     filter: number | GetConversationsFilter = {},
-  ): Promise<ChatConversation[]> {
+  ): Promise<Array<ChatConversation & { hasMessages: boolean }>> {
     const db = await this.getDatabase();
 
     const opts: GetConversationsFilter =
@@ -822,8 +881,19 @@ export default class MainDatabaseService {
         }
       }
 
+      const hasMessages = exists(
+        db
+          .select({ id: schema.chatMessages.id })
+          .from(schema.chatMessages)
+          .where(
+            eq(schema.chatMessages.conversationId, schema.chatConversations.id),
+          ),
+      ).mapWith(Boolean);
       const query = db
-        .select()
+        .select({
+          ...getTableColumns(schema.chatConversations),
+          hasMessages,
+        })
         .from(schema.chatConversations)
         .orderBy(desc(schema.chatConversations.updatedAt));
 
@@ -1005,18 +1075,59 @@ export default class MainDatabaseService {
     updates: Partial<NewChatConversation>,
   ): Promise<void> {
     const db = await this.getDatabase();
+    // Putting a conversation somewhere else in the list, or with another
+    // project, is not using it: it keeps the time it was last used.
+    const changed = Object.keys(updates);
+    const isOnlyMoved =
+      changed.length > 0 &&
+      changed.every((key) =>
+        ['folderId', 'inRecents', 'isPinned', 'projectId'].includes(key),
+      );
 
     try {
       await db
         .update(schema.chatConversations)
-        .set({
-          ...updates,
-          updatedAt: new Date().toISOString(),
-        })
+        .set(
+          isOnlyMoved
+            ? updates
+            : { ...updates, updatedAt: new Date().toISOString() },
+        )
         .where(eq(schema.chatConversations.id, id));
     } catch (error) {
       throw error;
     }
+  }
+
+  /** The folders of the AI workspace, by name. */
+  static async getChatFolders(): Promise<ChatFolder[]> {
+    const db = await this.getDatabase();
+    return db
+      .select()
+      .from(schema.chatFolders)
+      .orderBy(drizzleSql`lower(${schema.chatFolders.name})`);
+  }
+
+  static async createChatFolder(name: string): Promise<ChatFolder> {
+    const db = await this.getDatabase();
+    const [folder] = await db
+      .insert(schema.chatFolders)
+      .values({ name })
+      .returning();
+    return folder;
+  }
+
+  static async renameChatFolder(id: number, name: string): Promise<void> {
+    const db = await this.getDatabase();
+    await db
+      .update(schema.chatFolders)
+      .set({ name, updatedAt: new Date().toISOString() })
+      .where(eq(schema.chatFolders.id, id));
+  }
+
+  /** Deletes a folder. Its conversations stay, in no folder. */
+  static async deleteChatFolder(id: number): Promise<void> {
+    const db = await this.getDatabase();
+    await db.delete(schema.chatFolders).where(eq(schema.chatFolders.id, id));
   }
 
   static async deleteConversation(id: number): Promise<void> {
@@ -1138,9 +1249,17 @@ export default class MainDatabaseService {
               isNotNull(schema.chatConversations.connectionId),
             );
 
-      const result = await db
-        .delete(schema.chatConversations)
-        .where(and(projectInvalidCondition, connectionInvalidCondition));
+      const result = await db.delete(schema.chatConversations).where(
+        and(
+          projectInvalidCondition,
+          connectionInvalidCondition,
+          // A conversation of the AI workspace needs no project.
+          or(
+            ne(schema.chatConversations.scope, STUDIO_CHAT_SCOPE),
+            isNotNull(schema.chatConversations.projectId),
+          ),
+        ),
+      );
 
       // better-sqlite3 returns the number of changes in the info object if using run()
       // but Drizzle's delete().returning() or delete() behavior varies.
@@ -1815,6 +1934,12 @@ export default class MainDatabaseService {
       if (toolCalls && toolCalls.length > 0) {
         toolCallsResult = await this.addToolCalls(newMessage.id, toolCalls);
       }
+
+      // Update conversation's updatedAt timestamp
+      await db
+        .update(schema.chatConversations)
+        .set({ updatedAt: new Date().toISOString() })
+        .where(eq(schema.chatConversations.id, conversationId));
 
       return {
         ...newMessage,
@@ -2523,6 +2648,32 @@ export default class MainDatabaseService {
       console.error('[MAIN DATABASE] deleteStaticSiteState error:', error);
       throw error;
     }
+  }
+
+  /**
+   * The Rosetta Cloud site a connection's analytics site was published to.
+   * Kept apart from the build state, which goes with the local build.
+   */
+  static async getPublishedSiteId(
+    connectionId: string,
+  ): Promise<string | null> {
+    if (!this.sqlite) await this.initializeDatabase();
+    const row = this.sqlite!.prepare(
+      'SELECT site_id FROM analytics_published_sites WHERE connection_id = ?',
+    ).get(connectionId) as { site_id: string } | undefined;
+    return row?.site_id ?? null;
+  }
+
+  static async setPublishedSiteId(
+    connectionId: string,
+    siteId: string,
+  ): Promise<void> {
+    if (!this.sqlite) await this.initializeDatabase();
+    this.sqlite!.prepare(
+      `INSERT INTO analytics_published_sites (connection_id, site_id)
+       VALUES (?, ?)
+       ON CONFLICT(connection_id) DO UPDATE SET site_id = excluded.site_id`,
+    ).run(connectionId, siteId);
   }
 
   private static formatFileSize(bytes: number): string {

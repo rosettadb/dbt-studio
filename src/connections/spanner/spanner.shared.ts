@@ -37,5 +37,7 @@ export const spannerDescriptor: ConnectionDescriptor<
   storedKeys: ['spanner'],
   sql: {
     rules: { quote: 'backtick', folding: 'none', limit: 'limit' },
+    renameView: null,
+    renameColumns: false,
   },
 };

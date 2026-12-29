@@ -13,7 +13,7 @@ import { createNotebooksAgent } from './notebooksAgent';
 import { describeInspectedNotebook } from './notebookEmptyAnswer';
 import { bindNotebookBridge } from './notebookAgentBridge';
 import { bindDbtTools } from './dbtTools';
-import { notebookToolset } from './notebooksToolset';
+import { bindNotebookWorkEvents, notebookToolset } from './notebooksToolset';
 
 /**
  * Main-process half of the Notebooks extension: SQL notebooks, Python
@@ -26,6 +26,8 @@ const activate = (api: ExtensionMainApi): void => {
   // The agent reaches a notebook that is open in a window through
   // `api.bridge`.
   bindNotebookBridge(api);
+  // The tools tell the windows which notebook the assistant worked on.
+  bindNotebookWorkEvents(api);
 
   registerNotebooksHandlers(api);
   registerPythonNotebooksHandlers(api);

@@ -47,8 +47,14 @@ const activate = (api: ExtensionRendererApi): SqlRendererExports => {
   // The assistant of the screen: its badge and empty text, and how the
   // chat shows the tools that read and write the SQL editor.
   api.ai.chat.addScope(sqlChatScope);
-  api.ai.chat.renderers.addToolCall(sqlEditorToolCalls);
-  api.ai.chat.renderers.addToolCall(sqlEditorReadToolCalls);
+  api.ai.chat.renderers.addToolCall({
+    ...sqlEditorToolCalls,
+    navigationItemId: sqlNavigationItem.id,
+  });
+  api.ai.chat.renderers.addToolCall({
+    ...sqlEditorReadToolCalls,
+    navigationItemId: sqlNavigationItem.id,
+  });
   // In the full-window chat a query is a card with Run and a way to the
   // SQL Editor: under the calls of the SQL tools, and for the SQL of an
   // answer.

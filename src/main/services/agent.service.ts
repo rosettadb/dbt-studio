@@ -1090,10 +1090,12 @@ COMBINED SUMMARY:`,
 
     try {
       // Autopilot is saved with the conversation: the gate has to know it
-      // before the first tool of this run asks.
+      // before the first tool of this run asks. In Ask mode nothing is
+      // allowed by itself.
       TerminalConfirmGate.setAutopilot(
         conversationId,
-        await AgentService.getAutopilot(conversationId).catch(() => false),
+        request.toolMode !== 'chat' &&
+          (await AgentService.getAutopilot(conversationId).catch(() => false)),
       );
 
       // Register per-conversation context (fixes race condition on concurrent runs)
@@ -1667,15 +1669,33 @@ COMBINED SUMMARY:`,
             result.reasoning?.map((p: any) => p.text).join('') ??
             '';
 
-          if (fullContent) {
-            collectedParts.push({ type: 'text', text: fullContent });
-          }
-
           // Collect tool calls from steps for persistence
           result.steps?.forEach((step: any, idx: number) => {
             step.toolResults?.forEach((tr: any) => {
               const toolOutput = (tr as any).output ?? (tr as any).result;
               const toolFailed = isToolResultFailure(toolOutput);
+              // Shown as they are while streaming: the chat lists the tool,
+              // and the sidebar marks the screens it worked in.
+              event.sender.send('chat:message:stream-chunk', {
+                conversationId,
+                chunk: {
+                  type: 'tool-call',
+                  toolCallId: tr.toolCallId,
+                  toolName: tr.toolName,
+                  input: (tr as any).input ?? (tr as any).args,
+                },
+                done: false,
+              });
+              event.sender.send('chat:message:stream-chunk', {
+                conversationId,
+                chunk: {
+                  type: 'tool-result',
+                  toolCallId: tr.toolCallId,
+                  toolName: tr.toolName,
+                  output: toolOutput,
+                },
+                done: false,
+              });
               collectedToolCalls.push({
                 toolName: tr.toolName,
                 toolCallId: tr.toolCallId,
@@ -1695,6 +1715,10 @@ COMBINED SUMMARY:`,
               });
             });
           });
+          // The answer comes after its tools, as it is shown.
+          if (fullContent) {
+            collectedParts.push({ type: 'text', text: fullContent });
+          }
 
           sendChunk({ conversationId, chunk: fullContent, done: false });
           sendChunk({

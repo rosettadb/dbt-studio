@@ -4,6 +4,7 @@ import {
   ChatSidePanelButtons,
   ChatSidePanelPane,
 } from '../../../../src/renderer/components/chat/ChatSidePanels';
+import { CHAT_PREVIEW_PANEL_ID } from '../../../../src/renderer/components/chat/chatPreviewPanel';
 import type {
   ChatContext,
   ChatSidePanel,
@@ -53,6 +54,35 @@ describe('side panels of the full-window chat', () => {
 
     fireEvent.click(results);
     expect(onToggle).toHaveBeenCalledWith('acme.results');
+  });
+
+  it('gives the preview an arrow that turns around while it is open', () => {
+    const preview = {
+      ...panels[0],
+      id: CHAT_PREVIEW_PANEL_ID,
+      title: 'Preview',
+    };
+    const buttons = (openId: string | null) => (
+      <ChatSidePanelButtons
+        panels={[preview, panels[1]]}
+        openId={openId}
+        onToggle={jest.fn()}
+      />
+    );
+    const arrow = () =>
+      screen.getByRole('button', { name: 'Preview' }).innerHTML;
+    const { rerender } = render(buttons(null));
+
+    const closed = arrow();
+    // The arrow of the sidebar on the left; other panels keep their own icon.
+    expect(closed).toContain('<path');
+    expect(
+      screen.getByRole('button', { name: 'Notes' }).innerHTML,
+    ).not.toContain('<path');
+
+    rerender(buttons(CHAT_PREVIEW_PANEL_ID));
+    expect(arrow()).toContain('<path');
+    expect(arrow()).not.toBe(closed);
   });
 
   it('shows the open panel with what the chat is about, and closes it', () => {

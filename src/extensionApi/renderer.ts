@@ -22,6 +22,7 @@ import type {
 import type { Project, SettingsType, Table } from '../types/backend';
 import type {
   ProjectRunOption,
+  ProjectType,
   ProjectTypeDefinition,
   ProjectTypeUi,
 } from '../types/projectTypes';
@@ -61,6 +62,7 @@ import type {
   ChatMessageAction,
   ChatMessageActionProps,
   ChatScope,
+  ChatSendActionProps,
   ChatSidePanel,
   ChatToolCall,
   ChatToolCallRenderer,
@@ -114,6 +116,7 @@ export type {
   ChatMessageAction,
   ChatMessageActionProps,
   ChatScope,
+  ChatSendActionProps,
   ChatSidePanel,
   ChatToolCall,
   ChatToolCallRenderer,
@@ -360,6 +363,46 @@ export interface StatusBarItem {
   Component: React.ComponentType;
 }
 
+/** The answers of the wizard's Details step. */
+export interface NewProjectDetails {
+  /** Folder of the new project. It may not exist yet. */
+  projectPath: string;
+  name: string;
+  connectionId?: string;
+}
+
+/**
+ * Something other than a blank project type that the New Project wizard can
+ * start from, picked outside Studio (a catalog on a website): a card next to
+ * the project types that opens the catalog. The link
+ * `rosetta://<id of the source>/<id of the item>` on the website brings the
+ * user back, to the wizard's Details step.
+ */
+export interface NewProjectSource<S = any> {
+  /** Lowercase letters, digits and dashes: it is part of the link. */
+  id: string;
+  /** Position among the sources, which come after the project types. */
+  order?: number;
+  title: string;
+  description: string;
+  Icon: React.ComponentType<{ size?: number }>;
+  /** What a click on the card does. */
+  openCatalog: () => void;
+  /** Name of the step that was done in the catalog. */
+  stepLabel: string;
+  /**
+   * Reads the item of a link. Any website can open one, so the id may be
+   * anything. Throw to refuse; what it returns must be plain data.
+   */
+  load: (itemId: string) => Promise<S>;
+  /** The item's name, shown above the details. */
+  nameOf: (selected: S) => string;
+  /** Decides which connections the Details step offers. */
+  projectType: (selected: S) => ProjectType;
+  /** Creates the project and saves it in Studio. Throw to refuse. */
+  create: (selected: S, details: NewProjectDetails) => Promise<Project>;
+}
+
 /** What a question of the first-run setup wizard gets. */
 export interface SetupChoiceProps<S = any> {
   /** The answers of this item so far. */
@@ -476,7 +519,7 @@ export interface SchemaViewProps {
   connectionId: string;
   /** Name to show for the connection, when the screen knows one. */
   connectionName?: string;
-  /** The schema that was right-clicked. */
+  /** The schema the view was opened for. */
   schema: string;
   /** The tables of every schema of the connection, as the Data tree has them. */
   tables: Table[];
@@ -486,16 +529,21 @@ export interface SchemaViewProps {
   isLoading: boolean;
   /** Why the tables could not be loaded, when the screen knows. */
   error: string | null;
-  /** Goes back to what the screen showed before the view. */
+  /** Closes the view's tab. */
   onClose: () => void;
+  /**
+   * Tells the screen the view now shows another schema (picked inside the
+   * view), so its tab is named after that schema.
+   */
+  onSchemaChange?: (schema: string) => void;
 }
 
 /**
  * A view of one schema, added to a screen that works on one connection (the
  * SQL Editor): an entry in the right-click menu of every schema in the
- * screen's Data tree, and what the main area shows, in place of the editor,
- * after it is picked. The screen closes the view when the user switches the
- * connection or the editor tab, or does something that needs the editor.
+ * screen's Data tree, a button at the end of each schema row, and what a tab
+ * of its own shows after either is picked. Picking it again for the same
+ * schema goes to the open tab.
  */
 export interface SchemaView {
   /** Also the menu entry's test id: `schema-tree-menu-<id>`. */
@@ -504,7 +552,7 @@ export interface SchemaView {
   order?: number;
   /** Text of the menu entry. */
   label: string;
-  /** Icon of the menu entry; rendered with `fontSize="small"`. */
+  /** Icon of the menu entry, the schema row button and the tab. */
   icon: React.ComponentType<any>;
   /** Fills the screen's main area; mounted anew every time it is opened. */
   Component: React.ComponentType<SchemaViewProps>;
@@ -527,6 +575,16 @@ export const STUDIO_SLOTS = {
   projectOverlays: 'project.overlays',
   /** Always mounted while Home is open; for dialogs. No props. */
   homeOverlays: 'home.overlays',
+  /**
+   * The ER Diagram tab of a DataLake instance page; the tab is shown only
+   * when something is added here. Props: `{ instanceId, instanceName }`.
+   */
+  dataLakeInstanceErDiagram: 'datalake.instance.erDiagram',
+  /**
+   * The ER Diagram tab of a DataLake table page; the tab is shown only when
+   * something is added here. Props: `{ instanceId, schemaName, tableName }`.
+   */
+  dataLakeTableErDiagram: 'datalake.table.erDiagram',
 } as const;
 
 /** A page in Settings, reachable at `/app/settings/<id>`. */
@@ -687,6 +745,10 @@ export interface ExtensionRendererApi {
       ui: ProjectTypeUi,
     ) => Disposable;
   };
+  readonly newProject: {
+    /** Adds something to start from to the New Project wizard. */
+    addSource: (source: NewProjectSource) => Disposable;
+  };
   readonly setup: {
     /** Adds questions and an install row to the first-run setup wizard. */
     addItem: (item: SetupItem) => Disposable;
@@ -752,7 +814,10 @@ export interface ExtensionRendererApi {
         addMenuItem: (item: ChatHeaderMenuItem) => Disposable;
       };
       readonly input: {
-        /** A button under the message input, left of Send. */
+        /**
+         * A button under the message input, left of Send, or in the place
+         * of Send (`placement: 'send'`).
+         */
         addAction: (action: ChatInputAction) => Disposable;
       };
       readonly commands: {

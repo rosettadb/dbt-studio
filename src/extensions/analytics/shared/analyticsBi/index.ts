@@ -69,6 +69,15 @@ export {
 } from './specs';
 export type { ComponentSpec, PropSpec, ComponentCategory } from './specs';
 export { validatePage, formatWarnings, componentPropIssues } from './validate';
+export {
+  diagnosePage,
+  countDiagnostics,
+  closestMatch,
+  type PageDiagnostic,
+  type DiagnosticSeverity,
+  type DiagnoseOptions,
+  type SchemaTableRef,
+} from './diagnostics';
 export { buildComponentReference } from './reference';
 export {
   MAX_STATIC_FILTER_COMBINATIONS,

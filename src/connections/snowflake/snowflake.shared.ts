@@ -43,6 +43,8 @@ export const snowflakeDescriptor: ConnectionDescriptor<
   secrets: DEFAULT_SECRETS,
   sql: {
     rules: { quote: 'double', folding: 'upper', limit: 'limit' },
+    // An unqualified new name would move the view to the session's schema.
+    renameView: (from, to) => `ALTER VIEW ${from} RENAME TO ${to};`,
   },
   lineageDialect: 'snowflake',
 };

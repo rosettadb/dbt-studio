@@ -53,6 +53,7 @@ export const sqlChatScope: ChatScope = {
 export const sqlEditorToolCalls: ChatToolCallRenderer = {
   id: 'sql.editor-update',
   tools: ['studio_monaco_update'],
+  kind: 'write',
   summary: (call) => ({
     icon: <ChatToolIcon kind="sql" />,
     label: toolCallLabel(call, {

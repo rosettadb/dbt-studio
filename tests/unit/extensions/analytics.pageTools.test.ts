@@ -9,7 +9,11 @@ import {
   getStoredPageRun,
   runStoredPage,
 } from '../../../src/extensions/analytics/main/analyticsPageRun';
-import { createStudioAnalyticsPagesTools } from '../../../src/extensions/analytics/main/analyticsPages.tools';
+import {
+  createStudioAnalyticsPageCreateTool,
+  createStudioAnalyticsPagesTools,
+} from '../../../src/extensions/analytics/main/analyticsPages.tools';
+import { evidenceComponentRef } from '../../../src/extensions/analytics/main/analyticsAgent.prompts';
 import { analyticsPagesToolset } from '../../../src/extensions/analytics/main/analyticsToolset';
 import { TerminalConfirmGate } from '../../../src/main/services/ai/tools/terminalConfirmGate';
 
@@ -29,6 +33,7 @@ jest.mock(
       list: jest.fn(),
       get: jest.fn(),
       update: jest.fn(),
+      create: jest.fn(),
     },
   }),
 );
@@ -551,6 +556,8 @@ describe('the Analytics page tools', () => {
           id: 'p1',
           title: 'Page p1',
           routePath: '/p1',
+          // The folder (section) it is in: the top level
+          folder: '',
           connectionId: 'c1',
           createdAt: 'created',
           updatedAt: 'updated',
@@ -605,5 +612,199 @@ describe('the Analytics page tools', () => {
         run(tools().analytics_page_db_read, { pageId: 'p2' }),
       ).resolves.toMatchObject({ id: 'p2' });
     });
+  });
+});
+
+describe('the Analytics toolset for the AI workspace (Studio agent)', () => {
+  const screenTools = [
+    'analytics_active_page_read',
+    'analytics_active_page_write',
+    'analytics_active_page_run',
+    'analytics_active_page_get_results',
+    'analytics_pages_list',
+    'analytics_page_db_read',
+  ];
+
+  it('gives the Analytics screen agent the same tools as before', async () => {
+    const tools = await analyticsPagesToolset.createTools({
+      conversationId: 1,
+      connectionId: 'c1',
+      pageId: 'p1',
+    });
+    expect(Object.keys(tools).sort()).toEqual([...screenTools].sort());
+  });
+
+  it('adds the create tool for the Studio agent', async () => {
+    const tools = await analyticsPagesToolset.createTools({
+      conversationId: 1,
+      studioAgent: true,
+    });
+    expect(Object.keys(tools).sort()).toEqual(
+      [...screenTools, 'analytics_page_create'].sort(),
+    );
+  });
+
+  it('has a guide with the page format and the component reference', async () => {
+    const guide = await analyticsPagesToolset.guide!({ conversationId: 1 });
+    expect(guide).toContain('analytics_page_create');
+    expect(guide).toContain('## Analytics Page Format');
+    expect(guide).toContain('<Row>');
+    expect(guide).toContain(evidenceComponentRef.trim().slice(0, 200));
+  });
+
+  it('creates a page with a route no page of the connection has', async () => {
+    getAgentContext.mockReturnValue(undefined);
+    pages.list.mockResolvedValue([
+      { routePath: '/university-overview' },
+    ] as any);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+
+    const result = await (create as any).execute(
+      { title: 'University Overview', connectionId: 'c1' },
+      { toolCallId: 't', messages: [] },
+    );
+
+    expect(pages.create).toHaveBeenCalledWith('c1', {
+      title: 'University Overview',
+      routePath: '/university-overview-2',
+      markdownContent: '---\ntitle: "University Overview"\n---\n',
+    });
+    expect(send).toHaveBeenCalledWith('analyticsPages:changed', {
+      connectionId: 'c1',
+      pageId: 'new-page',
+    });
+    expect(result).toMatchObject({ success: true, pageId: 'new-page' });
+  });
+
+  it('creates the page in a folder when one is named', async () => {
+    pages.list.mockResolvedValue([storedPage('q4', '# Q4')] as never);
+    pages.list.mockResolvedValueOnce([
+      { ...storedPage('q4', '# Q4'), routePath: '/sales-reports/q4-review' },
+    ] as never);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+
+    const result = await (create as any).execute(
+      { title: 'Q4 Review', folder: 'sales-reports', connectionId: 'c1' },
+      { toolCallId: 't', messages: [] },
+    );
+    expect(pages.create).toHaveBeenCalledWith(
+      'c1',
+      expect.objectContaining({ routePath: '/sales-reports/q4-review-2' }),
+    );
+    expect(result).toMatchObject({ success: true });
+
+    // A folder name that cannot be a folder is refused before anything is written.
+    pages.create.mockClear();
+    await expect(
+      (create as any).execute(
+        { title: 'X', folder: '../out', connectionId: 'c1' },
+        { toolCallId: 't', messages: [] },
+      ),
+    ).resolves.toMatchObject({ success: false });
+    expect(pages.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the file name of a long top-level title within limits', async () => {
+    pages.list.mockResolvedValue([] as never);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+    await (create as any).execute(
+      { title: 'a'.repeat(121), connectionId: 'c1' },
+      { toolCallId: 't', messages: [] },
+    );
+    const { routePath } = pages.create.mock.calls[0][1];
+    expect(routePath.length - 1).toBeLessThanOrEqual(80);
+  });
+
+  it('asks for a connection when the chat has none', async () => {
+    getAgentContext.mockReturnValue(undefined);
+    const { analytics_page_create: create } =
+      createStudioAnalyticsPageCreateTool(1);
+    await expect(
+      (create as any).execute(
+        { title: 'X' },
+        { toolCallId: 't', messages: [] },
+      ),
+    ).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe('telling the windows which page the assistant worked on', () => {
+  const studioTools = () =>
+    analyticsPagesToolset.createTools({
+      conversationId: 7,
+      studioAgent: true,
+    }) as Promise<Record<string, any>>;
+  const workSent = () =>
+    send.mock.calls.filter(([channel]) => channel === 'analytics:agent:worked');
+
+  it('names the page after it was written or run', async () => {
+    request.mockResolvedValue({ open: true, data: { applied: true } });
+    const tools = await studioTools();
+
+    await run(tools.analytics_active_page_write, { markdownContent: '# New' });
+    await run(tools.analytics_active_page_run, { pageId: 'p2' });
+
+    expect(workSent()).toEqual([
+      ['analytics:agent:worked', { connectionId: 'c1', pageId: 'p1' }],
+      ['analytics:agent:worked', { connectionId: 'c1', pageId: 'p2' }],
+    ]);
+  });
+
+  it('names the new page after a create, on the connection it was made on', async () => {
+    pages.list.mockResolvedValue([] as any);
+    pages.create.mockImplementation(async (connectionId, data) => ({
+      id: 'new-page',
+      connectionId,
+      createdAt: '',
+      updatedAt: '',
+      ...data,
+    }));
+    const tools = await studioTools();
+
+    await run(tools.analytics_page_create, {
+      title: 'Icon page',
+      connectionId: 'c3',
+    });
+
+    expect(workSent()).toEqual([
+      ['analytics:agent:worked', { connectionId: 'c3', pageId: 'new-page' }],
+    ]);
+  });
+
+  it('says nothing after a read or a call that failed', async () => {
+    pages.get.mockResolvedValue(storedPage('p1', '# Stored') as never);
+    const tools = await studioTools();
+
+    await run(tools.analytics_active_page_read);
+    await run(tools.analytics_active_page_write, {
+      markdownContent: '# New',
+      pageId: 'example:sales',
+    });
+
+    expect(workSent()).toEqual([]);
   });
 });

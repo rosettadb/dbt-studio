@@ -454,13 +454,14 @@ export default class ConnectorsService {
     ).test(connection);
   }
 
-  private static runningQueries = new Map<string, () => void>();
+  private static runningQueries = new Map<string, () => void | Promise<void>>();
 
   static async cancelQuery(queryId: string): Promise<void> {
     const cancelFn = this.runningQueries.get(queryId);
     if (cancelFn) {
-      // Execute the cancellation function (closes connection/client)
-      cancelFn();
+      // Execute the cancellation function (closes connection/client). DuckDB's
+      // finishes once its file is closed, so the next query can open it.
+      await cancelFn();
       this.runningQueries.delete(queryId);
     }
   }

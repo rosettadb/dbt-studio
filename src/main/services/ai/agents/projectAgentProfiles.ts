@@ -8,6 +8,12 @@ export interface ProjectAgentToolContext {
   mainWindow?: BrowserWindow;
   /** Call after a tool wrote a project file. */
   onFileWritten?: (filePath: string) => void;
+  /**
+   * Set by the Studio agent (the full-window AI workspace). A profile may
+   * give it more than the project agent gets; the project agent leaves it
+   * unset.
+   */
+  studioAgent?: boolean;
 }
 
 /**

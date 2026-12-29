@@ -21,7 +21,7 @@ title: Product Analytics
 ---
 
 <Alert status="info" title="Example dashboard (read-only)">
-Built-in sample data. Read the markdown on the left to see how it's built, or click **Duplicate to my pages** to edit a copy.
+Built-in sample data. Click **View Markdown** in the toolbar to see how it's built, or click **Duplicate to my pages** to edit a copy.
 </Alert>
 
 <Slider name="min_seats" title="Minimum seats" min={1} max={100} step={1} defaultValue={1} fmt="num0" />

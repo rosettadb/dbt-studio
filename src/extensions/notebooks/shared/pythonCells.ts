@@ -19,6 +19,12 @@ export const PYTHON_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** checkRunnable's reason for an empty cell; the user path runs it as a no-op. */
 export const EMPTY_CELL_REASON = 'The cell is empty.';
 
+/**
+ * checkRunnable's reason while a new notebook's environment is still being
+ * built; the agent's run tool waits for it.
+ */
+export const ENV_CREATING_REASON = 'The environment is still being created.';
+
 /** First of df, df_2, df_3… not used by another SQL cell. */
 export function nextSqlVariable(cells: PythonNotebookCell[]): string {
   const taken = new Set(
@@ -78,7 +84,7 @@ export function checkRunnable(
   }
   if (runtime && runtime.status !== 'ready') {
     return runtime.status === 'creating'
-      ? 'The environment is still being created.'
+      ? ENV_CREATING_REASON
       : 'The environment is not ready. Recreate it from the kernel bar.';
   }
   if (!cell.source.trim()) return EMPTY_CELL_REASON;

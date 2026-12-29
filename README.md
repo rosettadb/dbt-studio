@@ -71,10 +71,11 @@ DBT Studio embeds the open-source [Rosetta CLI tool](https://github.com/rosettad
 
 Get a quick overview of Rosetta DBT Studio in action:
 
-- [Overview & Features](https://www.youtube.com/watch?v=Y0qI1B7xgD4)  
-- [Getting Started](https://www.youtube.com/watch?v=y3OpQ_OXCbY)  
-- [AI-Powered Analytics](https://www.youtube.com/watch?v=kFi2KS5qxw8)
-- [The Secret Behind DBT Studio](https://www.youtube.com/watch?v=ei9Ay0rFRPQ)
+- [What is Rosetta DBT Studio?](https://www.youtube.com/watch?v=n96fXQrEiXw)
+- [Build Analytics Dashboards with AI](https://www.youtube.com/watch?v=KODoAco5Uu8)
+- [Build Your First Data Lake with DuckLake](https://www.youtube.com/watch?v=EVJZ4A0wyzM)
+- [Use SQL and Python Together in Notebooks](https://www.youtube.com/watch?v=7BN4U0lFaks)
+- [Connect Your Own Database to dbt](https://www.youtube.com/watch?v=BkEN3tVp47M)
 
 > 💡 More tutorials and walkthroughs are available on our [YouTube Channel](https://www.youtube.com/@rosettadb).
 

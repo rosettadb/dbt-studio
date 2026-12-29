@@ -50,7 +50,6 @@ export class ProjectSelectionPage extends BasePage {
   ): Promise<void> {
     await this.clickCreateProject();
     await this.page.locator(`[data-testid="project-type-${type}"]`).click();
-    await this.page.locator('[data-testid="project-wizard-next-btn"]').click();
   }
 
   /**

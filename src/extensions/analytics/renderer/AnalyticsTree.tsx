@@ -22,8 +22,9 @@ export const AnalyticsTree = styled(SimpleTreeView)(({ theme }) => ({
     '&.Mui-selected, &.Mui-selected.Mui-focused': {
       backgroundColor: theme.palette.action.selected,
     },
-    // A row's own buttons (rename, delete) show while it is hovered
-    '&:hover .hover-actions': { opacity: 1 },
+    // A row's own buttons (rename, delete) show while it is hovered, or
+    // while one of them has keyboard focus
+    '&:hover .hover-actions, &:focus-within .hover-actions': { opacity: 1 },
   },
   [`& .${treeItemClasses.iconContainer}`]: {
     width: '12px',

@@ -59,9 +59,9 @@ describe('parseSessionTime', () => {
   });
 
   it('takes when a conversation was last used, else when it was started', () => {
-    expect(
-      sessionTime(session(1, 'a', '2026-03-04T00:00:00.000Z', null)),
-    ).toBe(Date.UTC(2026, 2, 4));
+    expect(sessionTime(session(1, 'a', '2026-03-04T00:00:00.000Z', null))).toBe(
+      Date.UTC(2026, 2, 4),
+    );
     expect(
       sessionTime({
         ...session(1, 'a', '', null, '2026-01-02 00:00:00'),
@@ -174,15 +174,28 @@ describe('filterSessions and sortSessions', () => {
 describe('isUntouchedSession', () => {
   it('is true until something was done with the conversation', () => {
     expect(
-      isUntouchedSession(
-        session(1, 'New Chat', '2026-01-01 00:00:00', null),
-      ),
+      isUntouchedSession(session(1, 'New Chat', '2026-01-01 00:00:00', null)),
     ).toBe(true);
     expect(
-      isUntouchedSession(
-        session(1, 'Sales', '2026-01-01T00:05:00.000Z', null),
-      ),
+      isUntouchedSession(session(1, 'Sales', '2026-01-01T00:05:00.000Z', null)),
     ).toBe(false);
+  });
+
+  it('goes by the saved messages when the list says whether there are any', () => {
+    // A message that did not change when it was last used
+    expect(
+      isUntouchedSession({
+        ...session(1, 'Sales', '2026-01-01 00:00:00', null),
+        hasMessages: true,
+      }),
+    ).toBe(false);
+    // Renamed or moved, but nothing was asked yet
+    expect(
+      isUntouchedSession({
+        ...session(1, 'Draft', '2026-01-01T00:05:00.000Z', null),
+        hasMessages: false,
+      }),
+    ).toBe(true);
   });
 });
 

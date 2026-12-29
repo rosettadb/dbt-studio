@@ -6,7 +6,9 @@ import {
   buildRenameTableStatement,
   buildSelectDistinctStatement,
   buildSelectStatement,
+  canRenameSchemaObject,
   formatColumnList,
+  isViewType,
   needsQuoting,
   qualifiedColumnName,
   qualifiedName,
@@ -195,12 +197,74 @@ describe('other generators', () => {
     );
   });
 
+  it.each([
+    ['duckdb', 'ALTER VIEW sales.big_orders RENAME TO "Big Orders";'],
+    ['ducklake', 'ALTER VIEW sales.big_orders RENAME TO "Big Orders";'],
+    [
+      'snowflake',
+      'ALTER VIEW "sales"."big_orders" RENAME TO "sales"."Big Orders";',
+    ],
+    ['databricks', 'ALTER VIEW sales.big_orders RENAME TO sales.`Big Orders`;'],
+    ['mysql', 'RENAME TABLE sales.big_orders TO sales.`Big Orders`;'],
+    ['postgres', 'ALTER TABLE sales.big_orders RENAME TO "Big Orders";'],
+    ['redshift', 'ALTER TABLE sales.big_orders RENAME TO "Big Orders";'],
+  ])('builds the %s view rename', (dialect, expected) => {
+    const view = { schema: 'sales', name: 'big_orders', type: 'VIEW' };
+    expect(buildRenameTableStatement(view, 'Big Orders', dialect)).toBe(
+      expected,
+    );
+  });
+
+  it('keeps ALTER TABLE for tables where views use ALTER VIEW', () => {
+    expect(
+      buildRenameTableStatement(
+        { ...orders, type: 'TABLE' },
+        'orders_v2',
+        'duckdb',
+      ),
+    ).toBe('ALTER TABLE sales.orders RENAME TO orders_v2;');
+  });
+
   it('builds dialect specific column renames', () => {
     expect(
       buildRenameColumnStatement(orders, 'total', 'amount', 'postgres'),
     ).toBe('ALTER TABLE sales.orders RENAME COLUMN total TO amount;');
     expect(buildRenameColumnStatement(orders, 'total', 'amount', 'mssql')).toBe(
       "EXEC sp_rename 'sales.orders.total', 'amount', 'COLUMN';",
+    );
+  });
+});
+
+describe('canRenameSchemaObject', () => {
+  // [dialect, table, table column, view, view column]
+  it.each([
+    ['postgres', true, true, true, true],
+    ['snowflake', true, true, true, false],
+    ['bigquery', true, true, false, false],
+    ['redshift', true, true, true, false],
+    ['databricks', true, true, true, false],
+    ['duckdb', true, true, true, false],
+    ['sqlite', true, true, false, false],
+    ['kinetica', true, true, true, false],
+    ['oracle', true, true, false, false],
+    ['mysql', true, true, true, false],
+    ['spanner', true, false, false, false],
+    ['ducklake', true, true, true, false],
+  ])('%s', (dialect, table, tableColumn, view, viewColumn) => {
+    expect([
+      canRenameSchemaObject('TABLE', 'object', dialect),
+      canRenameSchemaObject('TABLE', 'column', dialect),
+      canRenameSchemaObject('VIEW', 'object', dialect),
+      canRenameSchemaObject('VIEW', 'column', dialect),
+    ]).toEqual([table, tableColumn, view, viewColumn]);
+  });
+
+  it("treats Oracle's materialized views as views", () => {
+    expect(isViewType('MATERIALIZED VIEW')).toBe(true);
+    expect(isViewType('TABLE')).toBe(false);
+    expect(isViewType(undefined)).toBe(false);
+    expect(canRenameSchemaObject('MATERIALIZED VIEW', 'object', 'oracle')).toBe(
+      false,
     );
   });
 });

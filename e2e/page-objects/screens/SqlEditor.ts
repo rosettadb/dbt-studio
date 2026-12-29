@@ -55,7 +55,24 @@ export class SqlEditorPage extends BasePage {
     this.resultsTable = this.getByTestId('sql-results-table');
   }
 
+  /**
+   * A tab of the editor's tab bar by its title: the connection's name, or
+   * the schema of a schema view tab (an ER diagram).
+   */
+  editorTab(title: string): Locator {
+    return this.page
+      .getByRole('tab')
+      .filter({ has: this.page.getByText(title, { exact: true }) });
+  }
+
   // ==================== Actions ====================
+
+  /** Close a tab of the editor's tab bar with its close button. */
+  async closeEditorTab(title: string): Promise<void> {
+    await this.page
+      .getByRole('button', { name: `Close ${title} tab`, exact: true })
+      .click();
+  }
 
   /**
    * Select a connection from the dropdown

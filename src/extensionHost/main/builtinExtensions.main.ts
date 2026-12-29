@@ -7,6 +7,9 @@ import { dbtManifest } from '../../extensions/dbt/manifest.shared';
 import { dbtMain } from '../../extensions/dbt/main';
 import { dbtChartsManifest } from '../../extensions/dbt-charts/manifest.shared';
 import { dbtChartsMain } from '../../extensions/dbt-charts/main';
+import { erDiagramManifest } from '../../extensions/er-diagram/manifest.shared';
+import { hubManifest } from '../../extensions/hub/manifest.shared';
+import { hubMain } from '../../extensions/hub/main';
 import { mediaManifest } from '../../extensions/media/manifest.shared';
 import { mediaMain } from '../../extensions/media/main';
 import { notebooksManifest } from '../../extensions/notebooks/manifest.shared';
@@ -47,9 +50,12 @@ export const builtinMainExtensions: BuiltinMainExtension[] = [
   // pipeline tools.
   { manifest: dbtChartsManifest, module: dbtChartsMain },
   { manifest: sqlManifest, module: sqlMain },
+  // UI half only: the diagrams are drawn from tables Studio already loads.
+  { manifest: erDiagramManifest },
   { manifest: analyticsManifest, module: analyticsMain },
   { manifest: notebooksManifest, module: notebooksMain },
   { manifest: mediaManifest, module: mediaMain },
+  { manifest: hubManifest, module: hubMain },
   // UI half only: it speaks and listens through `api.ai.speech`.
   { manifest: voiceManifest },
 ];

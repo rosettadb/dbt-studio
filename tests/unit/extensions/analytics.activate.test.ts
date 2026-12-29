@@ -68,6 +68,10 @@ jest.mock('../../../src/extensions/analytics/main/analyticsPageRun', () => ({
 jest.mock('../../../src/extensions/analytics/main/staticSite.service', () => ({
   StaticSiteService: {},
 }));
+jest.mock(
+  '../../../src/extensions/analytics/main/staticSitePublish.service',
+  () => ({ StaticSitePublishService: {} }),
+);
 
 const description = (state: 'active' | 'disabled') => {
   const parsed = parseExtensionManifest(analyticsManifest);
@@ -271,6 +275,9 @@ describe('Analytics extension', () => {
       'analytics:static-site:get-default-path',
       'analytics:static-site:folder-exists',
       'analytics:static-site:delete-build',
+      'analytics:static-site:get-published',
+      'analytics:static-site:publish',
+      'analytics:static-site:open-published',
       // Nothing for the agent: it reaches an open page through `api.bridge`
     ]);
 
@@ -314,7 +321,9 @@ describe('Analytics extension', () => {
     ]);
     // Every tool it names is one it builds, and the other way round.
     expect(
-      Object.keys(await toolset.createTools({ conversationId: 3 })).sort(),
+      Object.keys(
+        await toolset.createTools({ conversationId: 3, studioAgent: true }),
+      ).sort(),
     ).toEqual(toolset.tools.map((info) => info.name).sort());
 
     // What it ran on stored pages for the agent is forgotten on a factory

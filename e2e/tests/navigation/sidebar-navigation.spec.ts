@@ -190,6 +190,135 @@ test.describe('Sidebar Navigation', () => {
     ).toBeVisible();
   });
 
+  test('should place AI Workbench right under Flows', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+
+    const [flowsBox, aiWorkspaceBox] = await Promise.all([
+      nav.flowsNavItem.boundingBox(),
+      nav.aiWorkspaceNavItem.boundingBox(),
+    ]);
+    expect(aiWorkspaceBox!.y).toBeGreaterThan(flowsBox!.y);
+    // The next item down: nothing between Flows and AI Workbench.
+    expect(aiWorkspaceBox!.y - flowsBox!.y).toBeLessThan(
+      flowsBox!.height * 1.5,
+    );
+  });
+
+  test('should open the AI workbench next to the sidebar and leave it from there', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+    const workspace = mainWindow.getByRole('main', { name: 'AI workbench' });
+    const sqlScreenMarker = mainWindow.locator(
+      '[data-testid="sql-connection-select"]',
+    );
+    // The screens stay mounted under the workspace, hidden with their area;
+    // the picker above sits in the side panel, which is only shrunk to 0.
+    const screensArea = mainWindow.locator(
+      'main:not([aria-label="AI workbench"])',
+    );
+
+    await nav.goToSqlEditor();
+    await expect(sqlScreenMarker).toBeVisible();
+
+    await nav.goToAiWorkspace();
+    await expect(workspace).toBeVisible();
+    // The sidebar stays, with the workspace as its active item.
+    await nav.expectToBeVisible();
+    await nav.expectHighlightedItem('ai-workspace');
+    await nav.expectNotHighlightedItem('sql');
+    await expect(screensArea).toBeHidden();
+    // The way back is the sidebar: no Open IDE button.
+    await expect(
+      mainWindow.getByRole('button', { name: 'Open IDE' }),
+    ).toHaveCount(0);
+
+    // Another item leaves the workspace for its screen.
+    await nav.goToSqlEditor();
+    await expect(workspace).toBeHidden();
+    await expect(screensArea).toBeVisible();
+    await expect(sqlScreenMarker).toBeVisible();
+    await nav.expectHighlightedItem('sql');
+    await nav.expectNotHighlightedItem('ai-workspace');
+  });
+
+  test('should maximize and minimize the AI workbench', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+    const workspace = mainWindow.getByRole('main', { name: 'AI workbench' });
+    const maximize = mainWindow.getByRole('button', {
+      name: 'Maximize the AI workbench',
+    });
+    const minimize = mainWindow.getByRole('button', {
+      name: 'Minimize the AI workbench',
+    });
+    const workspaceSettings = mainWindow
+      .getByRole('navigation', { name: 'Conversations' })
+      .getByRole('button', { name: 'Settings', exact: true });
+
+    // Minimized to start with: the sidebar has the settings.
+    await nav.goToAiWorkspace();
+    await expect(workspace).toBeVisible();
+    await expect(maximize).toBeVisible();
+    await nav.expectToBeVisible();
+    await expect(workspaceSettings).toHaveCount(0);
+    // The settings are the way to what the three-dots menu had.
+    await expect(
+      mainWindow.getByRole('button', { name: 'More options' }),
+    ).toHaveCount(0);
+    // The button of the side panel is the last one at the top right.
+    const maximizeBox = await maximize.boundingBox();
+    const sidePanelBox = await mainWindow
+      .getByRole('button', { name: 'Preview', exact: true })
+      .boundingBox();
+    expect(maximizeBox!.x + maximizeBox!.width).toBeLessThanOrEqual(
+      sidePanelBox!.x,
+    );
+
+    // Maximized: no sidebar, and a Settings button that opens the AI settings
+    // inside the workspace.
+    await maximize.click();
+    await nav.expectToBeHidden();
+    await expect(workspace).toBeVisible();
+    await workspaceSettings.click();
+    await expect(
+      mainWindow.getByRole('tab', { name: 'Agent Memory' }),
+    ).toBeVisible();
+    await nav.expectToBeHidden();
+    await mainWindow
+      .getByRole('button', { name: 'Back to conversations' })
+      .click();
+    await expect(workspace).toBeVisible();
+
+    // Minimized again: the sidebar is back and leads to the screens.
+    await minimize.click();
+    await nav.expectToBeVisible();
+    await expect(workspaceSettings).toHaveCount(0);
+    await nav.goToSqlEditor();
+    await expect(workspace).toBeHidden();
+  });
+
+  test('should not offer the AI workbench in the top bar', async ({
+    electronApp,
+  }) => {
+    const mainWindow = await findStableWindow(electronApp);
+    const nav = new NavigationSidebarComponent(mainWindow);
+
+    await nav.goToSqlEditor();
+    await expect(
+      mainWindow.locator('[data-testid="sql-connection-select"]'),
+    ).toBeVisible();
+    await expect(
+      mainWindow.getByRole('button', { name: 'Open the AI workbench' }),
+    ).toHaveCount(0);
+  });
+
   test('should keep the SQL editor state when navigating away and back', async ({
     electronApp,
   }) => {

@@ -58,6 +58,18 @@ export type ConnectionDescriptor<Type extends string = string, Conn = any> = {
     rulesFor?: (conn: Conn) => SqlRules;
     /** Table rename when it isn't `ALTER TABLE … RENAME TO …` (MySQL). Receives qualified names. */
     renameTable?: (fromQualified: string, toQualified: string) => string;
+    /** View rename when the table rename doesn't work on views. `null` when views can't be renamed. */
+    renameView?:
+      | ((
+          fromQualified: string,
+          toQualified: string,
+          toUnqualified: string,
+        ) => string)
+      | null;
+    /** `false` when columns can't be renamed at all (Spanner). */
+    renameColumns?: false;
+    /** The table's column rename also works on views (Postgres). */
+    renameViewColumns?: boolean;
   };
   /** sqlglot dialect for lineage (lineage.service.ts). */
   lineageDialect?: string;

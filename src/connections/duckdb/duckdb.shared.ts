@@ -35,5 +35,8 @@ export const duckdbDescriptor: ConnectionDescriptor<
   secrets: DEFAULT_SECRETS,
   sql: {
     rules: { quote: 'double', folding: 'none', limit: 'limit' },
+    // DuckDB takes only an unqualified new name.
+    renameView: (from, _to, toUnqualified) =>
+      `ALTER VIEW ${from} RENAME TO ${toUnqualified};`,
   },
 };

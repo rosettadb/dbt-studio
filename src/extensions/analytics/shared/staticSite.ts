@@ -34,3 +34,19 @@ export interface StaticSiteDeleteResult {
   success: boolean;
   error?: string;
 }
+
+/** A connection's site on Rosetta Cloud. */
+export interface PublishedSite {
+  id: string;
+  name: string;
+  url: string;
+  visibility: 'PUBLIC' | 'PRIVATE';
+  /** An administrator took the site offline. */
+  blocked: boolean;
+}
+
+export interface StaticSitePublishOptions {
+  connectionId: string;
+  /** Name in the URL; needed for the first publish only. */
+  name?: string;
+}

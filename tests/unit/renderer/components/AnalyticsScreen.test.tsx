@@ -1,7 +1,18 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AnalyticsScreen from '../../../../src/extensions/analytics/renderer/AnalyticsScreen';
+import {
+  forgetAnalyticsAgentWork,
+  listenToAnalyticsAgentWork,
+  useAnalyticsAgentWork,
+} from '../../../../src/extensions/analytics/renderer/agentAnalyticsWork';
 
 const STORAGE_KEY = 'dbt-studio:analytics-connection';
 
@@ -127,12 +138,35 @@ jest.mock(
   }),
 );
 
+// The main half's event about a page the assistant worked on, sent by hand.
+let mockSendWork: (payload: unknown) => void = () => undefined;
+jest.mock('../../../../src/extensions/analytics/renderer/ipc', () => ({
+  ipc: {
+    on: (_channel: string, listener: (payload: unknown) => void) => {
+      mockSendWork = listener;
+      return () => undefined;
+    },
+  },
+}));
+
 // `open` is what a chat sends the user to the screen with
 // (`location.state.open`).
 const renderScreen = (open?: { connectionId: string; pageId: string }) =>
   render(
     <MemoryRouter
       initialEntries={[{ pathname: '/app/analytics', state: { open } }]}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      <AnalyticsScreen />
+    </MemoryRouter>,
+  );
+
+// The sidebar entry sends the user to `/app/analytics?connection=…&page=…`
+// after the assistant worked on a page.
+const renderScreenAt = (search: string) =>
+  render(
+    <MemoryRouter
+      initialEntries={[{ pathname: '/app/analytics', search }]}
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
     >
       <AnalyticsScreen />
@@ -252,5 +286,42 @@ describe('The Analytics screen', () => {
       screen.getByText(/tree c1 Warehouse postgres active:null/),
     ).toBeTruthy();
     expect(screen.queryByText(/^editor/)).toBeNull();
+  });
+
+  it('opens the page the sidebar entry asks for in its address, on its connection', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreenAt('?connection=c2&page=p7');
+
+    expect(screen.getByText(/tree c2 Shop duckdb active:p7/)).toBeTruthy();
+    expect(screen.getByText('editor c2 p7')).toBeTruthy();
+  });
+
+  it('sends the sidebar entry back to the screen once the assistant’s page is open', () => {
+    listenToAnalyticsAgentWork();
+    const work = renderHook(() => useAnalyticsAgentWork());
+    act(() => mockSendWork({ connectionId: 'c1', pageId: 'p2' }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen();
+
+    // Another page open: the entry still goes to the assistant's page
+    fireEvent.click(screen.getByText('gallery [c1]'));
+    expect(work.result.current).toEqual({ connectionId: 'c1', pageId: 'p2' });
+
+    // Opened any way, here from the side panel
+    fireEvent.click(screen.getByText('open p2'));
+    expect(work.result.current).toBeNull();
+  });
+
+  it('keeps the assistant’s page when the same page id is open on another connection', () => {
+    listenToAnalyticsAgentWork();
+    const work = renderHook(() => useAnalyticsAgentWork());
+    act(() => mockSendWork({ connectionId: 'c2', pageId: 'p2' }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify('c1'));
+    renderScreen();
+
+    fireEvent.click(screen.getByText('open p2'));
+    expect(work.result.current).toEqual({ connectionId: 'c2', pageId: 'p2' });
+
+    act(() => forgetAnalyticsAgentWork({ connectionId: 'c2', pageId: 'p2' }));
   });
 });

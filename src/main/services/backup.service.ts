@@ -24,6 +24,11 @@ import archiver from 'archiver';
 import databaseStore from '../database';
 import SecureStorageService from './secureStorage.service';
 import MainDatabaseService from './mainDatabase.service';
+import {
+  ANALYTICS_BACKUP_PREFIX,
+  collectAnalyticsFiles,
+  restoreAnalyticsFiles,
+} from './analyticsBackup';
 
 // Register the encrypted zip format
 archiver.registerFormat('zip-encrypted', require('archiver-zip-encrypted'));
@@ -84,6 +89,9 @@ const DB_SNAPSHOT_ENTRY = 'db-snapshot.json';
 const NOTEBOOKS_PREFIX = 'notebooks/';
 const SECRET_STORE_ENTRY = 'keystore.json';
 const NOTEBOOKS_DIR = path.join(app.getPath('userData'), 'notebooks');
+/** Analytics pages as Markdown files, one library per connection. */
+const ANALYTICS_PREFIX = ANALYTICS_BACKUP_PREFIX;
+const ANALYTICS_DIR = path.join(app.getPath('userData'), 'analytics');
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -198,6 +206,14 @@ export default class BackupService {
         'A password is required when exporting the Secret Store.',
       );
     }
+
+    // The Analytics page files are read before anything is written: if one
+    // can't be read, the export fails instead of leaving pages out.
+    const analyticsFiles = categories.includes('analytics')
+      ? await collectAnalyticsFiles(ANALYTICS_DIR)
+      : [];
+
+    if (signal?.aborted) return;
 
     const archive = password
       ? archiver(
@@ -323,7 +339,12 @@ export default class BackupService {
 
     // ── Analytics Pages ──────────────────────────────────────────────────────
     if (categories.includes('analytics')) {
+      // Pages are Markdown files since Plan 101a (read above).
+      for (const { relPath, data } of analyticsFiles) {
+        archive.append(data, { name: `${ANALYTICS_PREFIX}${relPath}` });
+      }
       try {
+        // Pages not moved to files yet are only in the database.
         const analytics = await MainDatabaseService.getAllAnalyticsPages();
         archive.append(JSON.stringify(analytics, null, 2), {
           name: 'analyticsPages.json',
@@ -590,6 +611,27 @@ export default class BackupService {
 
     // ── Restore Analytics Pages ─────────────────────────────────────────────
     if (manifest.categories.includes('analytics')) {
+      // Page files first (Plan 101a): merged without overwriting or
+      // duplicating anything (see analyticsBackup.ts). The database rows
+      // below are only a fallback for backups made before page files.
+      const analyticsFiles = zip
+        .getEntries()
+        .filter(
+          (e) => e.entryName.startsWith(ANALYTICS_PREFIX) && !e.isDirectory,
+        )
+        .map((entry) => ({
+          relPath: entry.entryName.substring(ANALYTICS_PREFIX.length),
+          data: password ? zip.readFile(entry, password) : entry.getData(),
+        }))
+        .filter((f): f is { relPath: string; data: Buffer } => !!f.data);
+      const restored = restoreAnalyticsFiles(ANALYTICS_DIR, analyticsFiles);
+      restored.skipped.forEach((name) =>
+        result.warnings.push(`Skipped unsafe analytics file: ${name}`),
+      );
+      // Pages that came back, counted once whether they came as a file, a
+      // database row, or both (a moved page has the same id in each).
+      const importedPageIds = new Set(restored.restoredPageIds);
+
       const analyticsData = readCategoryJson(
         'analytics',
         'analyticsPages.json',
@@ -612,6 +654,7 @@ export default class BackupService {
                 updatedAt: p.updatedAt,
               });
               importedCount += 1;
+              importedPageIds.add(p.id);
             } catch (err) {
               result.warnings.push(
                 `Skipped analytics page "${p.title ?? p.id}": ${err instanceof Error ? err.message : err}`,
@@ -621,6 +664,9 @@ export default class BackupService {
         }
 
         if (importedCount > 0) result.imported.analytics = importedCount;
+      }
+      if (importedPageIds.size > 0) {
+        result.imported.analytics = importedPageIds.size;
       }
       reportProgress();
     }

@@ -14,7 +14,13 @@ export type AiToolInfo = ProjectToolInfo;
 export type AiToolContext = Pick<
   ScreenAgentContext,
   'conversationId' | 'connectionId' | 'notebookId' | 'pageId'
->;
+> & {
+  /**
+   * Set when the Studio agent (the full-window AI workspace) builds the
+   * tools. A toolset may give it more than the screen agents get.
+   */
+  studioAgent?: boolean;
+};
 
 /**
  * A set of tools an extension has for the assistant (the cells of a
@@ -44,6 +50,12 @@ export interface AiToolset {
   createTools: (
     context: AiToolContext,
   ) => Promise<Record<string, any>> | Record<string, any>;
+  /**
+   * How to use the set (formats, rules, a workflow), for an agent that has
+   * no prompt of its own for it: the Studio agent gets it when it switches
+   * the set on. The screen's own agent keeps its prompt.
+   */
+  guide?: (context: AiToolContext) => Promise<string> | string;
 }
 
 const toolsets: AiToolset[] = [];

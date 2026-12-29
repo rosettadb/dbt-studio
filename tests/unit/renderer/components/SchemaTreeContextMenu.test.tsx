@@ -282,9 +282,10 @@ describe('useSchemaTreeContextMenu', () => {
     onRename?: (n: SchemaTreeNodeRef, name: string) => void;
     onRefresh?: () => void;
     node?: SchemaTreeNodeRef;
-  }> = ({ node = tableNode, ...handlers }) => {
+    connectionType?: string;
+  }> = ({ node = tableNode, connectionType = 'postgres', ...handlers }) => {
     const { onContextMenu, menu } = useSchemaTreeContextMenu({
-      connectionType: 'postgres',
+      connectionType,
       ...handlers,
     });
     return (
@@ -376,6 +377,31 @@ describe('useSchemaTreeContextMenu', () => {
 
     expect(onRename).toHaveBeenCalledWith(columnNode, 'order_number');
   });
+
+  it.each([
+    ['duckdb', 'view', 'VIEW', true],
+    ['duckdb', 'column', 'VIEW', false],
+    ['duckdb', 'column', 'TABLE', true],
+    ['postgres', 'column', 'VIEW', true],
+    ['sqlite', 'view', 'VIEW', false],
+    ['spanner', 'table', 'TABLE', true],
+    ['spanner', 'column', 'TABLE', false],
+  ] as const)(
+    'on %s, a %s of a %s offers Rename: %s',
+    (connectionType, kind, tableType, offered) => {
+      wrap(
+        <Host
+          onRename={jest.fn()}
+          connectionType={connectionType}
+          node={{ ...columnNode, kind, tableType }}
+        />,
+      );
+
+      fireEvent.contextMenu(screen.getByTestId('row'));
+
+      expect(menuItems().includes('rename')).toBe(offered);
+    },
+  );
 
   it('runs an entry the host added with the right-clicked schema', () => {
     const onSelect = jest.fn();

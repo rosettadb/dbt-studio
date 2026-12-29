@@ -102,6 +102,9 @@ import {
 
 const SAVE_DEBOUNCE_MS = 600;
 
+/** A line that starts a statement which changes the schema. */
+const SCHEMA_CHANGE_LINE = /^\s*(CREATE|DROP|ALTER|RENAME)\b/im;
+
 const pythonSaveFlushers = new Map<string, () => Promise<void>>();
 
 export async function flushPythonNotebookPendingSave(notebookId: string) {
@@ -165,6 +168,8 @@ interface PythonNotebookEditorProps {
   onOpenNotebook?: (notebook: Notebook, connectionId: string) => void;
   onRenamed?: (notebookId: string, name: string) => void;
   onDeleted?: (notebookId: string) => void;
+  /** Called once a SQL cell that may have changed the schema ran. */
+  onSchemaChange?: () => void;
   /** A cell to scroll to: the notebook was opened at it (from the chat). */
   revealCellId?: string;
   /** Called once `revealCellId` was scrolled to. */
@@ -182,6 +187,7 @@ export const PythonNotebookEditor = forwardRef<
       onOpenNotebook,
       onRenamed,
       onDeleted,
+      onSchemaChange,
       revealCellId,
       onCellRevealed,
     },
@@ -688,6 +694,13 @@ export const PythonNotebookEditor = forwardRef<
             cellsRef.current = next;
             return next;
           });
+          if (
+            result.status === 'ok' &&
+            cell.cell_type === 'sql' &&
+            SCHEMA_CHANGE_LINE.test(cell.source)
+          ) {
+            onSchemaChange?.();
+          }
           return { ok: result.status === 'ok', result };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -698,7 +711,14 @@ export const PythonNotebookEditor = forwardRef<
           setActiveCells((prev) => prev.filter((id) => id !== cellId));
         }
       },
-      [connectionId, notebookId, executeCell, flushPendingSave, runtime],
+      [
+        connectionId,
+        notebookId,
+        executeCell,
+        flushPendingSave,
+        runtime,
+        onSchemaChange,
+      ],
     );
 
     const runCell = useCallback(

@@ -12,6 +12,7 @@ import ChatImageAttachmentService from '../services/ai/chatImageAttachment.servi
 import {
   AIProvider,
   ChatConversation,
+  ChatFolder,
   ChatMessage,
   NewAIProvider,
   NewAIUsageLog,
@@ -86,6 +87,10 @@ const aiHandlerChannels: string[] = [
   'chat:session:get-metadata',
   'chat:session:delete-metadata',
   'chat:conversation:cleanup-orphaned',
+  'chat:folder:list',
+  'chat:folder:create',
+  'chat:folder:rename',
+  'chat:folder:delete',
 ];
 
 const removeAIHandlers = () => {
@@ -198,6 +203,8 @@ const registerAIHandlers = () => {
         connectionId,
         notebookId,
         pageId,
+        folderId,
+        inRecents,
       }: {
         title: string;
         projectId?: number;
@@ -206,6 +213,8 @@ const registerAIHandlers = () => {
         connectionId?: string;
         notebookId?: string;
         pageId?: string;
+        folderId?: number;
+        inRecents?: boolean;
       },
     ): Promise<ChatConversation> => {
       return MainDatabaseService.createConversation(
@@ -216,6 +225,8 @@ const registerAIHandlers = () => {
         connectionId,
         notebookId,
         pageId,
+        folderId,
+        inRecents,
       );
     },
   );
@@ -277,6 +288,29 @@ const registerAIHandlers = () => {
       }
     },
   );
+
+  // The folders of the AI workspace
+  ipcMain.handle('chat:folder:list', async (): Promise<ChatFolder[]> => {
+    return MainDatabaseService.getChatFolders();
+  });
+
+  ipcMain.handle(
+    'chat:folder:create',
+    async (_, { name }: { name: string }): Promise<ChatFolder> => {
+      return MainDatabaseService.createChatFolder(name);
+    },
+  );
+
+  ipcMain.handle(
+    'chat:folder:rename',
+    async (_, { id, name }: { id: number; name: string }): Promise<void> => {
+      await MainDatabaseService.renameChatFolder(id, name);
+    },
+  );
+
+  ipcMain.handle('chat:folder:delete', async (_, id: number): Promise<void> => {
+    await MainDatabaseService.deleteChatFolder(id);
+  });
 
   // Chat Message Handlers
   ipcMain.handle(

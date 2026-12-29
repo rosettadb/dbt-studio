@@ -1,7 +1,7 @@
 /**
  * Static site actions for the Analytics page menu (Plan 100).
  *
- * Build, open folder, preview and delete-build are menu rows in the page header's
+ * Build, open folder, preview, publish and delete-build are menu rows in the page header's
  * more-actions menu. The dialogs and the build progress bar live outside that menu
  * (see `dialogs` and `progress`), so they stay mounted when the menu closes.
  */
@@ -21,6 +21,7 @@ import {
   useGetStaticSiteState,
 } from './staticSite.controller';
 import { StaticSiteBuildDialog } from './StaticSiteBuildDialog';
+import { StaticSitePublishDialog } from './StaticSitePublishDialog';
 import { StaticSiteService } from './staticSite.service';
 import type {
   StaticSiteBuildProgress,
@@ -41,10 +42,11 @@ export interface StaticSiteActionsApi {
   openBuild: () => void;
   openFolder: () => void;
   openPreview: () => void;
+  openPublish: () => void;
   openDelete: () => void;
   /** Build progress bar, shown only while a build runs. Render it in the header. */
   progress: React.ReactNode;
-  /** Build and delete dialogs. Render them outside any menu. */
+  /** Build, publish and delete dialogs. Render them outside any menu. */
   dialogs: React.ReactNode;
 }
 
@@ -61,6 +63,7 @@ export function useStaticSiteActions({
     useState<StaticSiteBuildProgress | null>(null);
   const [lastSuccessState, setLastSuccessState] =
     useState<StaticSiteState | null>(null);
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [deleteSiteDialogOpen, setDeleteSiteDialogOpen] = useState(false);
   const deleteSiteMutation = useDeleteStaticSiteBuild();
 
@@ -77,6 +80,7 @@ export function useStaticSiteActions({
   useEffect(() => {
     setLastSuccessState(null);
     setBuildDialogOpen(false);
+    setPublishDialogOpen(false);
     setDeleteSiteDialogOpen(false);
   }, [connectionId]);
 
@@ -141,6 +145,14 @@ export function useStaticSiteActions({
         }}
       />
 
+      {publishDialogOpen && (
+        <StaticSitePublishDialog
+          connectionId={connectionId}
+          lastBuildAt={currentSiteState?.lastBuildAt}
+          onClose={() => setPublishDialogOpen(false)}
+        />
+      )}
+
       <Dialog
         open={deleteSiteDialogOpen}
         onClose={() => setDeleteSiteDialogOpen(false)}
@@ -204,6 +216,7 @@ export function useStaticSiteActions({
     openPreview: () => {
       if (buildPath) StaticSiteService.openPreview(buildPath);
     },
+    openPublish: () => setPublishDialogOpen(true),
     openDelete: () => setDeleteSiteDialogOpen(true),
     progress,
     dialogs,

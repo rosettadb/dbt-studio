@@ -3,7 +3,12 @@ import {
   createPythonNotebookTools,
   type PythonNotebookToolDeps,
 } from '../../../src/extensions/notebooks/main/pythonNotebook.tools';
-import { createNotebookTools } from '../../../src/extensions/notebooks/main/notebooksToolset';
+import {
+  bindNotebookWorkEvents,
+  createNotebookTools,
+  NOTEBOOK_AGENT_WORK_CHANNEL,
+} from '../../../src/extensions/notebooks/main/notebooksToolset';
+import { ENV_CREATING_REASON } from '../../../src/extensions/notebooks/shared/pythonCells';
 import {
   NO_CONNECTION,
   NO_NOTEBOOK,
@@ -31,6 +36,12 @@ jest.mock('../../../src/extensions/notebooks/main/notebookAgentBridge', () => ({
     requestSqlNotebook: (...args: unknown[]) => mockRequestSql(...args),
     requestPythonNotebook: (...args: unknown[]) => mockRequestPython(...args),
   },
+}));
+
+// The notebooks guide reads hints from the connection registry, which pulls
+// in the AWS SDK that jest cannot load; not under test here.
+jest.mock('../../../src/extensionApi/studioMain/connectionsRegistry', () => ({
+  agentHintFor: jest.fn(() => ''),
 }));
 
 const mockConfirm = jest.fn(async (..._args: unknown[]) => true);
@@ -69,13 +80,19 @@ jest.mock('../../../src/extensions/notebooks/main/notebookEnv.service', () => ({
   default: {},
 }));
 // Listing and creating notebooks has its own tests
-// (notebookLibrary.tools.test.ts); here only that both kinds come with it.
+// (notebookLibrary.tools.test.ts); here only that both kinds come with it,
+// and what a create tells the windows.
+const mockCreateNotebook = jest.fn(
+  async (..._args: unknown[]): Promise<unknown> => undefined,
+);
 jest.mock(
   '../../../src/extensions/notebooks/main/notebookLibrary.tools',
   () => ({
     createNotebookLibraryTools: () => ({
       notebooks_list: { execute: jest.fn() },
-      notebooks_create: { execute: jest.fn() },
+      notebooks_create: {
+        execute: (...args: unknown[]) => mockCreateNotebook(...args),
+      },
     }),
   }),
 );
@@ -480,6 +497,171 @@ describe('the tools of a Python notebook', () => {
     expect(deps.request).toHaveBeenCalledTimes(1);
   });
 
+  describe('in a new notebook whose environment is still being built', () => {
+    const codeCell = {
+      cellId: 'a',
+      index: 1,
+      type: 'code',
+      source: 'print(1)',
+      notebookName: 'Churn',
+    };
+    const building = { ...codeCell, blocked: ENV_CREATING_REASON };
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('wait for it, then run the cell in the time that is left', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request
+        .mockResolvedValueOnce(building)
+        .mockResolvedValueOnce(building)
+        .mockResolvedValueOnce(codeCell)
+        .mockResolvedValueOnce({ cellId: 'a', status: 'ok', finished: true });
+
+      const answer = run(tools, 'notebooks_cell_run', {
+        cellId: 'a',
+        waitSeconds: 60,
+      });
+      await jest.advanceTimersByTimeAsync(2_000);
+
+      await expect(answer).resolves.toMatchObject({
+        ok: true,
+        data: { finished: true },
+      });
+      // Two seconds of the 60 went to the environment
+      expect(deps.request).toHaveBeenLastCalledWith(
+        target,
+        'cell-run',
+        expect.objectContaining({ waitMs: 58_000 }),
+        73_000,
+      );
+    });
+
+    it('stop waiting when the chat is stopped, without running the cell', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request.mockResolvedValue(building);
+      const stop = new AbortController();
+
+      const answer = tools.notebooks_cell_run.execute(
+        { cellId: 'a' },
+        { toolCallId: 't1', messages: [], abortSignal: stop.signal },
+      );
+      await jest.advanceTimersByTimeAsync(1_500);
+      stop.abort();
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: "Stopped. The cell didn't start.",
+      });
+      expect(deps.confirm).not.toHaveBeenCalled();
+      expect(deps.request).not.toHaveBeenCalledWith(
+        target,
+        'cell-run',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('not run the cell when the chat is stopped while the cell is read again', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      let answerRead: (cell: unknown) => void = () => undefined;
+      deps.request.mockResolvedValueOnce(building).mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerRead = resolve;
+        }),
+      );
+      const stop = new AbortController();
+
+      const answer = tools.notebooks_cell_run.execute(
+        { cellId: 'a' },
+        { toolCallId: 't1', messages: [], abortSignal: stop.signal },
+      );
+      await jest.advanceTimersByTimeAsync(1_000);
+      // Stop while the second read is on its way; it then says the cell
+      // can run.
+      stop.abort();
+      answerRead(codeCell);
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: "Stopped. The cell didn't start.",
+      });
+      expect(deps.request).not.toHaveBeenCalledWith(
+        target,
+        'cell-run',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('not start the cell when the chat was stopped while the user was asked', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request.mockResolvedValueOnce(codeCell);
+      const stop = new AbortController();
+      deps.confirm.mockImplementation(async () => {
+        stop.abort();
+        return true;
+      });
+
+      const answer = tools.notebooks_cell_run.execute(
+        { cellId: 'a' },
+        { toolCallId: 't1', messages: [], abortSignal: stop.signal },
+      );
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: "Stopped. The cell didn't start.",
+      });
+      expect(deps.confirm).toHaveBeenCalled();
+      expect(deps.request).not.toHaveBeenCalledWith(
+        target,
+        'cell-run',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('not read the cell again once waitSeconds is used up', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request.mockResolvedValue(building);
+
+      const answer = run(tools, 'notebooks_cell_run', {
+        cellId: 'a',
+        waitSeconds: 1,
+      });
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: ENV_CREATING_REASON,
+      });
+      expect(deps.request).toHaveBeenCalledTimes(1);
+    });
+
+    it('say the environment is not ready when waitSeconds runs out', async () => {
+      const deps = makeDeps(target);
+      const tools = toolsWith(deps);
+      deps.request.mockResolvedValue(building);
+
+      const answer = run(tools, 'notebooks_cell_run', {
+        cellId: 'a',
+        waitSeconds: 3,
+      });
+      await jest.advanceTimersByTimeAsync(3_000);
+
+      await expect(answer).resolves.toMatchObject({
+        ok: false,
+        error: ENV_CREATING_REASON,
+        meta: { blocked: true },
+      });
+      expect(deps.confirm).not.toHaveBeenCalled();
+    });
+  });
+
   it('install packages into the named notebook’s environment after asking', async () => {
     const deps = makeDeps(target);
     const tools = toolsWith(deps);
@@ -708,5 +890,61 @@ describe('a call that names a notebook of the other kind', () => {
       run(tools, 'notebooks_get_state', sqlNotebook),
     ).resolves.toMatchObject({ ok: true, data: { notebookName: 'Sales' } });
     expect(mockRequestSql).toHaveBeenCalledWith(1, sqlNotebook, 'state', {});
+  });
+});
+
+describe('telling the windows which notebook the assistant worked on', () => {
+  const sqlNotebook = { connectionId: 'c1', notebookId: 'nb1' };
+  const send = jest.fn();
+  beforeEach(() => bindNotebookWorkEvents({ ipc: { send } } as never));
+
+  it('names the notebook and cell after a cell was added, changed or run', async () => {
+    const tools = createNotebookTools(1, false, sqlNotebook);
+    mockRequestSql.mockResolvedValue({ cellId: 'new' });
+
+    await run(tools, 'notebooks_cell_add', { content: 'select 1' });
+    expect(send).toHaveBeenLastCalledWith(NOTEBOOK_AGENT_WORK_CHANNEL, {
+      ...sqlNotebook,
+      cellId: 'new',
+    });
+
+    // The cell the call names wins over the one in the answer
+    await run(tools, 'notebooks_cell_update', {
+      cellId: 'b',
+      content: 'select 2',
+    });
+    expect(send).toHaveBeenLastCalledWith(NOTEBOOK_AGENT_WORK_CHANNEL, {
+      ...sqlNotebook,
+      cellId: 'b',
+    });
+  });
+
+  it('names the new notebook after a create, not the one of the chat', async () => {
+    const tools = createNotebookTools(1, false, sqlNotebook);
+    mockCreateNotebook.mockResolvedValue({
+      ok: true,
+      data: { connectionId: 'c2', notebookId: 'py-new' },
+    });
+
+    await run(tools, 'notebooks_create', { name: 'Churn' });
+
+    expect(send).toHaveBeenCalledWith(NOTEBOOK_AGENT_WORK_CHANNEL, {
+      connectionId: 'c2',
+      notebookId: 'py-new',
+    });
+  });
+
+  it('says nothing after a read or a call that failed', async () => {
+    const tools = createNotebookTools(1, false, sqlNotebook);
+    mockRequestSql.mockResolvedValue({ content: 'select 1' });
+    await run(tools, 'notebooks_cell_read', { cellId: 'a' });
+
+    mockRequestSql.mockRejectedValue(new Error('No such cell'));
+    await run(tools, 'notebooks_cell_update', { cellId: 'x', content: '' });
+
+    mockCreateNotebook.mockResolvedValue({ ok: false, error: 'Taken' });
+    await run(tools, 'notebooks_create', { name: 'Churn' });
+
+    expect(send).not.toHaveBeenCalled();
   });
 });

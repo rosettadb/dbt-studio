@@ -94,6 +94,7 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.statusBar.addItem(item)` | An entry at the right end of the status bar |
 | `api.console.addCommand(command)` | A tool the user can run by name from the CONSOLE panel of the project screen |
 | `api.projectTypes.register(definition, ui)` | A kind of project and its icon (section 6.5) |
+| `api.newProject.addSource(source)` | Something to start from in the New Project wizard, next to the project types (section 4.7) |
 | `api.setup.addItem(item)` | Questions and an install row in the first-run setup wizard |
 | `api.projectMenu.addItem(item)` | An entry in the dropdown of the project's Run button, in the top bar |
 | `api.projectMenu.addGroup(group)` | Several such entries that share state, from one component |
@@ -102,8 +103,8 @@ A broken extension never stops Studio. It is listed as *Failed* or *Cannot start
 | `api.files.onWillSave / onDidSave / onDidOpen / onDidClose` | Hooks before and after a file is saved, and when it is opened or closed |
 | `api.commands.add(command)` | A command in the command palette |
 | `api.ai.chat.addScope(scope)` | How the assistant of a screen presents itself: header badge, when it cannot be used yet, the text of an empty chat (section 4.9) |
-| `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu |
-| `api.ai.chat.input.addAction(action)` | A button next to Send |
+| `api.ai.chat.header.addAction(action)` / `api.ai.chat.header.addMenuItem(item)` | A button in the chat header, and an entry of its three-dots menu (not in the AI workbench, which has no such menu) |
+| `api.ai.chat.input.addAction(action)` | A button next to Send, or in its place |
 | `api.ai.chat.commands.add(command)` | A slash command that does something in the window (section 4.9) |
 | `api.ai.chat.message.addAction(action)` | A button under an assistant message |
 | `api.ai.chat.renderers.addCodeBlock(renderer)` | A component for the fenced code blocks of a language |
@@ -481,6 +482,26 @@ api.console.addCommand({
 
 **A settings page in an existing group.** `order` places a page among the built-in pages of its `category` (in "Plugins": dbt 100, Python 200, Rosetta CLI 300, DuckDB 400, Flowfile 500). A page without an order comes after them.
 
+**Something to start a new project from.** A source is a card next to the project types in the New Project wizard, for a catalog of templates or examples on a website. The card opens the catalog; the link `rosetta://<id of the source>/<id of the item>` on the website brings the user back to Studio, on the Details step:
+
+```tsx
+api.newProject.addSource({
+  id: 'my-templates',                    // the link is rosetta://my-templates/<item>
+  title: 'From my templates',
+  description: 'Start from one of our templates.',
+  Icon: MyIcon,                          // receives { size }
+  openCatalog: () => window.open('https://example.com/templates', '_blank'),
+  stepLabel: 'Template',
+  load: (itemId) => ipc.invoke('mytemplates:get', itemId),
+  nameOf: (template) => template.name,   // shown above the details
+  projectType: (template) => 'dbt',      // decides which connections Details offers
+  create: (template, { projectPath, name, connectionId }) =>
+    ipc.invoke('mytemplates:create', template.id, projectPath, connectionId),
+});
+```
+
+Any website can open such a link, so `load` must look the item up at a place you trust. `create` runs when the user clicks Create: it makes the files, saves the project (`ProjectsService.addProject` or `addProjectFromVCS` in the main half) and returns it; Studio then opens it. An error that either throws is shown to the user. `src/extensions/hub/` is the example.
+
 **The first-run setup wizard.** An item is a few questions and what is then installed for the answers:
 
 ```js
@@ -544,7 +565,7 @@ api.connections.register({
 
 The form saves with Studio's own hooks from `@rosetta/studio-api`: `useConfigureConnection` (new), `useUpdateConnection` (edit), `useTestConnection`, `useGetConnections` and `useConnectionNameValidation` for the name, and `ConnectionHeader` for the title bar with Save and Close. The saved object must have `type` (your descriptor's type) and `name`.
 
-In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `capabilities.nativeExport`, `capabilities.dbt` (below).
+In the descriptor only `type` and `displayName` are required. Optional: `aliases`, `secrets`, `sql.rules` (`quote`: `double` / `backtick` / `bracket`, `folding`, `limit`; used when Studio writes SQL for the Data tree menu), `sql.renameView` (a function that writes the view rename when `ALTER TABLE` doesn't work on views, or `null` when views can't be renamed), `sql.renameColumns` (`false` when columns can't be renamed), `sql.renameViewColumns` (`true` when `ALTER TABLE` can rename a view's columns), `capabilities.nativeExport`, `capabilities.dbt` (below).
 
 From then on the database has a tile on the add-connection screen, can be saved, tested and edited, is listed with its icon, runs statements in the SQL Editor and Notebooks, and shows its tables in the Data tree. Studio's own twelve databases are registered through the same call.
 
@@ -629,7 +650,7 @@ All three are optional. With `disabledReason` the input is usable exactly when i
 
 ```tsx
 api.ai.chat.header.addAction({ id: 'my.export', Component: ExportButton });          // left of New Chat; gets the chat context
-api.ai.chat.header.addMenuItem({                                                      // the three-dots menu; Studio's own use 100 to 500
+api.ai.chat.header.addMenuItem({                                                      // the three-dots menu, which the AI workbench does not have; Studio's own use 100 to 500
   id: 'my.settings', order: 600, label: 'My settings', icon: TuneIcon,
   onSelect: ({ navigate }) => navigate('/app/settings/my-extension'),
 });
@@ -638,12 +659,20 @@ api.ai.chat.input.addAction({                                                   
   when: (chat) => chat.scope === 'sql',
   Component: ({ text, setText, send, disabled }) => <DictateButton disabled={disabled} onText={setText} />,
 });
+api.ai.chat.input.addAction({                                                         // in the place of Send
+  id: 'my.talk',
+  placement: 'send',
+  Component: ({ isEmpty, disabled, sendButton, size }) =>
+    isEmpty && !disabled ? <TalkButton size={size} /> : sendButton,
+});
 api.ai.chat.message.addAction({ id: 'my.read-aloud', Component: ReadAloudButton });   // under a finished assistant message; gets { messageId, content }
 ```
 
-An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it and puts the focus into the input, so what you put there can be typed on or sent with Enter while the focus was on your button), `send(text?)` (sends `text`, or what is typed; a `text` the chat cannot take at that moment is put into the input instead of being lost) and `disabled` (no session, or a run in flight).
+An input action gets `text` (what is typed, without formatting), `setText(text)` (replaces it and puts the focus into the input, so what you put there can be typed on or sent with Enter while the focus was on your button), `send(text?)` (sends `text`, or what is typed; a `text` the chat cannot take at that moment is put into the input instead of being lost) `disabled` (no session, or a run in flight) and `isHidden` (the chat is kept but not shown, as the AI workbench's chat is while its settings or plugins are open; close a microphone then).
 
-In the AI workspace the actions of the chat header and its three-dots menu are shown in the bar of the workspace, not in a header of the chat; they get the same context and need no change. The chat of the AI workspace looks different from a chat next to a screen (larger and rounded); what a contribution gets and does is the same in both.
+With `placement: 'send'` the component stands in the place of Send and also gets `isEmpty` (no text, image or file to send), `sendButton` (the button Studio would show: Send, or Stop while the assistant works) and `size` (its width and height in pixels). Return `sendButton` whenever you have nothing of your own to show, always while `disabled` is true, or the user cannot send or stop. The component stays mounted while it returns `sendButton`. When several actions ask for this place, the first one by `order` gets it.
+
+In the AI workbench the actions of the chat header and its three-dots menu are shown in the bar of the workspace, not in a header of the chat; they get the same context and need no change. The chat of the AI workbench looks different from a chat next to a screen (larger and rounded); what a contribution gets and does is the same in both.
 
 **Slash commands.** Typing `/` in the message input opens a menu of commands; the arrows move, Tab completes the marked one for its arguments, Enter runs it, Escape closes the menu. A command that does something in the window is added here:
 
@@ -696,6 +725,7 @@ api.ai.chat.renderers.addToolCall({
 | `renderArguments(call)` / `renderResult(call)` | What the opened row shows. Return undefined for the general display. One that throws also falls back to it. |
 | `hideRawResult` | Leaves out the raw JSON of the result the opened row offers. Set it when the result holds content the chat should not repeat. |
 | `kind` | `read`, `write` or `run`: the group the call is in for conversations saved before steps were kept in order. Defaults to `read`. |
+| `navigationItemId` | The `id` of the item of the left sidebar of the screen your tools work in (your own item of `api.navigation.addItem`, or Studio's `project`, `sql`, `connections`). When an answer of the assistant ends, its icon blinks and keeps a dot until the user opens it, if one of them with `kind: 'write'` or `'run'` finished. Leave it out for tools that work in no screen. |
 | `fileChange(call, projectPath)` | The project file a finished call wrote: `{ path (absolute), added, removed, discard }`, or null. The chat lists it under "Files With Changes" and the project editor refreshes its tab. `discard` says how Discard takes it back: `{ action: 'delete' }` for a file the call created, `{ action: 'restore', content }` with the text before the call, or `{ action: 'rollback', mutationId }` for a write of Studio's file tools. Without `discard` the file is refreshed but not listed. Return null for a path outside the project. |
 
 `@rosetta/studio-api` has the pieces Studio's own displays are built from: `toolCallLabel`, `ChatToolIcon`, `ChatToolCode` (a code box, highlighted on request), `ChatToolDuration`, `fileReadToolDisplay` and `fileWriteToolDisplay` (the whole display of a tool that reads or writes one file by `filePath`, the way `readFile` and `writeFile` show), `fileWriteToolChange`, `resolveProjectFileMutationPath`, `FileTypeBadge`.
@@ -706,7 +736,7 @@ The line of `useTools` (section 6.8) reads "Using Notebooks, SQL Editor": it nam
 
 `src/extensions/pipeline/renderer/pipelineToolCalls.tsx` (own display, results hidden, discard by restore), `src/extensions/dbt/renderer/dbtToolCalls.tsx` (Studio's file displays reused for the dbt model tools) and `src/extensions/notebooks/renderer/notebooksToolCalls.tsx` (a label that depends on what the call worked on) are the examples.
 
-**The full-window chat.** The AI workspace (the button in the top bar, or "Open the AI workspace" in the command palette) turns the whole window into a chat with the scope `studio`. Its sidebar lists the conversations of the workspace (searched by name, grouped by project or repository, renamed and deleted there), starts new ones, and opens the Plugins page (skills, MCP servers, extensions) and the settings, which are shown inside the workspace. Each conversation belongs to a project: the one that was selected when it was started, or one it created or selected since; its bar has "Open IDE" for the way back. The screens stay mounted behind the workspace, so what is open in them is still there on the way back, and going to a screen from the chat (any route but the settings) leaves the workspace. The user can pick a model and, where the model has levels, an effort for each conversation there; a chat next to a screen runs on the active provider as before. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
+**The full-window chat.** The AI workbench (its item in the sidebar, under Flows, or "Go to AI Workbench" in the command palette) turns the whole window into a chat with the scope `studio`. Its sidebar lists the conversations of the workspace (searched by name, grouped by project or repository, renamed and deleted there), starts new ones, and opens the Plugins page (skills, MCP servers, extensions) and the settings, which are shown inside the workspace. A conversation started in a project belongs to that project; one started in Recents or in a section has no project of its own and works on the project selected in Studio, until the assistant creates or selects one for it, so its project can change between messages; the sidebar of the screens stays next to it, so they are a click away, and clicking one of them leaves the workspace. The screens stay mounted behind the workspace, so what is open in them is still there on the way back, and going to a screen from the chat (any route but the settings) leaves the workspace. The user can pick a model and, where the model has levels, an effort for each conversation there; a chat next to a screen runs on the active provider as before. Its agent has every tool of Studio and of the extensions (section 6.8). Because there is no screen next to it, what a tool did is shown in the conversation, by widgets, and what should stay in view is shown in a side panel. Decide with `when: (chat) => chat.scope === 'studio'` whether a piece is for it.
 
 **Widgets.** A widget is a component the chat shows right under a finished call of your tools, without the user opening the call:
 
@@ -758,7 +788,7 @@ api.ai.chat.widgets.add({
 | `ChatRunConfirmDialog` | The question before a run that changes data, for a card that runs through a channel of its own. |
 | `QueryResultTableView`, `tableOfQueryResponse` | The table of a result, and the rows of a query answer as that table. |
 | `useChatPreview(key)` | Moves what a card shows into the Preview side panel and back: `place(inline, inPanel)` renders `inline` in the card, or `inPanel` in the panel while the card is the one shown there (`isShown`, `toggle()`; `available` is false in a chat without side panels). The card stays the owner of its state, so a new run shows in the panel too. One card is in the panel at a time. |
-| `useOpenInIde()` | `openInIde(path, state?)`: goes to a screen and leaves the AI workspace. `state` is the `location.state` of the route; the screen reads what to open from it (below). |
+| `useOpenInIde()` | `openInIde(path, state?)`: goes to a screen and leaves the AI workbench. `state` is the `location.state` of the route; the screen reads what to open from it (below). |
 
 The result of a tool call is what a card goes by, so a tool whose card needs to know where it worked says so in its result: `meta.connectionId`, and for a notebook `meta.notebookId`, also when the call named none and the tool fell back to the chat's.
 
@@ -793,7 +823,7 @@ const audio = await api.ai.speech.synthesize('There are 42 orders.');           
 
 - `capabilities()` is false for both until the user has a provider whose kind has speech (of the ones Studio ships with: OpenAI). Ask again when a chat opens; the providers may have changed.
 - `requestMicrophone()` asks the operating system (macOS shows its dialog the first time) and is false when the user has to allow the microphone in the system settings.
-- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send (`input.addAction`), Read aloud under an answer (`message.addAction`), a voice mode switch in the header (`header.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
+- The **Voice** extension (`src/extensions/voice/`) is built on this and on `api.ai.chat` alone: a microphone next to Send that is held down to talk (`input.addAction`), voice mode in the place of Send while the input is empty (`input.addAction` with `placement: 'send'`), Read aloud under an answer (`message.addAction`) and `/voice` (`commands.add`). Without a provider voice it reads with the voice of the operating system.
 
 ## 5. Libraries Studio shares with the UI half
 
@@ -1022,7 +1052,7 @@ Shared tool sets an agent can use are in `api.studio` (section 6): connection SQ
 
 **Running SQL.** `studio_sql_query` and `studio_ducklake_query` (from `createStudioSqlTools` / `createStudioDuckLakeTools`) take an optional `connectionId` / `instanceId`. When the SQL Editor has the connection open in the window of the chat, the statement is appended to the editor and runs there, and `studio_sql_get_agent_run_result` reads the outcome. Otherwise the tool runs the statement on the connection itself and returns the first rows. Statements that change data ask the user first in both cases.
 
-**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With Autopilot switched on for the conversation (the switch next to the mode of the chat, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
+**Asking the user first.** A tool that runs a command, changes data or installs something asks with `TerminalConfirmGate.request({ event, conversationId, toolName, command, cwd, allowScope? })` and goes on only when it resolves `true`. The chat shows what is about to run with Deny, Allow once and Allow for this chat. "Allow for this chat" covers later requests with the same `allowScope` in the same conversation until Studio is restarted; without an `allowScope` that is the same tool on the same `cwd` (name the connection, project or notebook there). Give an `allowScope` of your own when one answer should cover more or less than that, and say in the `command` text what it covers. With the conversation in Autopilot mode (picked next to Ask and Code, saved with the conversation) nothing is asked: every request resolves `true` at once, also the ones that were waiting. So keep the check a call to the gate; do not build a prompt of your own that Autopilot would not know of.
 
 `src/extensions/sql/main/index.ts` (agent, editor bridge), `src/extensions/analytics/main/index.ts` (agent, page bridge) and `src/extensions/notebooks/main/index.ts` (agent, notebook bridges, the empty-answer text, `onWillDelete`) are the examples.
 
@@ -1302,7 +1332,7 @@ api.ai.providers.add({
 - Every function gets `{ providerId?, config, getApiKey }`. `config` is the saved settings (`baseUrl`, `model`, whatever your dialog part saved) and never holds the key. `getApiKey()` reads the keystore for a saved provider and gives the typed key while the dialog tests one that is not saved yet; it reads once, and only when you call it.
 - `createModel` returns a model of the AI SDK (`ai`, version 6). The SDK package of your provider (`@ai-sdk/openai-compatible` above) is bundled into your extension.
 - `prepareTest` answers the model Studio sends its test prompt to and the models to list, or `{ error }` with the reason nothing can be tried. `probe` is for a server that counts as connected when it answers at all: it is asked when the test prompt failed.
-- Optional: `effort`, for models that can be told how hard to think: `{ levelsOf: (modelId) => ['low', 'medium', 'high'], providerOptions: (modelId, level) => ({ acme: { reasoningEffort: level } }) }`. `levelsOf` answers the levels of a model, lowest first, and `[]` for a model without them; the model picker of the AI workspace offers them, and the level the user picked is sent with every call of the run as the provider options you return. A level the model of a run does not have is left out.
+- Optional: `effort`, for models that can be told how hard to think: `{ levelsOf: (modelId) => ['low', 'medium', 'high'], providerOptions: (modelId, level) => ({ acme: { reasoningEffort: level } }) }`. `levelsOf` answers the levels of a model, lowest first, and `[]` for a model without them; the model picker of the AI workbench offers them, and the level the user picked is sent with every call of the run as the provider options you return. A level the model of a run does not have is left out.
 - Optional: `completionModel` (the model of one-shot completions), `fetchContextWindows` (read when the provider becomes the active one) and `contextWindowOf` (the context window of a model you built, when Studio's table does not know it), `clearsEmptyApiKey` (saving an empty key removes the stored one).
 - A provider that keeps something else than an API key (a sign-in) gives `prepareSave`: it turns what the dialog sent into the settings that are saved, and its `afterCreate(providerId)` runs once the row exists. Keep the secret yourself; such a kind gets no API key handling. `src/extensions/ai-providers/main/providers/chatgpt.ts` is the example.
 - One definition per `type`; a second one is refused. A saved provider whose kind is not there (its extension is off) stays in the list and fails with "The AI provider acme is not available: its extension is switched off."
@@ -1342,9 +1372,9 @@ Both are optional. Studio uses the active provider when its kind has the capabil
 
 ### 6.8 The full-window chat
 
-The chat of the AI workspace has the scope `studio` and Studio's own agent. That agent is given everything: Studio's tools (projects: list, create, select; connections, SQL, DuckLake, cloud storage), the file tools and the project tools of the project of the conversation (its type's profile, `api.ai.projectAgent.addTools`), every toolset registered with `api.ai.tools.add`, and the tools of the connected MCP servers. Nothing has to be registered a second time for it.
+The chat of the AI workbench has the scope `studio` and Studio's own agent. That agent is given everything: Studio's tools (projects: list, create, select; connections, SQL, DuckLake, cloud storage), the file tools and the project tools of the project of the conversation (its type's profile, `api.ai.projectAgent.addTools`), every toolset registered with `api.ai.tools.add`, and the tools of the connected MCP servers. Nothing has to be registered a second time for it.
 
-The project of a conversation is the one that was selected in Studio when the conversation was started, whatever is selected by the time a message arrives; a conversation without a project (or whose project was deleted) works on the selected one.
+The project of a conversation is the one it was started in, whatever is selected by the time a message arrives. A conversation started in Recents or in a section has no project of its own until the assistant creates or selects one for it; until then, and when its project was deleted, it works on the project selected in Studio, which can change between messages.
 
 To keep that from filling the context, the model is not shown all of them. It always has a small core (the lists of projects and connections, reading files of the project of the conversation, skills, attachments, the memory) and an index of the rest as toolsets, one line each:
 
@@ -1391,6 +1421,8 @@ The **SQL Editor** (`src/extensions/sql/`) is the second: a sidebar entry, a scr
 
 **Voice** (`src/extensions/voice/`) has a UI half only and can be switched off. It holds dictation, reading answers aloud and voice mode for the assistant, built on `api.ai.speech` and `api.ai.chat` (section 4.9).
 
+**Rosetta Hub** (`src/extensions/hub/`) can be switched off. It adds "From the Hub" to the New Project wizard, which opens the Hub on Rosetta Cloud. "Open in Studio" there comes back to the wizard, and the main half downloads the product and makes the project from it.
+
 **AI Providers** (`src/extensions/ai-providers/`) is always on. It holds the seven kinds of AI provider Studio ships with (OpenAI, ChatGPT sign-in, Anthropic, Gemini, Ollama, LM Studio, OpenAI-compatible): how each builds, lists and tests its models (`main/providers/`), the whole ChatGPT sign-in with its own channels (`main/chatgpt/`, `renderer/chatgpt/`), and how each kind shows in the dialog, on its card and in the chat (`renderer/providers.ts`).
 
 The first internal extension is **Pipelines** (`src/extensions/pipeline/`): `manifest.shared.ts` is its manifest and `renderer/index.ts` its `activate`, which shows most UI injection points in use. Its main half has the local runner, the pipeline templates, and the pipeline tools of the project agent (`main/pipelineToolset.ts`).
@@ -1426,6 +1458,7 @@ Where to look for a real example of each injection point:
 | Status bar entry, a settings page placed by `order` | `src/extensions/rosetta-cli/renderer/index.ts` |
 | File tree icon | `src/extensions/dbt-charts/renderer/index.ts` |
 | A kind of project | `src/extensions/dbt/shared/dbtProjectType.ts`, `main/dbtProjectTypeMain.ts`, `renderer/dbtProjectTypeUi.tsx` |
+| Something to start a new project from | `src/extensions/hub/renderer/index.tsx` |
 | Questions and an install row in the setup wizard | `src/extensions/dbt/renderer/setup/dbtSetupItem.tsx` |
 | Start-up task, factory reset target, exports for other extensions, the command of an MCP server, reacting to a saved file | `src/extensions/rosetta-cli/main/index.ts` |
 | Taking part in dbt projects with a file of your own | `src/extensions/rosetta-cli/main/project/mainConfParticipant.ts` |
