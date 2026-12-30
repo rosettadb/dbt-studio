@@ -29,7 +29,6 @@ import {
   FolderOpen,
 } from '@mui/icons-material';
 import DatabaseIcon from '@mui/icons-material/Storage';
-import HubIcon from '@mui/icons-material/Hub';
 
 import { styled } from '@mui/material/styles';
 import { path } from '../../lib/path';
@@ -39,6 +38,10 @@ import {
   listProjectTypes,
 } from '../../../shared/projectTypes';
 import type { ProjectType } from '../../../types/projectTypes';
+import type { Project } from '../../../types/backend';
+import type { NewProjectDetails } from '../../../extensionApi/renderer';
+import { newProjectSources } from '../../../extensionHost/renderer/contributions.renderer';
+import { useRegistry } from '../../../extensionHost/renderer/registry.renderer';
 import { getProjectTypeUi } from '../projectTypes';
 
 const AddProjectForm = styled(Box)(({ theme }) => ({
@@ -98,9 +101,15 @@ type DatalakeInstance = {
 
 const STEPS = ['Type', 'Details', 'Include'];
 
-const HUB_URL = 'https://cloud.rosettadb.io/products';
+/** What the wizard starts from when a link opened it, on its Details step. */
+export interface NewProjectStart {
+  sourceId: string;
+  /** What the source loaded for the link. */
+  selected: unknown;
+}
 
 type NewProjectProps = {
+  startFrom?: NewProjectStart | null;
   defaultProjectPath: string;
   setDefaultProjectPath: (path: string) => void;
   newProject: { name: string; createTemplateFolders: boolean };
@@ -124,7 +133,10 @@ type NewProjectProps = {
     options: any,
     callbacks: { onSuccess: (data: string[]) => void },
   ) => void;
-  handleAddProject: () => void;
+  /** With `createFromSource`, that creates the project, not Studio. */
+  handleAddProject: (
+    createFromSource?: (details: NewProjectDetails) => Promise<Project>,
+  ) => Promise<void>;
   setIsAddingProject: (b: boolean) => void;
   renderConnectionIcon: (type: string) => React.ReactNode;
 };
@@ -132,10 +144,13 @@ type NewProjectProps = {
 /**
  * New Project wizard (plan 95): pick the project type, fill in the details,
  * then choose which template items to create. Types, their connection
- * filter and their items come from the project-type registry. The Hub card
- * only opens the Rosetta Hub in the browser.
+ * filter and their items come from the project-type registry. Extensions can
+ * add other things to start from (`newProjectSources`): their card opens a
+ * catalog outside Studio, which sends the user back to the details
+ * (`startFrom`). Those have nothing to include.
  */
 export const NewProject: React.FC<NewProjectProps> = ({
+  startFrom,
   defaultProjectPath,
   setDefaultProjectPath,
   newProject,
@@ -159,22 +174,44 @@ export const NewProject: React.FC<NewProjectProps> = ({
   setIsAddingProject,
   renderConnectionIcon,
 }) => {
-  const [activeStep, setActiveStep] = React.useState(0);
+  const sources = useRegistry(newProjectSources);
+  // Set while the wizard starts from something an extension added.
+  const [source, setSource] = React.useState(() =>
+    sources.find(({ id }) => id === startFrom?.sourceId),
+  );
+  const steps = source ? ['Type', source.stepLabel, 'Details'] : STEPS;
+  // The last one: a source may call its own step the same.
+  const detailsStep = steps.lastIndexOf('Details');
+  const [activeStep, setActiveStep] = React.useState(source ? detailsStep : 0);
   const [nameError, setNameError] = React.useState<string>();
+  const [isCreating, setIsCreating] = React.useState(false);
   const definition = getProjectTypeDefinition(projectType);
   const projectConnections = connections.filter((connection) =>
     definition.acceptsConnection(connection.connection.type),
   );
 
+  const changeProjectType = (type: ProjectType) => {
+    if (type === projectType) return;
+    setProjectType(type);
+    setInclude(defaultTemplateItems(type));
+    setSelectedConnection('');
+    setConnectionType('standard');
+  };
+
   const selectType = (type: ProjectType) => {
-    if (type !== projectType) {
-      setProjectType(type);
-      setInclude(defaultTemplateItems(type));
-      setSelectedConnection('');
-      setConnectionType('standard');
-    }
+    changeProjectType(type);
     setNameError(undefined);
     setActiveStep(1);
+  };
+
+  const goBack = () => {
+    if (source) {
+      // Its own step is outside Studio, so back to the first one.
+      setSource(undefined);
+      setActiveStep(0);
+    } else {
+      setActiveStep((step) => step - 1);
+    }
   };
 
   const toggleItem = (id: string, checked: boolean) => {
@@ -200,29 +237,36 @@ export const NewProject: React.FC<NewProjectProps> = ({
     setActiveStep((step) => step + 1);
   };
 
-  const isLastStep = activeStep === STEPS.length - 1;
+  const isLastStep = activeStep === steps.length - 1;
+
+  const handleCreate = async () => {
+    setIsCreating(true);
+    try {
+      await handleAddProject(
+        source
+          ? (details) => source.create(startFrom?.selected, details)
+          : undefined,
+      );
+    } finally {
+      setIsCreating(false);
+    }
+  };
 
   const typeCards = [
-    ...listProjectTypes().map(({ id, title, description }) => {
-      const { Icon } = getProjectTypeUi(id);
-      return {
-        id,
-        title,
-        description,
-        icon: <Icon size={22} />,
-        onClick: () => selectType(id),
-      };
-    }),
-    {
-      id: 'hub',
-      title: 'From the Hub',
-      description:
-        'Browse datasets, pipelines and dbt projects on the Rosetta Hub in your browser.',
-      icon: <HubIcon color="primary" sx={{ fontSize: 22 }} />,
-      onClick: () => {
-        window.open(HUB_URL, '_blank');
-      },
-    },
+    ...listProjectTypes().map((type) => ({
+      id: type.id,
+      title: type.title,
+      description: type.description,
+      Icon: getProjectTypeUi(type.id).Icon,
+      choose: () => selectType(type.id),
+    })),
+    ...sources.map((item) => ({
+      id: item.id,
+      title: item.title,
+      description: item.description,
+      Icon: item.Icon,
+      choose: item.openCatalog,
+    })),
   ];
 
   const renderTypeStep = () => (
@@ -232,18 +276,18 @@ export const NewProject: React.FC<NewProjectProps> = ({
       aria-label="Project type"
       data-testid="project-type-step"
     >
-      {typeCards.map(({ id, title, description, icon, onClick }) => (
+      {typeCards.map(({ id, title, description, Icon, choose }) => (
         <TypeCard
           key={id}
           type="button"
-          onClick={onClick}
+          onClick={choose}
           data-testid={`project-type-${id}`}
         >
           <Box
             component="span"
             sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
           >
-            {icon}
+            <Icon size={22} />
             <Typography component="span" sx={{ fontSize: 14, fontWeight: 600 }}>
               {title}
             </Typography>
@@ -265,9 +309,18 @@ export const NewProject: React.FC<NewProjectProps> = ({
       sx={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}
       onSubmit={(e) => {
         e.preventDefault();
-        handleNext();
+        // Details is the last step of a source; Create is clicked there.
+        if (!isLastStep) handleNext();
       }}
     >
+      {source && (
+        <Typography
+          sx={{ fontSize: 13, color: 'text.secondary' }}
+          data-testid="project-start-from"
+        >
+          {source.title}: {source.nameOf(startFrom?.selected)}
+        </Typography>
+      )}
       <TextField
         fullWidth
         disabled
@@ -520,7 +573,7 @@ export const NewProject: React.FC<NewProjectProps> = ({
         p: 3,
       }}
     >
-      <Box sx={{ width: '100%', maxWidth: '800px', mb: 1 }}>
+      <Box sx={{ width: '100%', maxWidth: 800, mb: 1 }}>
         <Box
           sx={{
             display: 'flex',
@@ -531,13 +584,16 @@ export const NewProject: React.FC<NewProjectProps> = ({
           }}
         >
           <Typography variant="h5" component="h5" color="primary">
-            {activeStep === 0 ? 'New Project' : `New ${definition.title}`}
+            {source || activeStep === 0
+              ? 'New Project'
+              : `New ${definition.title}`}
           </Typography>
           <Box sx={{ display: 'flex', gap: 1 }}>
             <Button
               variant="outlined"
               startIcon={<Close />}
               onClick={() => setIsAddingProject(false)}
+              disabled={isCreating}
               size="medium"
             >
               Cancel
@@ -546,7 +602,8 @@ export const NewProject: React.FC<NewProjectProps> = ({
               <Button
                 variant="outlined"
                 startIcon={<ArrowBack />}
-                onClick={() => setActiveStep((step) => step - 1)}
+                onClick={goBack}
+                disabled={isCreating}
                 size="medium"
               >
                 Back
@@ -557,14 +614,15 @@ export const NewProject: React.FC<NewProjectProps> = ({
                 variant="contained"
                 color="primary"
                 startIcon={<Check />}
-                onClick={handleAddProject}
+                onClick={handleCreate}
+                disabled={isCreating}
                 size="medium"
                 data-testid="project-create-confirm-btn"
               >
-                Create
+                {isCreating ? 'Creating...' : 'Create'}
               </Button>
             )}
-            {activeStep === 1 && (
+            {!isLastStep && activeStep > 0 && (
               <Button
                 variant="contained"
                 color="primary"
@@ -580,18 +638,22 @@ export const NewProject: React.FC<NewProjectProps> = ({
         </Box>
         <Divider sx={{ my: 2 }} />
         <Stepper activeStep={activeStep} sx={{ maxWidth: 560, mx: 'auto' }}>
-          {STEPS.map((label) => (
+          {steps.map((label) => (
             <Step key={label}>
               <StepLabel>{label}</StepLabel>
             </Step>
           ))}
         </Stepper>
       </Box>
-      {/* The three cards need more room than the form */}
-      <AddProjectForm sx={activeStep === 0 ? { maxWidth: 800 } : undefined}>
+      <AddProjectForm
+        // Three or more cards need more room
+        sx={
+          activeStep === 0 && sources.length > 0 ? { maxWidth: 800 } : undefined
+        }
+      >
         {activeStep === 0 && renderTypeStep()}
-        {activeStep === 1 && renderDetailsStep()}
-        {activeStep === 2 && renderIncludeStep()}
+        {activeStep === detailsStep && renderDetailsStep()}
+        {!source && activeStep === 2 && renderIncludeStep()}
       </AddProjectForm>
     </Box>
   );

@@ -8,6 +8,8 @@ import { dbtMain } from '../../extensions/dbt/main';
 import { dbtChartsManifest } from '../../extensions/dbt-charts/manifest.shared';
 import { dbtChartsMain } from '../../extensions/dbt-charts/main';
 import { erDiagramManifest } from '../../extensions/er-diagram/manifest.shared';
+import { hubManifest } from '../../extensions/hub/manifest.shared';
+import { hubMain } from '../../extensions/hub/main';
 import { mediaManifest } from '../../extensions/media/manifest.shared';
 import { mediaMain } from '../../extensions/media/main';
 import { notebooksManifest } from '../../extensions/notebooks/manifest.shared';
@@ -57,6 +59,7 @@ export const builtinMainExtensions: BuiltinMainExtension[] = [
   { manifest: mediaManifest, module: mediaMain },
   // Needs the Rosetta CLI extension; shows only with a CLI that can transfer.
   { manifest: transferManifest, module: transferMain },
+  { manifest: hubManifest, module: hubMain },
   // UI half only: it speaks and listens through `api.ai.speech`.
   { manifest: voiceManifest },
 ];

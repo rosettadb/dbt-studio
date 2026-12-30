@@ -8,6 +8,7 @@ import type {
   FileTreeIcon,
   FileTreeRowAction,
   NavigationItem,
+  NewProjectSource,
   ProjectMenuGroup,
   ProjectMenuItem,
   SchemaView,
@@ -53,6 +54,9 @@ export const projectMenuGroups = createRegistry<ProjectMenuGroup>({
   compare: byOrder,
 });
 
+export const newProjectSources = createRegistry<NewProjectSource>({
+  compare: byOrder,
+});
 export const setupItems = createRegistry<SetupItem>({ compare: byOrder });
 export const consoleCommands = createRegistry<ConsoleCommand>({
   compare: byOrder,

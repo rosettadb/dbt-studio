@@ -30,6 +30,13 @@ type Props = {
 
 const monoInput = { style: { fontFamily: 'monospace', fontSize: '0.8rem' } };
 
+/** Centers the label of an empty field in a box of the given height (px). */
+const centerEmptyLabel = (fieldHeight: number) => ({
+  '& .MuiInputLabel-root:not(.MuiInputLabel-shrink)': {
+    transform: `translate(14px, calc(${fieldHeight / 2}px - 0.55rem)) scale(1)`,
+  },
+});
+
 /**
  * The project's own commands for the Run button: add, change and remove
  * them. Nothing is stored until Save.
@@ -126,7 +133,7 @@ export const EditRunCommandsModal: React.FC<Props> = ({
                     error={Boolean(problems.name)}
                     helperText={problems.name}
                     placeholder="Run API"
-                    sx={{ flex: '0 0 220px' }}
+                    sx={{ flex: '0 0 220px', ...centerEmptyLabel(48) }}
                   />
                   <TextField
                     label="Command"
@@ -140,6 +147,7 @@ export const EditRunCommandsModal: React.FC<Props> = ({
                     helperText={problems.command}
                     placeholder="python main.py"
                     inputProps={monoInput}
+                    sx={centerEmptyLabel(48)}
                   />
                   <Tooltip title="Remove command">
                     <IconButton
@@ -167,13 +175,13 @@ export const EditRunCommandsModal: React.FC<Props> = ({
                   placeholder={projectPath}
                   helperText="Absolute, or relative to the project folder. Empty: the project folder."
                   inputProps={monoInput}
+                  sx={centerEmptyLabel(48)}
                 />
                 <TextField
                   label="Environment variables"
                   size="small"
                   fullWidth
                   multiline
-                  minRows={2}
                   maxRows={6}
                   value={draft.env}
                   onChange={(event) =>
@@ -186,6 +194,11 @@ export const EditRunCommandsModal: React.FC<Props> = ({
                   }
                   placeholder={'FLASK_ENV=development\nPORT=8000'}
                   inputProps={monoInput}
+                  sx={{
+                    '& .MuiInputBase-root': { height: 'auto', minHeight: 48 },
+                    // Empty, the field is as tall as its two-line placeholder.
+                    ...centerEmptyLabel(57),
+                  }}
                 />
               </Stack>
             </Box>

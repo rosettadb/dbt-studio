@@ -22,6 +22,7 @@ import type {
 import type { Project, SettingsType, Table } from '../types/backend';
 import type {
   ProjectRunOption,
+  ProjectType,
   ProjectTypeDefinition,
   ProjectTypeUi,
 } from '../types/projectTypes';
@@ -360,6 +361,46 @@ export interface StatusBarItem {
    * nothing (the tool is not installed).
    */
   Component: React.ComponentType;
+}
+
+/** The answers of the wizard's Details step. */
+export interface NewProjectDetails {
+  /** Folder of the new project. It may not exist yet. */
+  projectPath: string;
+  name: string;
+  connectionId?: string;
+}
+
+/**
+ * Something other than a blank project type that the New Project wizard can
+ * start from, picked outside Studio (a catalog on a website): a card next to
+ * the project types that opens the catalog. The link
+ * `rosetta://<id of the source>/<id of the item>` on the website brings the
+ * user back, to the wizard's Details step.
+ */
+export interface NewProjectSource<S = any> {
+  /** Lowercase letters, digits and dashes: it is part of the link. */
+  id: string;
+  /** Position among the sources, which come after the project types. */
+  order?: number;
+  title: string;
+  description: string;
+  Icon: React.ComponentType<{ size?: number }>;
+  /** What a click on the card does. */
+  openCatalog: () => void;
+  /** Name of the step that was done in the catalog. */
+  stepLabel: string;
+  /**
+   * Reads the item of a link. Any website can open one, so the id may be
+   * anything. Throw to refuse; what it returns must be plain data.
+   */
+  load: (itemId: string) => Promise<S>;
+  /** The item's name, shown above the details. */
+  nameOf: (selected: S) => string;
+  /** Decides which connections the Details step offers. */
+  projectType: (selected: S) => ProjectType;
+  /** Creates the project and saves it in Studio. Throw to refuse. */
+  create: (selected: S, details: NewProjectDetails) => Promise<Project>;
 }
 
 /** What a question of the first-run setup wizard gets. */
@@ -703,6 +744,10 @@ export interface ExtensionRendererApi {
       definition: ProjectTypeDefinition,
       ui: ProjectTypeUi,
     ) => Disposable;
+  };
+  readonly newProject: {
+    /** Adds something to start from to the New Project wizard. */
+    addSource: (source: NewProjectSource) => Disposable;
   };
   readonly setup: {
     /** Adds questions and an install row to the first-run setup wizard. */
