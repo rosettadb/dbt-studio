@@ -86,7 +86,16 @@ const App: React.FC = () => {
           <Route path="setup" element={<Setup />} />
           <Route path="*" element={<Navigate to="/app" />} />
         </Route>
-        <Route path="/app" element={<AppShell />}>
+        <Route
+          path="/app"
+          element={
+            <>
+              <AppShell />
+              {/* Not in the setup window: the wizard asks there. */}
+              <TelemetryDialog />
+            </>
+          }
+        >
           <Route path="" element={<Dashboard />} />
           <Route path="dbt-project" element={<ProjectDetails />} />
           <Route path="connections" element={<Connections />} />
@@ -209,7 +218,6 @@ const AppWithProjectProvider: React.FC = () => {
                         <App />
                       </ExtensionHostProvider>
                       <UpdateDialog />
-                      <TelemetryDialog />
                       <ToastContainer
                         position="bottom-right"
                         autoClose={3000}

@@ -18,6 +18,12 @@ export const saveTelemetryChoice = async (choice: TelemetryChoice) => {
   await client.post<TelemetryChoice>('telemetry:choice:set', choice);
 };
 
+/** For who skips the setup before the question: not asked again. */
+export const shareNothingUnlessAnswered = async () => {
+  const { needsAnswer } = await getTelemetryChoice();
+  if (needsAnswer) await saveTelemetryChoice({ usage: false, crash: false });
+};
+
 export const reportOpenTool = (tool: string | null) =>
   window.electron.ipcRenderer.sendMessage('telemetry:tool', tool);
 

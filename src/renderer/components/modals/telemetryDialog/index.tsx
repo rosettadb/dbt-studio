@@ -1,15 +1,11 @@
 import React from 'react';
 import {
-  Box,
   Button,
-  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
   IconButton,
-  Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
@@ -18,10 +14,13 @@ import {
   getTelemetryChoice,
   saveTelemetryChoice,
 } from '../../../services/telemetry.service';
-import { TELEMETRY_OPTIONS } from '../../../config/telemetryOptions';
+import { TelemetryChoiceFields } from '../../telemetry/TelemetryChoiceFields';
 import type { TelemetryChoice } from '../../../../types/telemetry';
 
-/** Asks once what the user wants to share. */
+/**
+ * Asks once what the user wants to share: who had Studio before it asked, right
+ * after the update. New users are asked in the setup wizard.
+ */
 export const TelemetryDialog: React.FC = () => {
   const [isOpen, setIsOpen] = React.useState(false);
   const [choice, setChoice] = React.useState<TelemetryChoice>({
@@ -74,38 +73,7 @@ export const TelemetryDialog: React.FC = () => {
         </IconButton>
       </DialogTitle>
       <DialogContent>
-        <Typography variant="body2" color="text.secondary">
-          Choose what to share. We never collect SQL, credentials, file paths,
-          or AI prompts. You can change this anytime in Settings.
-        </Typography>
-        {TELEMETRY_OPTIONS.map(({ key, label, description }) => (
-          <FormControlLabel
-            key={key}
-            sx={{ display: 'flex', alignItems: 'flex-start', mt: 2, mr: 0 }}
-            control={
-              <Checkbox
-                size="small"
-                checked={choice[key]}
-                onChange={(_event, checked) =>
-                  setChoice((previous) => ({ ...previous, [key]: checked }))
-                }
-                inputProps={{ 'aria-label': label }}
-                data-testid={`telemetry-${key}-checkbox`}
-                sx={{ pt: 0 }}
-              />
-            }
-            label={
-              <Box>
-                <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                  {label}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {description}
-                </Typography>
-              </Box>
-            }
-          />
-        ))}
+        <TelemetryChoiceFields choice={choice} onChange={setChoice} />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button

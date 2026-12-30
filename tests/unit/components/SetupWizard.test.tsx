@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { toast } from 'react-toastify';
 import Setup from '../../../src/renderer/screens/setup';
 
 // Every install records its name here, so tests can check the order.
@@ -22,13 +23,18 @@ const getInstalledDbtCore = jest.fn();
 const installPackageVersion = jest.fn();
 const installLatestPackage = jest.fn();
 const flowfileInstall = jest.fn();
+const clientGet = jest.fn();
+const clientPost = jest.fn();
 
 jest.mock('react-toastify', () => ({
   toast: { info: jest.fn(), error: jest.fn(), warning: jest.fn() },
 }));
 
 jest.mock('../../../src/renderer/config/client', () => ({
-  client: { get: jest.fn() },
+  client: {
+    get: (channel: string) => clientGet(channel),
+    post: (channel: string, body: unknown) => clientPost(channel, body),
+  },
 }));
 
 jest.mock('../../../src/renderer/controllers', () => ({
@@ -74,15 +80,16 @@ const pickLine = (line: 'v1' | 'v2') =>
 const pickVersion = async (version: string) =>
   fireEvent.click(await screen.findByTestId(`setup-dbt-version-${version}`));
 
-const continueFrom = (choice: 'adapters' | 'tools') =>
+const continueFrom = (choice: 'adapters' | 'tools' | 'telemetry') =>
   fireEvent.click(screen.getByTestId(`setup-continue-${choice}`));
 
-// Walks the four choices with the given line and version, keeping defaults.
+// Walks the five choices with the given line and version, keeping defaults.
 const makeChoices = async (line: 'v1' | 'v2', version: string) => {
   pickLine(line);
   await pickVersion(version);
   continueFrom('adapters');
   continueFrom('tools');
+  continueFrom('telemetry');
 };
 
 const goToInstallStep = () => {
@@ -158,6 +165,21 @@ describe('Setup wizard', () => {
       installLog.push('flowfile');
       return { ok: true };
     });
+    // The real thing: asked until something is saved.
+    let savedChoice: unknown = null;
+    clientGet.mockImplementation(async (channel: string) =>
+      channel === 'telemetry:choice:get'
+        ? {
+            data: {
+              needsAnswer: savedChoice === null,
+              choice: savedChoice ?? { usage: false, crash: false },
+            },
+          }
+        : undefined,
+    );
+    clientPost.mockImplementation(async (_channel: string, body: unknown) => {
+      savedChoice = body;
+    });
   });
 
   it('opens on the dbt version step with Install off', async () => {
@@ -206,6 +228,12 @@ describe('Setup wizard', () => {
 
     continueFrom('tools');
     expect(screen.getByTestId('setup-summary-tools')).toHaveTextContent('None');
+    expect(screen.getByTestId('setup-install-btn')).toBeDisabled();
+
+    continueFrom('telemetry');
+    expect(screen.getByTestId('setup-summary-telemetry')).toHaveTextContent(
+      'Usage and crashes',
+    );
     expect(screen.getByTestId('setup-install-btn')).toBeEnabled();
   });
 
@@ -250,6 +278,7 @@ describe('Setup wizard', () => {
       '6 of 7 adapters',
     );
     continueFrom('tools');
+    continueFrom('telemetry');
     goToInstallStep();
     expect(screen.getByText('Step 2 of 2')).toBeInTheDocument();
     await waitForInstallsToFinish();
@@ -294,6 +323,7 @@ describe('Setup wizard', () => {
       '5 built-in adapters',
     );
     continueFrom('tools');
+    continueFrom('telemetry');
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -311,6 +341,7 @@ describe('Setup wizard', () => {
     expect(screen.getByTestId('setup-summary-tools')).toHaveTextContent(
       'Flowfile',
     );
+    continueFrom('telemetry');
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -354,6 +385,7 @@ describe('Setup wizard', () => {
     continueFrom('adapters');
     fireEvent.click(screen.getByLabelText('Flowfile'));
     continueFrom('tools');
+    continueFrom('telemetry');
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -420,6 +452,7 @@ describe('Setup wizard', () => {
     expect(screen.getByTestId('setup-summary-version')).toHaveTextContent(
       'Latest',
     );
+    continueFrom('telemetry');
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -455,5 +488,98 @@ describe('Setup wizard', () => {
     expect(labels).toHaveLength(15);
     expect(labels[0]).toBe('1.11.20latest');
     expect(labels[14]).toBe('1.11.6');
+  });
+
+  describe('what to share', () => {
+    const usage = () => screen.getByLabelText('Anonymous Usage Analytics');
+    const crash = () => screen.getByLabelText('Crash & Error Diagnostics');
+    const skipSetup = async () => {
+      fireEvent.click(screen.getByTestId('setup-skip-btn'));
+      await waitFor(() =>
+        expect(clientGet).toHaveBeenLastCalledWith('windows:closeSetup'),
+      );
+    };
+
+    it('is asked last and saved on Continue', async () => {
+      render(<Setup />);
+      pickLine('v1');
+      await pickVersion('1.11.12');
+      continueFrom('adapters');
+      continueFrom('tools');
+      expect(usage()).toBeChecked();
+      expect(crash()).toBeChecked();
+      fireEvent.click(usage());
+      expect(clientPost).not.toHaveBeenCalled();
+
+      continueFrom('telemetry');
+      expect(clientPost.mock.calls).toEqual([
+        ['telemetry:choice:set', { usage: false, crash: true }],
+      ]);
+      expect(screen.getByTestId('setup-summary-telemetry')).toHaveTextContent(
+        'Crashes',
+      );
+      // It is a question only: nothing is installed for it.
+      goToInstallStep();
+      await waitForInstallsToFinish();
+      expect(
+        screen.queryByTestId('setup-install-row-telemetry'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('shares nothing when the setup is skipped before it', async () => {
+      render(<Setup />);
+      await skipSetup();
+      expect(clientPost.mock.calls).toEqual([
+        ['telemetry:choice:set', { usage: false, crash: false }],
+      ]);
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ isSetup: 'true' }),
+      );
+    });
+
+    it('keeps the answer when the setup is skipped after it', async () => {
+      render(<Setup />);
+      await makeChoices('v1', '1.11.12');
+      await skipSetup();
+      expect(clientPost.mock.calls).toEqual([
+        ['telemetry:choice:set', { usage: true, crash: true }],
+      ]);
+    });
+
+    it('saves a changed answer without another Continue', async () => {
+      render(<Setup />);
+      await makeChoices('v1', '1.11.12');
+      fireEvent.click(screen.getByTestId('setup-change-telemetry'));
+      fireEvent.click(usage());
+      fireEvent.click(crash());
+      goToInstallStep();
+      await waitForInstallsToFinish();
+      expect(clientPost).toHaveBeenLastCalledWith('telemetry:choice:set', {
+        usage: false,
+        crash: false,
+      });
+    });
+
+    it('shows an earlier answer when the wizard opens again', async () => {
+      await clientPost('telemetry:choice:set', { usage: false, crash: false });
+      render(<Setup />);
+      pickLine('v1');
+      await pickVersion('1.11.12');
+      continueFrom('adapters');
+      continueFrom('tools');
+      expect(usage()).not.toBeChecked();
+      expect(crash()).not.toBeChecked();
+    });
+
+    it('does not hold up the setup when it cannot be saved', async () => {
+      clientPost.mockRejectedValue(new Error('disk full'));
+      render(<Setup />);
+      await makeChoices('v1', '1.11.12');
+      expect(screen.getByTestId('setup-install-btn')).toBeEnabled();
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith('Failed to save your choice.'),
+      );
+      await skipSetup();
+    });
   });
 });
