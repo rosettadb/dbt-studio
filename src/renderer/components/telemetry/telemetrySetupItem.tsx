@@ -38,32 +38,47 @@ const TelemetryQuestion: React.FC<SetupChoiceProps<TelemetrySetupState>> = ({
   state: { choice, isAnswered },
   setState,
   onDone,
-}) => (
-  <Box>
-    <TelemetryChoiceFields
-      choice={choice}
-      onChange={async (changed) => {
-        setState((previous) => ({ ...previous, choice: changed }));
-        // Opened again with Change: the wizard can go on without Continue.
-        if (isAnswered && !(await save(changed))) showSavedChoice(setState);
-      }}
-    />
-    <Button
-      variant="outlined"
-      size="small"
-      data-testid="setup-continue-telemetry"
-      onClick={async () => {
-        // Saved right away, so the installs that follow are counted too.
-        if (!(await save(choice))) return;
-        setState(() => ({ choice, isAnswered: true }));
-        onDone();
-      }}
-      sx={{ mt: 1 }}
-    >
-      Continue
-    </Button>
-  </Box>
-);
+}) => {
+  // Clicks don't count until a save is done, so what is shown is what is
+  // saved. Not `disabled`: that takes the focus from who uses the keyboard.
+  const isSaving = React.useRef(false);
+
+  const change = async (changed: TelemetryChoice) => {
+    if (isSaving.current) return;
+    setState((previous) => ({ ...previous, choice: changed }));
+    // Opened again with Change: the wizard can go on without Continue.
+    if (!isAnswered) return;
+    isSaving.current = true;
+    if (!(await save(changed))) await showSavedChoice(setState);
+    isSaving.current = false;
+  };
+
+  const answer = async () => {
+    if (isSaving.current) return;
+    isSaving.current = true;
+    // Saved right away, so the installs that follow are counted too.
+    const wasSaved = await save(choice);
+    isSaving.current = false;
+    if (!wasSaved) return;
+    setState((previous) => ({ ...previous, isAnswered: true }));
+    onDone();
+  };
+
+  return (
+    <Box>
+      <TelemetryChoiceFields choice={choice} onChange={change} />
+      <Button
+        variant="outlined"
+        size="small"
+        data-testid="setup-continue-telemetry"
+        onClick={answer}
+        sx={{ mt: 1 }}
+      >
+        Continue
+      </Button>
+    </Box>
+  );
+};
 
 const summaryOf = ({ choice: { usage, crash } }: TelemetrySetupState) => {
   if (usage && crash) return 'Usage and crashes';

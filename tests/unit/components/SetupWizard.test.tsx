@@ -557,6 +557,8 @@ describe('Setup wizard', () => {
       await makeChoices('v1', '1.11.12');
       fireEvent.click(screen.getByTestId('setup-change-telemetry'));
       fireEvent.click(usage());
+      // The first one is saved before the next click counts.
+      await act(async () => {});
       fireEvent.click(crash());
       goToInstallStep();
       await waitForInstallsToFinish();
@@ -606,6 +608,66 @@ describe('Setup wizard', () => {
       expect(usage()).not.toBeChecked();
       await waitFor(() => expect(usage()).toBeChecked());
       expect(toast.error).toHaveBeenCalledWith('Failed to save your choice.');
+    });
+
+    it('takes no change while Continue is saving', async () => {
+      let finishSaving = () => {};
+      clientPost.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishSaving = resolve;
+          }),
+      );
+      render(<Setup />);
+      pickLine('v1');
+      await pickVersion('1.11.12');
+      continueFrom('adapters');
+      continueFrom('tools');
+      continueFrom('telemetry');
+      fireEvent.click(usage());
+      expect(usage()).toBeChecked();
+      continueFrom('telemetry');
+      finishSaving();
+      expect(
+        await screen.findByTestId('setup-summary-telemetry'),
+      ).toHaveTextContent('Usage and crashes');
+      expect(clientPost.mock.calls).toEqual([
+        ['telemetry:choice:set', { usage: true, crash: true }],
+      ]);
+    });
+
+    it('takes no change while going back to what is saved', async () => {
+      render(<Setup />);
+      await makeChoices('v1', '1.11.12');
+      fireEvent.click(screen.getByTestId('setup-change-telemetry'));
+      let finishReading: (answer: unknown) => void = () => {};
+      clientGet.mockClear();
+      clientPost.mockRejectedValueOnce(new Error('disk full'));
+      clientGet.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishReading = resolve;
+          }),
+      );
+      fireEvent.click(usage());
+      await waitFor(() =>
+        expect(clientGet.mock.calls).toEqual([['telemetry:choice:get']]),
+      );
+      fireEvent.click(crash());
+      expect(crash()).toBeChecked();
+      await act(async () =>
+        finishReading({
+          data: { needsAnswer: false, choice: { usage: true, crash: true } },
+        }),
+      );
+      expect(usage()).toBeChecked();
+
+      fireEvent.click(crash());
+      expect(crash()).not.toBeChecked();
+      expect(clientPost).toHaveBeenLastCalledWith('telemetry:choice:set', {
+        usage: true,
+        crash: false,
+      });
     });
 
     it('can be skipped when nothing can be saved', async () => {
