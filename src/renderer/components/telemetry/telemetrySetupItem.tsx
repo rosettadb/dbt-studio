@@ -43,7 +43,7 @@ const TelemetryQuestion: React.FC<SetupChoiceProps<TelemetrySetupState>> = ({
         save(choice);
         onDone();
       }}
-      sx={{ mt: 1.5 }}
+      sx={{ mt: 1 }}
     >
       Continue
     </Button>

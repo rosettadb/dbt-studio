@@ -15,13 +15,13 @@ export const TelemetryChoiceFields: React.FC<Props> = ({
 }) => (
   <>
     <Typography variant="body2" color="text.secondary">
-      Choose what to share. We never collect SQL, credentials, file paths, or AI
-      prompts. You can change this anytime in Settings.
+      We never collect SQL, credentials, file paths, or AI prompts. You can
+      change this anytime in Settings.
     </Typography>
     {TELEMETRY_OPTIONS.map(({ key, label, description }) => (
       <FormControlLabel
         key={key}
-        sx={{ display: 'flex', alignItems: 'flex-start', mt: 2, mr: 0 }}
+        sx={{ display: 'flex', alignItems: 'flex-start', mt: 1, mr: 0 }}
         control={
           <Checkbox
             size="small"
@@ -36,7 +36,7 @@ export const TelemetryChoiceFields: React.FC<Props> = ({
         }
         label={
           <Box>
-            <Typography variant="body1" sx={{ fontWeight: 500 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
               {label}
             </Typography>
             <Typography variant="body2" color="text.secondary">
