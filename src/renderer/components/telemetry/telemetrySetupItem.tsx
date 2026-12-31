@@ -14,10 +14,25 @@ import { TelemetryChoiceFields } from './TelemetryChoiceFields';
 
 type TelemetrySetupState = { choice: TelemetryChoice; isAnswered: boolean };
 
-const save = (choice: TelemetryChoice) =>
-  saveTelemetryChoice(choice).catch(() =>
-    toast.error('Failed to save your choice.'),
-  );
+type SetState = SetupChoiceProps<TelemetrySetupState>['setState'];
+
+const showSavedChoice = (setState: SetState) =>
+  getTelemetryChoice()
+    .then(({ needsAnswer, choice }) =>
+      needsAnswer ? undefined : setState(() => ({ choice, isAnswered: true })),
+    )
+    .catch(() => undefined);
+
+/** Whether it was saved. The user is told when it was not. */
+const save = async (choice: TelemetryChoice): Promise<boolean> => {
+  try {
+    await saveTelemetryChoice(choice);
+    return true;
+  } catch {
+    toast.error('Failed to save your choice.');
+    return false;
+  }
+};
 
 const TelemetryQuestion: React.FC<SetupChoiceProps<TelemetrySetupState>> = ({
   state: { choice, isAnswered },
@@ -27,20 +42,20 @@ const TelemetryQuestion: React.FC<SetupChoiceProps<TelemetrySetupState>> = ({
   <Box>
     <TelemetryChoiceFields
       choice={choice}
-      onChange={(changed) => {
+      onChange={async (changed) => {
         setState((previous) => ({ ...previous, choice: changed }));
         // Opened again with Change: the wizard can go on without Continue.
-        if (isAnswered) save(changed);
+        if (isAnswered && !(await save(changed))) showSavedChoice(setState);
       }}
     />
     <Button
       variant="outlined"
       size="small"
       data-testid="setup-continue-telemetry"
-      onClick={() => {
-        setState((previous) => ({ ...previous, isAnswered: true }));
+      onClick={async () => {
         // Saved right away, so the installs that follow are counted too.
-        save(choice);
+        if (!(await save(choice))) return;
+        setState(() => ({ choice, isAnswered: true }));
         onDone();
       }}
       sx={{ mt: 1 }}
@@ -63,15 +78,7 @@ export const telemetrySetupItem: SetupItem<TelemetrySetupState> = {
   order: 600,
   initialState: { choice: { usage: true, crash: true }, isAnswered: false },
   // Answered before the wizard was closed halfway: that answer is shown.
-  load: (setState) => {
-    getTelemetryChoice()
-      .then(({ needsAnswer, choice }) =>
-        needsAnswer
-          ? undefined
-          : setState(() => ({ choice, isAnswered: true })),
-      )
-      .catch(() => undefined);
-  },
+  load: showSavedChoice,
   choices: [
     {
       id: 'telemetry',

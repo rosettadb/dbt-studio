@@ -83,13 +83,19 @@ const pickVersion = async (version: string) =>
 const continueFrom = (choice: 'adapters' | 'tools' | 'telemetry') =>
   fireEvent.click(screen.getByTestId(`setup-continue-${choice}`));
 
+// The wizard goes on once the answer is saved.
+const answerTelemetry = async () => {
+  continueFrom('telemetry');
+  await screen.findByTestId('setup-summary-telemetry');
+};
+
 // Walks the five choices with the given line and version, keeping defaults.
 const makeChoices = async (line: 'v1' | 'v2', version: string) => {
   pickLine(line);
   await pickVersion(version);
   continueFrom('adapters');
   continueFrom('tools');
-  continueFrom('telemetry');
+  await answerTelemetry();
 };
 
 const goToInstallStep = () => {
@@ -230,7 +236,7 @@ describe('Setup wizard', () => {
     expect(screen.getByTestId('setup-summary-tools')).toHaveTextContent('None');
     expect(screen.getByTestId('setup-install-btn')).toBeDisabled();
 
-    continueFrom('telemetry');
+    await answerTelemetry();
     expect(screen.getByTestId('setup-summary-telemetry')).toHaveTextContent(
       'Usage and crashes',
     );
@@ -278,7 +284,7 @@ describe('Setup wizard', () => {
       '6 of 7 adapters',
     );
     continueFrom('tools');
-    continueFrom('telemetry');
+    await answerTelemetry();
     goToInstallStep();
     expect(screen.getByText('Step 2 of 2')).toBeInTheDocument();
     await waitForInstallsToFinish();
@@ -323,7 +329,7 @@ describe('Setup wizard', () => {
       '5 built-in adapters',
     );
     continueFrom('tools');
-    continueFrom('telemetry');
+    await answerTelemetry();
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -341,7 +347,7 @@ describe('Setup wizard', () => {
     expect(screen.getByTestId('setup-summary-tools')).toHaveTextContent(
       'Flowfile',
     );
-    continueFrom('telemetry');
+    await answerTelemetry();
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -385,7 +391,7 @@ describe('Setup wizard', () => {
     continueFrom('adapters');
     fireEvent.click(screen.getByLabelText('Flowfile'));
     continueFrom('tools');
-    continueFrom('telemetry');
+    await answerTelemetry();
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -452,7 +458,7 @@ describe('Setup wizard', () => {
     expect(screen.getByTestId('setup-summary-version')).toHaveTextContent(
       'Latest',
     );
-    continueFrom('telemetry');
+    await answerTelemetry();
     goToInstallStep();
     await waitForInstallsToFinish();
 
@@ -511,7 +517,7 @@ describe('Setup wizard', () => {
       fireEvent.click(usage());
       expect(clientPost).not.toHaveBeenCalled();
 
-      continueFrom('telemetry');
+      await answerTelemetry();
       expect(clientPost.mock.calls).toEqual([
         ['telemetry:choice:set', { usage: false, crash: true }],
       ]);
@@ -571,15 +577,44 @@ describe('Setup wizard', () => {
       expect(crash()).not.toBeChecked();
     });
 
-    it('does not hold up the setup when it cannot be saved', async () => {
-      clientPost.mockRejectedValue(new Error('disk full'));
+    it('stays on the question until the answer is saved', async () => {
+      clientPost.mockRejectedValueOnce(new Error('disk full'));
       render(<Setup />);
-      await makeChoices('v1', '1.11.12');
-      expect(screen.getByTestId('setup-install-btn')).toBeEnabled();
+      pickLine('v1');
+      await pickVersion('1.11.12');
+      continueFrom('adapters');
+      continueFrom('tools');
+      continueFrom('telemetry');
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith('Failed to save your choice.'),
       );
+      expect(
+        screen.queryByTestId('setup-summary-telemetry'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('setup-install-btn')).toBeDisabled();
+
+      await answerTelemetry();
+      expect(screen.getByTestId('setup-install-btn')).toBeEnabled();
+    });
+
+    it('goes back to what is saved when a change cannot be saved', async () => {
+      render(<Setup />);
+      await makeChoices('v1', '1.11.12');
+      fireEvent.click(screen.getByTestId('setup-change-telemetry'));
+      clientPost.mockRejectedValueOnce(new Error('disk full'));
+      fireEvent.click(usage());
+      expect(usage()).not.toBeChecked();
+      await waitFor(() => expect(usage()).toBeChecked());
+      expect(toast.error).toHaveBeenCalledWith('Failed to save your choice.');
+    });
+
+    it('can be skipped when nothing can be saved', async () => {
+      clientPost.mockRejectedValue(new Error('disk full'));
+      render(<Setup />);
       await skipSetup();
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ isSetup: 'true' }),
+      );
     });
   });
 });
