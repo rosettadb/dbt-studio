@@ -25,6 +25,7 @@ let isStudioInFront: boolean;
 let storedValues: Map<string, unknown>;
 let app: EventEmitter;
 let powerMonitor: EventEmitter;
+let netFetch: jest.Mock;
 
 const post = (
   url: string,
@@ -48,18 +49,19 @@ const post = (
   });
 
 /** A new start of Studio, on the same computer. */
-const startStudio = (url = serverUrl): Service => {
+const startStudio = (url = serverUrl, isPackaged = false): Service => {
   jest.resetModules();
   process.env.ROSETTA_TELEMETRY_URL = url;
   app = Object.assign(new EventEmitter(), {
     getPath: () => userData,
     getVersion: () => '2.0.0',
+    isPackaged,
   });
   powerMonitor = new EventEmitter();
   jest.doMock('electron', () => ({
     app,
     powerMonitor,
-    net: { fetch: post },
+    net: { fetch: netFetch },
     BrowserWindow: {
       getFocusedWindow: () => (isStudioInFront ? {} : null),
     },
@@ -100,6 +102,7 @@ const pass = (seconds: number) => {
 beforeEach(async () => {
   userData = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-'));
   received = [];
+  netFetch = jest.fn(post);
   answerStatus = 204;
   isAnswering = true;
   isStudioInFront = true;
@@ -500,6 +503,38 @@ describe('sending', () => {
       },
     ]);
     expect(unsent()).toEqual([]);
+  });
+
+  it('sends to Rosetta Cloud from the installed Studio', async () => {
+    netFetch.mockResolvedValue({ ok: true, status: 204 });
+    const service = startStudio('', true);
+    service.setChoice({ usage: true, crash: true });
+    await service.close();
+    expect(netFetch).toHaveBeenCalledTimes(1);
+    expect(netFetch.mock.calls[0][0]).toBe(
+      'https://cloud.rosettadb.io/api/telemetry/sessions',
+    );
+    expect(unsent()).toEqual([]);
+  });
+
+  it('sends nothing with npm start when no address is set', async () => {
+    const service = startStudio('', false);
+    service.setChoice({ usage: true, crash: true });
+    await service.close();
+    expect(netFetch).not.toHaveBeenCalled();
+    expect(unsent()).toHaveLength(1);
+  });
+
+  it('uses the address that is set, in the installed Studio too', async () => {
+    const service = startStudio(serverUrl, true);
+    service.setChoice({ usage: true, crash: true });
+    await service.close();
+    expect(received).toHaveLength(1);
+  });
+
+  it('never sends the login of Rosetta Cloud along', async () => {
+    await agree().close();
+    expect(netFetch.mock.calls[0][1].credentials).toBe('omit');
   });
 
   it('sends a crashed session the next time Studio opens', async () => {

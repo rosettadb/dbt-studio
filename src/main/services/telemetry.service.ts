@@ -12,11 +12,14 @@ import type {
   TelemetryUsage,
 } from '../../types/telemetry';
 import { getErrorStackFrames } from '../../shared/errorStackFrames';
+import { ROSETTA_CLOUD_BASE_URL } from '../utils/constants';
 import { registerFactoryResetTargets } from './factoryResetTargets';
 
-// Where telemetry is sent. Empty until there is a server for it: nothing
-// leaves the computer then.
-const TELEMETRY_URL = process.env.ROSETTA_TELEMETRY_URL || '';
+// Where telemetry is sent. Empty with `npm start`: our own testing must not
+// count as real use, so nothing leaves the computer then.
+const getTelemetryUrl = (): string =>
+  process.env.ROSETTA_TELEMETRY_URL ||
+  (app.isPackaged ? `${ROSETTA_CLOUD_BASE_URL}/api/telemetry/sessions` : '');
 
 const CLOSE_SEND_TIMEOUT_MS = 1_500;
 const OPEN_SEND_TIMEOUT_MS = 10_000;
@@ -291,12 +294,16 @@ export default class TelemetryService {
     sessions: TelemetrySession[],
     timeoutMs: number,
   ): Promise<boolean> {
-    if (!TELEMETRY_URL || sessions.length === 0) return false;
+    const url = getTelemetryUrl();
+    if (!url || sessions.length === 0) return false;
     try {
       const json = Buffer.from(JSON.stringify(sessions));
       const isLarge = json.length > COMPRESS_FROM_BYTES;
-      const response = await net.fetch(TELEMETRY_URL, {
+      const response = await net.fetch(url, {
         method: 'POST',
+        // It goes to Rosetta Cloud, where the user may be logged in: the
+        // login must not be sent along.
+        credentials: 'omit',
         headers: {
           'Content-Type': 'application/json',
           ...(isLarge ? { 'Content-Encoding': 'gzip' } : {}),
