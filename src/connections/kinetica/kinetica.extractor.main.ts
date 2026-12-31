@@ -77,6 +77,25 @@ export default class KineticaExtractor {
     this.db = null;
   }
 
+  /**
+   * The names of the schemas, as Kinetica lists them. Empty when they
+   * cannot be read: the tables are then told apart by their names alone.
+   */
+  private async schemaNames(): Promise<Set<string>> {
+    try {
+      const rows = await this.executeSQL(
+        'SELECT SCHEMA_NAME FROM information_schema.SCHEMATA',
+      );
+      return new Set(
+        rows
+          .map((row) => row.SCHEMA_NAME ?? row.schema_name)
+          .filter((name): name is string => Boolean(name)),
+      );
+    } catch {
+      return new Set();
+    }
+  }
+
   async extractSchema(): Promise<{ tables: Table[] }> {
     const allTables: Table[] = [];
 
@@ -105,6 +124,7 @@ export default class KineticaExtractor {
         'sys_temp',
       ];
       const tableNames = tablesResponse.table_names || [];
+      const schemaNames = await this.schemaNames();
 
       // Create a Set of all names to help identify schemas (if a name appears as a prefix for others)
       // But better rely on naming convention or type if available.
@@ -165,6 +185,11 @@ export default class KineticaExtractor {
           // Also filter out 'default' schema object if it exists?
           // And filter out system schemas explicitly if missed
           if (['public', 'information_schema'].includes(r.fullName))
+            return false;
+
+          // A schema that holds no table is not the prefix of anything, so
+          // the check above cannot tell it from a table: ask the database.
+          if (!r.fullName.includes('.') && schemaNames.has(r.fullName))
             return false;
 
           // If isSchema is true, it's a folder/schema, not a table.

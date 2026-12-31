@@ -570,7 +570,7 @@ describe('tool errors in the AI workspace', () => {
     const part = getAgentRunState(10).contentParts.find(
       (p: any) => p.toolCallId === 'e2',
     ) as any;
-    expect(part.error).toBe(error);
+    expect(part.error).toBe('boom');
     run.finish();
     await result;
   });

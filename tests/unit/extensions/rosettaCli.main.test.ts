@@ -508,6 +508,215 @@ describe('Rosetta CLI extension, main half', () => {
     });
   });
 
+  describe('release names', () => {
+    const realPlatform = process.platform;
+    const realArch = process.arch;
+    const pretend = (platform: string, arch: string) => {
+      Object.defineProperty(process, 'platform', { value: platform });
+      Object.defineProperty(process, 'arch', { value: arch });
+    };
+
+    afterEach(() => pretend(realPlatform, realArch));
+
+    it('asks for the Linux package by the name each release has: a dash from 3.0.0, an underscore before', async () => {
+      pretend('linux', 'x64');
+      setSettings({ rosettaVersion: '2.10.1', rosettaPath: '/bin/rosetta' });
+      (axios.get as jest.Mock).mockResolvedValue({
+        data: [
+          { tag_name: 'v3.0.0', prerelease: false, published_at: 'b' },
+          { tag_name: 'v2.10.1', prerelease: false, published_at: 'a' },
+        ],
+      });
+      await startHost();
+
+      const info = await handlerFor('version:rosetta:check')({});
+
+      expect(info.availableVersions[0].downloadUrl).toBe(
+        'https://github.com/rosettadb/rosetta/releases/download/v3.0.0/rosetta-3.0.0-linux-x64-with-drivers.zip',
+      );
+      expect(info.availableVersions[1].downloadUrl).toBe(
+        'https://github.com/rosettadb/rosetta/releases/download/v2.10.1/rosetta-2.10.1-linux_x64-with-drivers.zip',
+      );
+    });
+
+    it('keeps the names of the other platforms as they are', async () => {
+      pretend('darwin', 'arm64');
+      setSettings({ rosettaVersion: '2.10.1', rosettaPath: '/bin/rosetta' });
+      (axios.get as jest.Mock).mockResolvedValue({
+        data: [{ tag_name: 'v3.0.0', prerelease: false, published_at: 'b' }],
+      });
+      await startHost();
+
+      const info = await handlerFor('version:rosetta:check')({});
+
+      expect(info.availableVersions[0].downloadUrl).toBe(
+        'https://github.com/rosettadb/rosetta/releases/download/v3.0.0/rosetta-3.0.0-mac_aarch64-with-drivers.zip',
+      );
+    });
+  });
+
+  // A stand-in for the CLI: a shell script, so nothing here runs on Windows.
+  describeOffWindows('what the installed CLI can do', () => {
+    const CAPABILITIES = {
+      schemaVersion: 1,
+      version: '3.0.0',
+      commands: ['capabilities', 'transfer'],
+      features: { transfer: true, transferProgressJson: true },
+      databases: {
+        postgres: {
+          extract: 'dedicated',
+          apply: true,
+          translatesTo: ['mysql'],
+          transferDialect: 'dedicated',
+          drivers: [],
+        },
+      },
+      transfer: {
+        pairs: [{ source: 'postgres', target: 'mysql', verified: true }],
+      },
+      driversFolder: { path: null, installed: [] },
+    };
+
+    /** Installs a script as the CLI. It notes every call next to itself. */
+    const installCli = (script: string, version = '3.0.0'): string => {
+      const binary = path.join(
+        home,
+        '.rosetta',
+        `rosetta-${version}-test`,
+        `rosetta-${version}-test`,
+        'bin',
+        'rosetta',
+      );
+      fs.ensureDirSync(path.dirname(binary));
+      fs.writeFileSync(
+        binary,
+        `#!/bin/sh\necho "$*" >> "$0.calls"\n${script}\n`,
+      );
+      fs.chmodSync(binary, 0o755);
+      setSettings({
+        isSetup: 'true',
+        rosettaVersion: version,
+        rosettaPath: binary,
+      });
+      return binary;
+    };
+
+    const exportsOf = (host: ExtensionHostMain) =>
+      host.getExports<RosettaCliMainExports>('rosetta.rosetta-cli')!;
+
+    it('asks the CLI what it supports, once per installed binary', async () => {
+      const binary = installCli(
+        [
+          'if [ "$1" = "capabilities" ]; then',
+          // A driver may print a line of its own before the answer.
+          '  echo "a line some driver printed"',
+          `  cat <<'JSON'`,
+          JSON.stringify(CAPABILITIES, null, 2),
+          'JSON',
+          '  exit 0',
+          'fi',
+          'exit 2',
+        ].join('\n'),
+      );
+      const host = await startHost();
+
+      await expect(exportsOf(host).getCapabilities()).resolves.toEqual(
+        CAPABILITIES,
+      );
+      await expect(exportsOf(host).getCapabilities()).resolves.toEqual(
+        CAPABILITIES,
+      );
+      expect(fs.readFileSync(`${binary}.calls`, 'utf8')).toBe('capabilities\n');
+    });
+
+    it('has no answer for a CLI without the capabilities command, or without a CLI', async () => {
+      // Rosetta 2.x: "Unmatched argument", exit code 2.
+      installCli('echo "Unmatched argument at index 0" >&2\nexit 2', '2.10.1');
+      const host = await startHost();
+      await expect(exportsOf(host).getCapabilities()).resolves.toBeNull();
+
+      setSettings({ isSetup: 'true', rosettaPath: '', rosettaVersion: '' });
+      await expect(exportsOf(host).getCapabilities()).resolves.toBeNull();
+    });
+
+    it('has no answer for a CLI that prints something else', async () => {
+      installCli('echo "not json"\nexit 0', '3.0.1');
+      const host = await startHost();
+      await expect(exportsOf(host).getCapabilities()).resolves.toBeNull();
+    });
+
+    it('runs a command of the CLI in a folder, with its lines and its exit code', async () => {
+      installCli(
+        'echo "in $(basename "$PWD") with $ROSETTA_TEST_VALUE: $*"\necho "Error: nothing to do" >&2\nexit 3',
+      );
+      const host = await startHost();
+      const folder = path.join(home, 'run-folder');
+      fs.ensureDirSync(folder);
+      const lines: string[] = [];
+
+      const run = await exportsOf(host).run(
+        ['transfer', '-s', 'a', '-t', 'b'],
+        {
+          cwd: folder,
+          env: { ROSETTA_TEST_VALUE: 'secret-from-env' },
+          onLine: (line, stream) => lines.push(`${stream}: ${line}`),
+        },
+      );
+
+      await expect(run.result).resolves.toEqual({ code: 3, stopped: false });
+      expect(lines.sort()).toEqual([
+        'stderr: Error: nothing to do',
+        'stdout: in run-folder with secret-from-env: transfer -s a -t b',
+      ]);
+    });
+
+    it('stops a command that is running', async () => {
+      // `exec` as the real launcher does: the process that is stopped is the one that waits.
+      installCli('echo "started"\nexec sleep 30');
+      const host = await startHost();
+      let started: () => void = () => undefined;
+      const hasStarted = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+
+      const run = await exportsOf(host).run(['transfer'], {
+        cwd: home,
+        onLine: () => started(),
+      });
+      await hasStarted;
+      run.stop();
+
+      await expect(run.result).resolves.toEqual({ code: null, stopped: true });
+    });
+
+    it('cannot run without a CLI', async () => {
+      setSettings({ isSetup: 'true', rosettaPath: '', rosettaVersion: '' });
+      const host = await startHost();
+
+      await expect(
+        exportsOf(host).run(['extract'], { cwd: home }),
+      ).rejects.toThrow('The Rosetta CLI is not installed.');
+    });
+
+    it('says when a version was installed or removed', async () => {
+      installCli('exit 0');
+      const host = await startHost();
+      const changed = jest.fn();
+      const stopListening = exportsOf(host).onDidChangeRuntime(changed);
+
+      await handlerFor('version:rosetta:uninstall')({});
+      expect(changed).toHaveBeenCalledTimes(1);
+
+      downloadForInstall.mockResolvedValue({ data: releaseZip('2.8.6') });
+      await handlerFor('version:rosetta:install')({}, '2.8.6');
+      expect(changed).toHaveBeenCalledTimes(2);
+
+      stopListening();
+      await handlerFor('version:rosetta:uninstall')({});
+      expect(changed).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describeOffWindows('factory reset', () => {
     it('names the installed version folder while the extension runs', async () => {
       const install = path.join(home, '.rosetta', 'rosetta-1-mac');

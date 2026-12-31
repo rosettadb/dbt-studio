@@ -97,6 +97,10 @@ const activate = (api: ExtensionMainApi): RosettaCliMainExports => {
   return {
     apiVersion: 1,
     getRuntime: () => RosettaCliService.getRuntime(),
+    getCapabilities: () => RosettaCliService.getCapabilities(),
+    onDidChangeRuntime: (listener) =>
+      RosettaCliService.onDidChangeRuntime(listener),
+    run: (args, options) => RosettaCliService.run(args, options),
   };
 };
 

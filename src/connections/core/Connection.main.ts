@@ -35,6 +35,31 @@ export type SecretMaterializer = {
   materialize: (connectionName: string, value: string) => Promise<void>;
 };
 
+/** One entry of main.conf `connections:`. Property order is the file's key order. */
+export type MainConfEntry = {
+  name: string;
+  databaseName: string;
+  schemaName: string;
+  dbType: string;
+  url: string;
+  [key: string]: unknown;
+};
+
+/** Whether the Rosetta CLI can reach a saved connection, and why not when it cannot. */
+export type RosettaSupport =
+  | { supported: true }
+  | { supported: false; reason: string };
+
+/** What a connector may ask for while it writes its Rosetta CLI entry. */
+export type RosettaConfContext = {
+  /**
+   * Writes a secret the CLI's JDBC driver only takes as a file (a service
+   * account key) and returns the file's path. The caller owns the file and
+   * removes it when the CLI run is over.
+   */
+  secretFile: (label: string, content: string) => Promise<string>;
+};
+
 /**
  * One database. Subclasses implement the abstract members by moving today's
  * switch cases verbatim (see Plan 85a §6). Instances are stateless singletons
@@ -122,6 +147,39 @@ export abstract class Connection<T extends ConnectionInput = ConnectionInput> {
   async onRename(_previous: ConnectionInput, _next: T): Promise<void> {}
 
   readonly secretMaterializers: readonly SecretMaterializer[] = [];
+
+  /**
+   * Whether the Rosetta CLI can reach this saved connection through JDBC.
+   * A kind of database that can says so here and writes its entry with
+   * `rosettaConfEntry`. Some settings of a supported kind may still not
+   * work (an Oracle wallet): the reason is shown to the user.
+   */
+  rosettaSupport(_conn: T): RosettaSupport {
+    return {
+      supported: false,
+      reason: `${this.descriptor.displayName} connections cannot be used with the Rosetta CLI`,
+    };
+  }
+
+  /**
+   * The connection's entry in a Rosetta CLI config (main.conf) under the
+   * name `entryName`. A secret is never written as a value: it is a
+   * `${db-<field>-<connection name>}` reference the CLI reads from its
+   * environment, or a file from `ctx.secretFile`. `conn` has its keystore
+   * secrets applied. Only called when `rosettaSupport` says supported.
+   */
+  async rosettaConfEntry(
+    conn: T,
+    _entryName: string,
+    _ctx: RosettaConfContext,
+  ): Promise<MainConfEntry> {
+    const support = this.rosettaSupport(conn);
+    throw new Error(
+      support.supported
+        ? `${this.descriptor.displayName} connections have no Rosetta CLI entry`
+        : support.reason,
+    );
+  }
 
   /**
    * What the connection declares for extensions, keyed by extension id

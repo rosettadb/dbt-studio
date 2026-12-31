@@ -1,7 +1,10 @@
 import { registerDescriptor } from '../registry.shared';
 import {
   Connection,
+  type MainConfEntry,
   type QueryContext,
+  type RosettaConfContext,
+  type RosettaSupport,
   type TestResult,
 } from './Connection.main';
 import type { ConnectionDescriptor } from './descriptor.shared';
@@ -98,6 +101,9 @@ class DefinedConnector extends Connection<any> {
 
   private readonly definition: ConnectionDefinition;
 
+  /** Its Rosetta block; undefined when it declares none. */
+  rosetta: RosettaIntegration | undefined;
+
   constructor(definition: ConnectionDefinition) {
     super();
     const type = definition?.descriptor?.type;
@@ -142,6 +148,33 @@ class DefinedConnector extends Connection<any> {
 
   nameHint(conn: any): string {
     return this.definition.nameHint?.(conn) ?? conn.name;
+  }
+
+  /** Reachable by the Rosetta CLI when it declared its JDBC URL. */
+  rosettaSupport(conn: any): RosettaSupport {
+    return this.rosetta ? { supported: true } : super.rosettaSupport(conn);
+  }
+
+  /**
+   * The entry of a database that declared only its JDBC URL: the usual
+   * names and the user and password as references.
+   */
+  async rosettaConfEntry(
+    conn: any,
+    entryName: string,
+    ctx: RosettaConfContext,
+  ): Promise<MainConfEntry> {
+    if (!this.rosetta) return super.rosettaConfEntry(conn, entryName, ctx);
+    const ref = (field: string) => `\${db-${field}-${conn.name}}`;
+    return {
+      name: entryName,
+      databaseName: conn.database ?? '',
+      schemaName: conn.schema ?? '',
+      dbType: this.type,
+      url: this.rosetta.toJdbcUrl(conn, { ref }),
+      userName: ref('user'),
+      password: ref('password'),
+    };
   }
 
   agentHint(ctx: AgentHintContext): string {
@@ -198,11 +231,12 @@ export const connectorFromDefinition = (
 ): Connection<any> => {
   const dbt = dbtIntegrationOf(definition);
   // Checked also without dbt support, so a wrong block is reported.
-  if (!dbt) rosettaIntegrationOf(definition);
+  const rosetta = rosettaIntegrationOf(definition);
   const plain = new DefinedConnector(definition);
-  return dbt
-    ? new DefinedDbtConnector(plain, dbt, rosettaIntegrationOf(definition))
-    : plain;
+  if (dbt) return new DefinedDbtConnector(plain, dbt, rosetta);
+  // Without dbt the Rosetta CLI can still reach it (data transfer).
+  plain.rosetta = rosetta;
+  return plain;
 };
 
 /** Exact type. Unknown or removed types (a legacy 'db2' row) return undefined. */

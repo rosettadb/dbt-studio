@@ -11,7 +11,6 @@ export {
 } from '../../connections/registry.main';
 export type {
   ConnectionDbt,
-  MainConfEntry,
   ProfileImportContext,
 } from '../../connections/core/ConnectionDbt.main';
 export type { DBTConnection } from '../../connections/registry.shared';

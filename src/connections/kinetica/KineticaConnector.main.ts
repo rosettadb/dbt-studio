@@ -1,7 +1,12 @@
 import type { QueryResponseType, Table } from '../../types/backend';
 import { ConnectionDbt } from '../core/ConnectionDbt.main';
 import type { ProfileImportContext } from '../core/ConnectionDbt.main';
-import type { QueryContext, TestResult } from '../core/Connection.main';
+import type {
+  MainConfEntry,
+  QueryContext,
+  RosettaConfContext,
+  TestResult,
+} from '../core/Connection.main';
 import type { AgentHintContext } from '../core/agentHints.main';
 import {
   kineticaDescriptor,
@@ -18,6 +23,13 @@ import {
   DEFAULT_KINETICA_SCHEMA,
 } from './kinetica.profile.main';
 import { buildKineticaUrl, parseKineticaUrl } from './kinetica.url.shared';
+
+/**
+ * The one database the Kinetica JDBC driver (7.2) knows: it lists tables
+ * only when asked for this name. The connection's own Database field is a
+ * label, and Kinetica has no databases to pick from.
+ */
+const KINETICA_JDBC_DATABASE = 'kinetica';
 
 export class KineticaConnector extends ConnectionDbt<
   KineticaConnection,
@@ -161,6 +173,22 @@ export class KineticaConnector extends ConnectionDbt<
       timeout: dbtConnection.timeout,
       useSSL: dbtConnection.useSSL,
       bypassSslCertCheck: dbtConnection.bypassSslCertCheck,
+    };
+  }
+
+  /**
+   * The entry a dbt project's main.conf gets, with the database name the
+   * JDBC driver lists tables under. With any other name the Rosetta CLI
+   * finds no tables in Kinetica, as a source and as a target.
+   */
+  async rosettaConfEntry(
+    conn: KineticaConnection,
+    entryName: string,
+    ctx: RosettaConfContext,
+  ): Promise<MainConfEntry> {
+    return {
+      ...(await super.rosettaConfEntry(conn, entryName, ctx)),
+      databaseName: KINETICA_JDBC_DATABASE,
     };
   }
 

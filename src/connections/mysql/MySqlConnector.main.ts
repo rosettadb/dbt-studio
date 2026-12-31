@@ -1,13 +1,18 @@
 import type { QueryResponseType, Table } from '../../types/backend';
 import { Connection } from '../core/Connection.main';
-import type { QueryContext, TestResult } from '../core/Connection.main';
+import type {
+  MainConfEntry,
+  QueryContext,
+  RosettaSupport,
+  TestResult,
+} from '../core/Connection.main';
 import { mysqlDescriptor, type MySqlConnection } from './mysql.shared';
 import { executeMySqlQuery, testMySqlConnection } from './mysql.client.main';
 import MySqlExtractor from './mysql.extractor.main';
 
 /**
- * Query-only today (D19): no JDBC URL or dbt members. For reference, today's
- * unused URL is `jdbc:mysql://${host}:${port}/${dbname}?useSSL=${ssl}&serverTimezone=UTC&useUnicode=true&characterEncoding=UTF-8`.
+ * No dbt members (D19): MySQL cannot back a dbt project. The Rosetta CLI
+ * reaches it through JDBC (data transfer).
  */
 export class MySqlConnector extends Connection<MySqlConnection> {
   readonly descriptor = mysqlDescriptor;
@@ -66,5 +71,32 @@ export class MySqlConnector extends Connection<MySqlConnection> {
   // CS generateUniqueConnectionName
   nameHint(conn: MySqlConnection): string {
     return conn.database;
+  }
+
+  rosettaSupport(): RosettaSupport {
+    return { supported: true };
+  }
+
+  /**
+   * Host, port, database and login are references, like the other
+   * databases write them (`envFields` of mysql.ui.tsx names them). In MySQL
+   * a schema is a database, so both names are the database.
+   */
+  async rosettaConfEntry(
+    conn: MySqlConnection,
+    entryName: string,
+  ): Promise<MainConfEntry> {
+    const ref = (field: string) => `\${db-${field}-${conn.name}}`;
+    return {
+      name: entryName,
+      databaseName: ref('dbname'),
+      schemaName: ref('dbname'),
+      dbType: 'mysql',
+      url: `jdbc:mysql://${ref('host')}:${ref('port')}/${ref('dbname')}${
+        conn.ssl ? '?sslMode=REQUIRED' : ''
+      }`,
+      userName: ref('user'),
+      password: ref('password'),
+    };
   }
 }

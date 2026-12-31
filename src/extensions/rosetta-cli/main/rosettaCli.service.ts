@@ -10,7 +10,13 @@ import type {
   FactoryResetTarget,
   InstallResult,
 } from '../../../extensionApi/studioMain';
-import type { RosettaCliRuntime } from '../../../extensionApi/rosettaCli';
+import type {
+  RosettaCliCapabilities,
+  RosettaCliRun,
+  RosettaCliRunOptions,
+  RosettaCliRuntime,
+} from '../../../extensionApi/rosettaCli';
+import { runRosettaCli } from './rosettaCliRun';
 import type {
   RosettaInstallOutcome,
   RosettaVersionInfo,
@@ -30,15 +36,25 @@ const ARCH_NAMES: Record<string, string> = {
   x64: 'x64',
 };
 
-/** `mac_aarch64`, `linux_x64`, ...: how a release names this machine. */
-const platformSuffix = (): string | null => {
+/** How long the CLI gets to say what it can do: it starts a Java runtime. */
+const CAPABILITIES_TIMEOUT_MS = 60_000;
+
+/**
+ * `mac_aarch64`, `linux_x64`, ...: how a release names this machine. From
+ * 3.0.0 on the Linux packages are named with a dash (`linux-x64`,
+ * `linux-aarch64`); older releases keep the underscore.
+ */
+const platformSuffix = (version?: string): string | null => {
   const osName = OS_NAMES[process.platform];
   const archName = ARCH_NAMES[process.arch];
-  return osName && archName ? `${osName}_${archName}` : null;
+  if (!osName || !archName) return null;
+  const major = Number((version ?? '').replace(/^v/, '').split('.')[0]);
+  const separator = osName === 'linux' && major >= 3 ? '-' : '_';
+  return `${osName}${separator}${archName}`;
 };
 
-const requirePlatformSuffix = (): string => {
-  const suffix = platformSuffix();
+const requirePlatformSuffix = (version?: string): string => {
+  const suffix = platformSuffix(version);
   if (!suffix) {
     throw new Error(
       `Unsupported OS or architecture: ${process.platform}-${process.arch}`,
@@ -75,7 +91,7 @@ const compareVersions = (version1: string, version2: string): number => {
 
 /** Where the files of one version go. */
 const layoutOf = (version: string) => {
-  const suffix = requirePlatformSuffix();
+  const suffix = requirePlatformSuffix(version);
   const basePath = managedRoot();
   const folder = `rosetta-${version}-${suffix}`;
   const zipName = `${folder}-with-drivers.zip`;
@@ -91,6 +107,38 @@ const layoutOf = (version: string) => {
     binaryPath: path.join(binPath, 'rosetta'),
     zipPath: path.join(basePath, zipName),
   };
+};
+
+// Told when a CLI version was installed or removed.
+const runtimeListeners = new Set<() => void>();
+
+const runtimeDidChange = () => {
+  runtimeListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // One listener that fails must not keep the others from hearing it.
+    }
+  });
+};
+
+/**
+ * The JSON object in what the CLI printed. A driver may print a line of
+ * its own before it, so the object is taken from its braces.
+ */
+const parseCapabilities = (output: string): RosettaCliCapabilities | null => {
+  const start = output.indexOf('{');
+  const end = output.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(output.slice(start, end + 1));
+    return typeof parsed?.schemaVersion === 'number' &&
+      typeof parsed?.databases === 'object'
+      ? (parsed as RosettaCliCapabilities)
+      : null;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -124,6 +172,7 @@ const replaceInstall = async (
     rosettaPath: layout.binaryPath,
   });
   await fs.remove(layout.zipPath);
+  runtimeDidChange();
   return layout;
 };
 
@@ -143,6 +192,76 @@ export default class RosettaCliService {
       version: installed ? settings.rosettaVersion || null : null,
       executablePath: installed ? executablePath : null,
     };
+  }
+
+  // What the installed binary said it can do, kept per binary.
+  private static capabilities: {
+    key: string;
+    value: Promise<RosettaCliCapabilities | null>;
+  } | null = null;
+
+  /**
+   * What the installed CLI can do, asked with `rosetta capabilities`. Null
+   * without a CLI, and for a CLI that has no such command (before 3.0.0).
+   * The CLI is asked once per installed binary.
+   */
+  static async getCapabilities(): Promise<RosettaCliCapabilities | null> {
+    const runtime = await RosettaCliService.getRuntime();
+    if (!runtime.installed || !runtime.executablePath) return null;
+    const { executablePath } = runtime;
+    let modified = 0;
+    try {
+      modified = fs.statSync(executablePath).mtimeMs;
+    } catch {
+      return null;
+    }
+    const key = `${executablePath}\n${runtime.version}\n${modified}`;
+    if (RosettaCliService.capabilities?.key !== key) {
+      RosettaCliService.capabilities = {
+        key,
+        value: RosettaCliService.askCapabilities(executablePath),
+      };
+    }
+    return RosettaCliService.capabilities.value;
+  }
+
+  private static async askCapabilities(
+    executablePath: string,
+  ): Promise<RosettaCliCapabilities | null> {
+    const lines: string[] = [];
+    const run = runRosettaCli(executablePath, ['capabilities'], {
+      // Not a project folder: the CLI reads a main.conf of the folder it runs in.
+      cwd: os.tmpdir(),
+      onLine: (line, stream) => {
+        if (stream === 'stdout') lines.push(line);
+      },
+    });
+    const timer = setTimeout(run.stop, CAPABILITIES_TIMEOUT_MS);
+    const { code } = await run.result;
+    clearTimeout(timer);
+    return code === 0 ? parseCapabilities(lines.join('\n')) : null;
+  }
+
+  /** Runs `listener` after a CLI version was installed or removed. */
+  static onDidChangeRuntime(listener: () => void): () => void {
+    runtimeListeners.add(listener);
+    return () => {
+      runtimeListeners.delete(listener);
+    };
+  }
+
+  /** Runs the installed CLI with `args`. */
+  static async run(
+    args: string[],
+    options: RosettaCliRunOptions,
+  ): Promise<RosettaCliRun> {
+    const runtime = await RosettaCliService.getRuntime();
+    if (!runtime.installed || !runtime.executablePath) {
+      throw new Error(
+        'The Rosetta CLI is not installed. Install it in Settings > Rosetta CLI.',
+      );
+    }
+    return runRosettaCli(runtime.executablePath, args, options);
   }
 
   /** Installs the latest release unless it is the one already installed. */
@@ -270,6 +389,7 @@ export default class RosettaCliService {
       await fs.remove(path.resolve(settings.rosettaPath, '../../'));
     }
     await SettingsService.saveSettings({ rosettaVersion: '', rosettaPath: '' });
+    runtimeDidChange();
   }
 
   /**
@@ -309,7 +429,7 @@ export default class RosettaCliService {
   }
 
   private static downloadUrlOf(version: string): string {
-    const suffix = platformSuffix();
+    const suffix = platformSuffix(version);
     if (!suffix) return '';
     return `${DOWNLOAD_ROOT}/v${version}/rosetta-${version}-${suffix}-with-drivers.zip`;
   }

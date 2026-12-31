@@ -1,5 +1,5 @@
 /**
- * @jest-environment node
+ * @jest-environment ./tests/unit/__setup__/nodeWithWindow.environment.js
  */
 /**
  * Analytics pages in a backup, end to end (Plan 101a): pages on "machine A"

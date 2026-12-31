@@ -20,6 +20,8 @@ import { rosettaCliManifest } from '../../extensions/rosetta-cli/manifest.shared
 import { rosettaCliMain } from '../../extensions/rosetta-cli/main';
 import { sqlManifest } from '../../extensions/sql/manifest.shared';
 import { sqlMain } from '../../extensions/sql/main';
+import { transferManifest } from '../../extensions/transfer/manifest.shared';
+import { transferMain } from '../../extensions/transfer/main';
 import { voiceManifest } from '../../extensions/voice/manifest.shared';
 
 export interface BuiltinMainExtension {
@@ -55,6 +57,8 @@ export const builtinMainExtensions: BuiltinMainExtension[] = [
   { manifest: analyticsManifest, module: analyticsMain },
   { manifest: notebooksManifest, module: notebooksMain },
   { manifest: mediaManifest, module: mediaMain },
+  // Needs the Rosetta CLI extension; shows only with a CLI that can transfer.
+  { manifest: transferManifest, module: transferMain },
   { manifest: hubManifest, module: hubMain },
   // UI half only: it speaks and listens through `api.ai.speech`.
   { manifest: voiceManifest },

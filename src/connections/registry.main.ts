@@ -3,7 +3,15 @@ import {
   type ConnectionInput,
   type SupportedConnectionTypes,
 } from './registry.shared';
-import { Connection, type SecretMaterializer } from './core/Connection.main';
+import {
+  Connection,
+  type MainConfEntry,
+  type RosettaConfContext,
+  type RosettaSupport,
+  type SecretMaterializer,
+} from './core/Connection.main';
+import { defaultEnvFieldValue } from './core/envFields.shared';
+import SecureStorageService from '../main/services/secureStorage.service';
 import {
   connectorFromDefinition,
   getConnector,
@@ -61,6 +69,40 @@ export function findConnector(
 ): Connection<any> | undefined {
   const descriptor = descriptorFor(typeOrAlias);
   return descriptor ? getConnector(descriptor.type) : undefined;
+}
+
+/**
+ * Whether the Rosetta CLI can reach a saved connection through Studio, and
+ * why not when it cannot. A type nobody registered is not supported.
+ */
+export function rosettaSupportOf(conn: ConnectionInput): RosettaSupport {
+  const connector = getConnector(conn?.type);
+  if (!connector) {
+    return {
+      supported: false,
+      reason: `Unsupported connection type: ${conn?.type}`,
+    };
+  }
+  return connector.rosettaSupport(conn);
+}
+
+/**
+ * A saved connection's entry in a Rosetta CLI config (main.conf), under the
+ * name `entryName`. Secrets are references or files, never values.
+ */
+export async function rosettaConfEntryOf(
+  conn: ConnectionInput,
+  entryName: string,
+  ctx: RosettaConfContext,
+): Promise<MainConfEntry> {
+  const connector = getConnector(conn?.type);
+  if (!connector) {
+    throw new Error(`Unsupported connection type: ${conn?.type}`);
+  }
+  const support = connector.rosettaSupport(conn);
+  if (!support.supported) throw new Error(support.reason);
+  const resolved = await connector.resolveSecrets(conn, () => conn.name);
+  return connector.rosettaConfEntry(resolved, entryName, ctx);
 }
 
 export function isDbtConnector(
@@ -130,6 +172,47 @@ export function findSecretMaterializer(
         connectionName: envKey.slice(match.prefix.length),
       }
     : undefined;
+}
+
+/**
+ * What a Rosetta CLI run needs in its environment to read an entry
+ * `rosettaConfEntryOf` wrote: a value for every
+ * `${db-<field>-<connection name>}` in it, from the keystore, or else from
+ * the connection's own settings (its host, its database). A secret a
+ * driver takes only as a file (BigQuery's service account key) is written
+ * by its connector, which puts the variables into Studio's own
+ * environment; those are not in the result.
+ */
+export async function rosettaEnvironmentOf(
+  conn: ConnectionInput,
+  entry: MainConfEntry,
+): Promise<Record<string, string>> {
+  const suffix = `-${conn.name}`;
+  const keys = new Set<string>();
+  JSON.stringify(entry).replace(/\$\{(db-[^}]+)\}/g, (_match, key: string) => {
+    if (key.endsWith(suffix)) keys.add(key);
+    return '';
+  });
+
+  const env: Record<string, string> = {};
+  // One after the other: a connector that writes a key file does it once.
+  // eslint-disable-next-line no-restricted-syntax
+  for (const key of keys) {
+    const field = key.slice('db-'.length, key.length - suffix.length);
+    // eslint-disable-next-line no-await-in-loop
+    const stored = await SecureStorageService.getCredential(key as any);
+    const value = stored || defaultEnvFieldValue(conn as any, field);
+    if (value) {
+      const materializer = findSecretMaterializer(key);
+      if (materializer) {
+        // eslint-disable-next-line no-await-in-loop
+        await materializer.materialize(materializer.connectionName, value);
+      } else {
+        env[key] = String(value);
+      }
+    }
+  }
+  return env;
 }
 
 /** Replaces sanitizeBigQueryKeyfile at every database.json write. Same signature. */

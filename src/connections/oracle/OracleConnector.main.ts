@@ -3,8 +3,10 @@ import type { QueryResponseType, Table } from '../../types/backend';
 import type { ConnectionInput } from '../registry.shared';
 import {
   Connection,
+  type MainConfEntry,
   type NotebookPaging,
   type QueryContext,
+  type RosettaSupport,
   type TestResult,
 } from '../core/Connection.main';
 import type { AgentHintContext } from '../core/agentHints.main';
@@ -121,6 +123,49 @@ export class OracleConnector extends Connection<OracleConnection> {
       (conn.connectMode === 'wallet' ? conn.connectString : '') ||
       'oracle'
     );
+  }
+
+  /**
+   * A wallet needs Oracle's own wallet libraries next to the JDBC driver,
+   * which the Rosetta CLI does not ship.
+   */
+  rosettaSupport(conn: OracleConnection): RosettaSupport {
+    return conn.connectMode === 'wallet'
+      ? {
+          supported: false,
+          reason:
+            'Oracle connections that use a wallet cannot be used with the Rosetta CLI. Use a basic or connect string connection.',
+        }
+      : { supported: true };
+  }
+
+  /**
+   * The thin driver's URL: `@//host:port/service` (`@tcps://` with TLS) or
+   * the connect string as it is. A user's schema has the user's name in
+   * upper case unless the connection names another.
+   */
+  async rosettaConfEntry(
+    conn: OracleConnection,
+    entryName: string,
+  ): Promise<MainConfEntry> {
+    const target =
+      conn.connectMode === 'connectString'
+        ? (conn.connectString ?? '').trim()
+        : `${conn.tls ? 'tcps://' : '//'}${conn.host}:${conn.port}/${conn.serviceName}`;
+    // The login is in the keystore; the stored connection may not carry it.
+    const username =
+      conn.username ||
+      (await SecureStorageService.getCredential(`db-user-${conn.name}`)) ||
+      '';
+    return {
+      name: entryName,
+      databaseName: conn.database || conn.serviceName || '',
+      schemaName: conn.schema || username.toUpperCase(),
+      dbType: 'oracle',
+      url: `jdbc:oracle:thin:@${target}`,
+      userName: `\${db-user-${conn.name}}`,
+      password: `\${db-password-${conn.name}}`,
+    };
   }
 
   // sqlAgent.ts 92-95 / analyticsAgent differ from notebooksAgent.prompts.ts 63-64
