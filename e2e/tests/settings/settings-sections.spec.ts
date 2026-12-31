@@ -56,6 +56,7 @@ test.describe('Settings', () => {
       'Keystore',
       'Task Manager',
       'Backup & Restore',
+      'Privacy',
       'dbt™ Core',
       'Python',
       'Rosetta CLI',

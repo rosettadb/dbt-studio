@@ -110,7 +110,7 @@ test.describe('First Run Experience', () => {
     ).toBeVisible();
   });
 
-  test('should turn Install on after all four steps, with Flowfile ticked', async ({
+  test('should turn Install on after all five steps, with Flowfile ticked', async ({
     electronApp,
   }) => {
     const setupWindow = await findSetupWindow(electronApp);
@@ -134,6 +134,12 @@ test.describe('First Run Experience', () => {
     await expect(setupWindow.getByTestId('setup-summary-tools')).toHaveText(
       'Flowfile',
     );
+    await expect(setupWindow.getByTestId('setup-install-btn')).toBeDisabled();
+
+    await setupWindow.getByTestId('setup-continue-telemetry').click();
+    await expect(
+      setupWindow.getByTestId('setup-summary-telemetry'),
+    ).toBeVisible();
     await expect(setupWindow.getByTestId('setup-install-btn')).toBeEnabled();
     // The test stops here instead of clicking Install, so nothing downloads.
   });

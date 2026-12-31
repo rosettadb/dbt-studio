@@ -8,12 +8,14 @@ import ChecklistIcon from '@mui/icons-material/Checklist';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
 import BackupOutlinedIcon from '@mui/icons-material/BackupOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
 import { SvgIconComponent } from '@mui/icons-material';
 import React from 'react';
 import { Icon } from '../../components/icon';
 import { PythonMonoIcon } from '../../components/icon/PythonMonoIcon';
 import { icons } from '../../../../assets';
 import { ExtensionsSettings } from '../../components/settings/ExtensionsSettings';
+import { TelemetrySettings } from '../../components/settings/TelemetrySettings';
 import type { SettingsPage } from '../../../extensionApi/renderer';
 import { settingsPages } from '../../../extensionHost/renderer/contributions.renderer';
 
@@ -180,6 +182,16 @@ settingsPages.add({
   icon: ExtensionOutlinedIcon,
   category: 'General',
   Component: ExtensionsSettings,
+});
+
+// Studio's own page for what the user shares with us.
+settingsPages.add({
+  id: 'privacy',
+  label: 'Privacy',
+  description: 'Choose what to share to help improve Studio.',
+  icon: PrivacyTipOutlinedIcon,
+  category: 'General',
+  Component: TelemetrySettings,
 });
 
 // Flat list for backward compatibility

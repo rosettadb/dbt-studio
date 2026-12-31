@@ -39,7 +39,7 @@ import {
 } from './context';
 import { QueryClientContextProvider } from './context/QueryClientContext';
 import { themeStorageManager, getStoredThemeMode } from './utils/themeStorage';
-import { ScrollbarStyles, UpdateDialog } from './components';
+import { ScrollbarStyles, TelemetryDialog, UpdateDialog } from './components';
 import Loading from './screens/loading';
 import { CliProvider } from './hooks/useCli';
 import { ExtensionHostProvider } from '../extensionHost/renderer/ExtensionHostProvider.renderer';
@@ -86,7 +86,16 @@ const App: React.FC = () => {
           <Route path="setup" element={<Setup />} />
           <Route path="*" element={<Navigate to="/app" />} />
         </Route>
-        <Route path="/app" element={<AppShell />}>
+        <Route
+          path="/app"
+          element={
+            <>
+              <AppShell />
+              {/* Not in the setup window: the wizard asks there. */}
+              <TelemetryDialog />
+            </>
+          }
+        >
           <Route path="" element={<Dashboard />} />
           <Route path="dbt-project" element={<ProjectDetails />} />
           <Route path="connections" element={<Connections />} />

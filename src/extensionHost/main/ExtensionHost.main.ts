@@ -47,6 +47,7 @@ import { registerProjectToolset } from '../../main/services/ai/agents/projectToo
 import { registerProjectAgentProfile } from '../../main/services/ai/agents/projectAgentProfiles';
 import { onWillDeleteConnection } from '../../main/services/connectionEvents';
 import { registerFactoryResetTargets } from '../../main/services/factoryResetTargets';
+import TelemetryService from '../../main/services/telemetry.service';
 import { registerMcpServerCommand } from '../../main/services/ai/mcp/mcpServerCommands';
 import { registerMcpServer } from '../../main/services/ai/mcp/mcpServerRegistry';
 import { MCPConfigService } from '../../main/services/ai/mcp/mcpConfig.service';
@@ -632,6 +633,9 @@ export class ExtensionHostMain {
       subscriptions: entry.tracked,
       ipc: {
         handle: (channel, handler) => {
+          if (entry.description.source === 'installed') {
+            TelemetryService.hideActionName(channel);
+          }
           ipcMain.handle(channel, handler);
           return track(toDisposable(() => ipcMain.removeHandler(channel)));
         },

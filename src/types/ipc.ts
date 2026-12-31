@@ -437,6 +437,12 @@ export type IcebergChannels =
   | 'iceberg:createMetadataFile'
   | 'iceberg:ensureInstalled';
 
+export type TelemetryChannels =
+  | 'telemetry:choice:get'
+  | 'telemetry:choice:set'
+  | 'telemetry:tool'
+  | 'telemetry:setup'
+  | 'telemetry:error';
 export type BackupChannels =
   | 'backup:export'
   | 'backup:import'
@@ -681,6 +687,7 @@ export type Channels =
   | SecondBrainChannels
   | IcebergChannels
   | BackupChannels
+  | TelemetryChannels
   | ExtensionHostChannels;
 
 export type ConfigureConnectionBody = {

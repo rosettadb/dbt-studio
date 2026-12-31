@@ -75,7 +75,7 @@ const AppProvider: React.FC<Props> = ({ children }) => {
 
   const fetchSchema = React.useCallback(
     async (forceRefresh = false) => {
-      if (selectedProject) {
+      if (selectedProject?.connectionId) {
         // Skip fetch if we already have schema for this project and it's not a forced refresh
         if (
           !forceRefresh &&
@@ -107,7 +107,7 @@ const AppProvider: React.FC<Props> = ({ children }) => {
           setIsLoadingSchema(false);
         }
       } else {
-        // Clear schema when no project is selected
+        // Clear schema when there is no project, or it has no connection
         setSchema([]);
         setLastFetchedProjectId(null);
       }

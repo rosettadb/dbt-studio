@@ -106,12 +106,14 @@ describe('settings.ipcHandlers', () => {
   it('settings:restart relaunches and exits the app', async () => {
     const { ipcMain, app } = await import('electron');
 
+    const endSession = jest.fn();
     jest.doMock('../../../../src/main/utils/setupHelpers', () => ({
       initializeDataStorage: jest.fn(),
       DB_FILE: '/tmp/db.json',
     }));
 
     jest.doMock('../../../../src/main/services', () => ({
+      TelemetryService: { endSession },
       SettingsService: {
         loadSettings: jest.fn(),
         loadSettingsWithDatabaseInfo: jest.fn(),
@@ -135,6 +137,8 @@ describe('settings.ipcHandlers', () => {
     const handler = getHandleHandler(ipcMain, 'settings:restart');
     await handler(null);
 
+    // Otherwise the restart would count as a crash.
+    expect(endSession).toHaveBeenCalled();
     expect(app.relaunch).toHaveBeenCalled();
     expect(app.exit).toHaveBeenCalledWith(0);
   });

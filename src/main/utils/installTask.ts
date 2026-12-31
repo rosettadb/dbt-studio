@@ -2,6 +2,7 @@ import { BrowserWindow, dialog } from 'electron';
 import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { v4 as uuidv4 } from 'uuid';
 import { TaskManagerService } from '../services/taskManager.service';
+import TelemetryService from '../services/telemetry.service';
 import {
   INSTALL_CANCELLED_MESSAGE,
   MANAGED_ENVIRONMENT_INSTALL_TYPES,
@@ -235,6 +236,7 @@ export const runInstallTask = <T>(
         }
 
         let succeeded = false;
+        const startedAt = Date.now();
         try {
           const result = await work({
             signal: abortController.signal,
@@ -261,6 +263,14 @@ export const runInstallTask = <T>(
             );
           }
           reject(error);
+        }
+        // Uninstalls wait in the same queue, under the same type.
+        if (!abortController.signal.aborted && !label.startsWith('Uninstall')) {
+          TelemetryService.recordInstall(
+            type,
+            succeeded,
+            Date.now() - startedAt,
+          );
         }
         await options.beforeNextInstall?.(succeeded);
       },

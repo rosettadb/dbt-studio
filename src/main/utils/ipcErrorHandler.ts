@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import { encodeError, serializeError } from './errorSerializer';
+import TelemetryService from '../services/telemetry.service';
 
 let patched = false;
 
@@ -32,6 +33,7 @@ export const installIpcErrorHandling = (): void => {
           ...(serialized.data ? { data: serialized.data } : {}),
           stack: serialized.stack,
         });
+        TelemetryService.recordError('action', error, channel);
         // Throw a fresh Error whose message is the encoded payload. Electron
         // transfers the message string to the renderer, where it can be decoded.
         throw new Error(encodeError(error));

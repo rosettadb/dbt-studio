@@ -23,6 +23,7 @@ import { registerSecondBrainHandlers } from './secondBrain.ipcHandlers';
 import { registerIcebergDatalakeHandlers } from './icebergDatalake.ipcHandlers';
 import registerBackupHandlers from './backup.ipcHandlers';
 import registerPtyHandlers from './pty.ipcHandlers';
+import registerTelemetryHandlers from './telemetry.ipcHandlers';
 
 export {
   registerPtyHandlers,
@@ -50,4 +51,5 @@ export {
   registerSecondBrainHandlers,
   registerIcebergDatalakeHandlers,
   registerBackupHandlers,
+  registerTelemetryHandlers,
 };
